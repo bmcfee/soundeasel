@@ -503,31 +503,39 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
             self.set_virtual_in_enabled(enable);
         }
 
-        // Bottom status bar
+        // Bottom status bar (right-aligned counters first so status text truncates cleanly)
         egui::Panel::bottom("host_status").show(ui, |ui| {
+            let (queued_sysex, tx_ch, tx_sx, cc_consumed) = self
+                .engine
+                .lock()
+                .map(|g| {
+                    (
+                        g.queue.sysex_len(),
+                        g.tx_channel_count,
+                        g.tx_sysex_count,
+                        g.consumed_cc_count,
+                    )
+                })
+                .unwrap_or((0, 0, 0, 0));
             ui.horizontal(|ui| {
-                let (queued_sysex, tx_ch, tx_sx, cc_consumed) = self
-                    .engine
-                    .lock()
-                    .map(|g| {
-                        (
-                            g.queue.sysex_len(),
-                            g.tx_channel_count,
-                            g.tx_sysex_count,
-                            g.consumed_cc_count,
-                        )
-                    })
-                    .unwrap_or((0, 0, 0, 0));
-                ui.label(&self.status_text);
+                let stats = format!(
+                    "Tab {} | CC:{} | Ch:{} | Sx:{} | Q:{}",
+                    self.device_ui.active_tab_id(),
+                    cc_consumed,
+                    tx_ch,
+                    tx_sx,
+                    queued_sysex
+                );
+                let avail_w = ui.available_width();
+                let stats_w = (stats.len() as f32 * 7.0 + 12.0).min(avail_w * 0.55);
+                let status_w = (avail_w - stats_w - 8.0).max(60.0);
+                ui.add_sized(
+                    egui::Vec2::new(status_w, 18.0),
+                    egui::Label::new(&self.status_text).truncate(),
+                )
+                .on_hover_text(&self.status_text);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.monospace(format!(
-                        "Tab {} | Learn CC: {} | TX Chan: {} | TX SysEx: {} | Q: {}",
-                        self.device_ui.active_tab_id(),
-                        cc_consumed,
-                        tx_ch,
-                        tx_sx,
-                        queued_sysex
-                    ));
+                    ui.add(egui::Label::new(egui::RichText::new(stats).monospace().size(11.0)).truncate());
                 });
             });
         });
@@ -586,13 +594,16 @@ where
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1220.0, 780.0])
-            .with_min_inner_size([920.0, 560.0]),
+            .with_min_inner_size([640.0, 440.0]),
         ..Default::default()
     };
 
     eframe::run_native(
         &title,
         native_options,
-        Box::new(move |_cc| Ok(Box::new(StandaloneApp::<D, U>::new(device)))),
+        Box::new(move |cc| {
+            midi_host_ui::apply_host_theme(&cc.egui_ctx);
+            Ok(Box::new(StandaloneApp::<D, U>::new(device)))
+        }),
     )
 }

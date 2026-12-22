@@ -873,15 +873,18 @@ def extract_efx(pdf_path: Path) -> dict[str, Any]:
             if txt:
                 lines.append((x0, y0, x1, y1, txt, spans))
 
-        # Footnote y_limit
-        fn_ys = [
-            l[1]
-            for l in lines
-            if l[4].startswith("+: Effect control") or l[4].startswith("The correspondence")
-        ]
-        y_limit = min(fn_ys) - 5.0 if fn_ys else 780.0
-
         for cond in (lambda x: x < 295.0, lambda x: x >= 295.0):
+            # Per-column footnote y_limit (right footnote sits slightly higher than left)
+            fn_ys = [
+                l[1]
+                for l in lines
+                if cond(l[0])
+                and (
+                    l[4].startswith("+: Effect control")
+                    or l[4].startswith("The correspondence")
+                )
+            ]
+            y_limit = min(fn_ys) - 3.0 if fn_ys else 780.0
             col_lines = [l for l in lines if cond(l[0]) and 65.0 <= l[1] < y_limit]
             rows = group_rows_by_y(col_lines, y_index=1, x_index=0, tol=3.0)
 

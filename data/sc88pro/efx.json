@@ -5446,6 +5446,16 @@
           "unit": "dB",
           "display_formula": "value - 64",
           "efx_control": null
+        },
+        {
+          "param_index": 20,
+          "roland_address_lsb": 22,
+          "name": "Level",
+          "control_kind": "range",
+          "min": 0,
+          "max": 127,
+          "default": 95,
+          "efx_control": null
         }
       ]
     },

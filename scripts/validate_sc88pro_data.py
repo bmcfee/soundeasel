@@ -254,6 +254,9 @@ def validate_efx(data: dict[str, Any]) -> None:
             if p.get("efx_control") not in (None, 1, 2):
                 raise AssertionError(f"{pctx}: invalid efx_control {p.get('efx_control')!r}")
 
+        if 0x16 not in seen_lsbs:
+            raise AssertionError(f"{ctx}: missing output Level parameter at 0x16")
+
     print(f"OK efx.json      : {len(algorithms)} algorithms (+ Thru), {total_params} parameters, 14 data tables")
 
 

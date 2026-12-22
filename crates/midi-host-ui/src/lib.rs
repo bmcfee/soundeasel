@@ -4,16 +4,49 @@
 //! Zero MIDI I/O or host framework dependencies: compiles identically for both
 //! standalone (`eframe`) and CLAP (`nice-plug-egui` / `egui-baseview`) targets.
 
+use std::f32::consts::PI;
 use std::fs;
 use std::hash::Hash;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke};
+use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
 use midi_host_core::{
     export_device_sync_syx, BindingBadge, HostPersistedState, MidiLearnEngine, OutboundQueue,
     SynthDevice,
 };
+
+/// Applies a cohesive dark hardware-studio visual theme for `midi-host-ui`.
+///
+/// Safe to call once at host startup (both standalone `eframe` and CLAP).
+pub fn apply_host_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = Color32::from_rgb(18, 20, 24);
+    visuals.window_fill = Color32::from_rgb(24, 27, 33);
+    visuals.extreme_bg_color = Color32::from_rgb(13, 15, 18);
+    visuals.faint_bg_color = Color32::from_rgb(24, 27, 32);
+    visuals.selection.bg_fill = Color32::from_rgb(38, 105, 175);
+    visuals.selection.stroke = Stroke::new(1.0, Color32::from_rgb(125, 195, 255));
+    visuals.widgets.inactive.bg_fill = Color32::from_rgb(33, 37, 45);
+    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(30, 34, 41);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(56, 62, 74));
+    visuals.widgets.hovered.bg_fill = Color32::from_rgb(44, 50, 62);
+    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(42, 48, 60);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(95, 130, 175));
+    visuals.widgets.active.bg_fill = Color32::from_rgb(52, 64, 82);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, Color32::from_rgb(125, 190, 255));
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(4);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(4);
+    visuals.widgets.active.corner_radius = CornerRadius::same(4);
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.set_visuals_of(egui::Theme::Dark, visuals);
+
+    ctx.style_mut_of(egui::Theme::Dark, |style| {
+        style.spacing.item_spacing = Vec2::new(7.0, 5.0);
+        style.spacing.button_padding = Vec2::new(7.0, 3.5);
+        style.spacing.slider_width = 110.0;
+    });
+}
 
 /// Mutable context passed from a host (standalone or CLAP) into [`SynthUi::ui`].
 pub struct HostUiContext<'a, D: SynthDevice> {
@@ -408,6 +441,425 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         changed
     }
 
+    /// Renders a hardware-style rotary knob for `param_id` with vertical drag,
+    /// double-click reset, right-click Vital-style MIDI Learn menu, formatted
+    /// value readout, and compact CC / Context Bank badge.
+    #[allow(clippy::too_many_arguments)]
+    pub fn learnable_knob(
+        &mut self,
+        ui: &mut egui::Ui,
+        device: &D,
+        param_id: D::ParamId,
+        label: &str,
+        value: &mut u8,
+        range: RangeInclusive<u8>,
+        default_val: u8,
+        bipolar: bool,
+        accent: Color32,
+        diameter: f32,
+        display_value: &str,
+        control_tag: Option<&str>,
+    ) -> bool {
+        let badge = self.learn.badge_for_param(
+            device,
+            &self.persisted.device_state,
+            self.active_tab_id,
+            &param_id,
+        );
+        let has_explicit = self.learn.table.find_by_param(&param_id).is_some();
+        let mut changed = false;
+        let mut reset_clicked = false;
+        let mut learn_clicked = false;
+        let mut clear_clicked = false;
+
+        let min_v = *range.start();
+        let max_v = *range.end();
+        let span = f32::from(max_v.saturating_sub(min_v)).max(1.0);
+        let norm = (f32::from((*value).clamp(min_v, max_v).saturating_sub(min_v)) / span)
+            .clamp(0.0, 1.0);
+
+        let col_w = (diameter + 36.0).max(78.0);
+        ui.allocate_ui_with_layout(
+            Vec2::new(col_w, diameter + 50.0),
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| {
+                // Top label + optional [C1]/[C2] tag
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(label)
+                            .size(10.5)
+                            .strong()
+                            .color(Color32::from_gray(240)),
+                    );
+                    if let Some(tag) = control_tag {
+                        ui.label(
+                            RichText::new(tag)
+                                .monospace()
+                                .size(9.5)
+                                .color(Color32::from_rgb(130, 210, 255)),
+                        );
+                    }
+                });
+
+                // Interactive rotary dial
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::splat(diameter), Sense::click_and_drag());
+
+                if resp.double_clicked() {
+                    *value = default_val;
+                    changed = true;
+                } else if resp.dragged() {
+                    let fine = ui.input(|i| i.modifiers.shift);
+                    let sensitivity = if fine { 0.0025 } else { 0.0075 };
+                    let delta = -resp.drag_delta().y * sensitivity;
+                    let new_norm = (norm + delta).clamp(0.0, 1.0);
+                    let new_raw = min_v + (new_norm * span).round() as u8;
+                    if new_raw != *value {
+                        *value = new_raw;
+                        changed = true;
+                    }
+                } else if resp.hovered() {
+                    let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
+                    if scroll_y.abs() > 0.5 {
+                        let step = if scroll_y > 0.0 { 1i16 } else { -1i16 };
+                        let new_raw = (i16::from(*value) + step)
+                            .clamp(i16::from(min_v), i16::from(max_v))
+                            as u8;
+                        if new_raw != *value {
+                            *value = new_raw;
+                            changed = true;
+                        }
+                    }
+                }
+
+                // Draw rotary knob via egui::Painter
+                let painter = ui.painter_at(rect.expand(4.0));
+                let center = rect.center();
+                let radius = diameter * 0.42;
+                let arc_r = diameter * 0.48;
+
+                // 270-degree sweep: 135 deg (bottom-left) clockwise to 405 deg (bottom-right)
+                let start_ang = 0.75 * PI;
+                let sweep = 1.5 * PI;
+                let cur_norm = (f32::from((*value).clamp(min_v, max_v).saturating_sub(min_v))
+                    / span)
+                    .clamp(0.0, 1.0);
+                let val_ang = start_ang + cur_norm * sweep;
+
+                // Background track arc (dark recess so it reads cleanly on colored BOSS panels)
+                painter.add(Shape::line(
+                    sample_arc_points(center, arc_r, start_ang, start_ang + sweep, 28),
+                    Stroke::new(3.0, Color32::from_rgba_unmultiplied(12, 14, 18, 200)),
+                ));
+
+                // Active value arc (bipolar from 12-o'clock or unipolar from start)
+                let (a0, a1) = if bipolar {
+                    let mid_ang = start_ang + 0.5 * sweep;
+                    if val_ang >= mid_ang {
+                        (mid_ang, val_ang)
+                    } else {
+                        (val_ang, mid_ang)
+                    }
+                } else {
+                    (start_ang, val_ang)
+                };
+                if (a1 - a0).abs() > 0.02 {
+                    painter.add(Shape::line(
+                        sample_arc_points(center, arc_r, a0, a1, 20),
+                        Stroke::new(3.2, accent),
+                    ));
+                }
+
+                // Center detent tick for bipolar knobs
+                if bipolar {
+                    let mid_ang = start_ang + 0.5 * sweep;
+                    let t0 = Pos2::new(
+                        center.x + (arc_r - 2.0) * mid_ang.cos(),
+                        center.y + (arc_r - 2.0) * mid_ang.sin(),
+                    );
+                    let t1 = Pos2::new(
+                        center.x + (arc_r + 3.0) * mid_ang.cos(),
+                        center.y + (arc_r + 3.0) * mid_ang.sin(),
+                    );
+                    painter.line_segment([t0, t1], Stroke::new(1.2, Color32::from_gray(160)));
+                }
+
+                // Classic BOSS-style dark knurled cap with crisp silver/status rim
+                let body_fill = if resp.dragged() {
+                    Color32::from_rgb(44, 48, 56)
+                } else if resp.hovered() {
+                    Color32::from_rgb(34, 38, 45)
+                } else {
+                    Color32::from_rgb(22, 24, 29)
+                };
+                let rim_color = match badge {
+                    Some(BindingBadge::Learning) => Color32::from_rgb(255, 110, 70),
+                    Some(BindingBadge::Explicit { latched: true, .. }) => {
+                        Color32::from_rgb(80, 215, 135)
+                    }
+                    Some(BindingBadge::ContextBank { latched: true, .. }) => {
+                        Color32::from_rgb(95, 185, 255)
+                    }
+                    Some(BindingBadge::Explicit { latched: false, .. })
+                    | Some(BindingBadge::ContextBank { latched: false, .. }) => {
+                        Color32::from_rgb(230, 175, 55)
+                    }
+                    None => Color32::from_gray(125),
+                };
+                painter.circle(center, radius, body_fill, Stroke::new(1.6, rim_color));
+
+                // Pointer line
+                let p_in = Pos2::new(
+                    center.x + (radius * 0.22) * val_ang.cos(),
+                    center.y + (radius * 0.22) * val_ang.sin(),
+                );
+                let p_out = Pos2::new(
+                    center.x + (radius * 0.85) * val_ang.cos(),
+                    center.y + (radius * 0.85) * val_ang.sin(),
+                );
+                painter.line_segment([p_in, p_out], Stroke::new(2.2, Color32::WHITE));
+
+                let tip = format!(
+                    "{label}: {display_value} (raw {} / 0x{:02X})\nDrag vertically (Shift=fine) • Double-click=reset • Right-click=MIDI Learn",
+                    *value, *value
+                );
+                let resp = resp.on_hover_text(tip);
+                attach_param_context_menu(
+                    &resp,
+                    has_explicit,
+                    &mut learn_clicked,
+                    &mut clear_clicked,
+                    &mut reset_clicked,
+                );
+
+                // Value readout on its own line
+                ui.label(
+                    RichText::new(display_value)
+                        .monospace()
+                        .size(10.5)
+                        .color(Color32::from_gray(215)),
+                );
+
+                // Reserved badge row so all knobs align vertically even when some lack badges
+                ui.allocate_ui_with_layout(
+                    Vec2::new(col_w, 16.0),
+                    egui::Layout::top_down(egui::Align::Center),
+                    |ui| {
+                        if let Some(b) = badge {
+                            let b_resp = render_binding_badge(ui, b);
+                            attach_param_context_menu(
+                                &b_resp,
+                                has_explicit,
+                                &mut learn_clicked,
+                                &mut clear_clicked,
+                                &mut reset_clicked,
+                            );
+                        }
+                    },
+                );
+            },
+        );
+
+        self.apply_widget_actions(
+            &param_id,
+            learn_clicked,
+            clear_clicked,
+            reset_clicked,
+            &mut changed,
+            || *value = default_val,
+        );
+        changed
+    }
+
+    /// Renders a hardware-style vertical fader (e.g. for Graphic EQ / Parametric EQ bands)
+    /// with double-click reset, right-click MIDI Learn menu, and pickup badge.
+    #[allow(clippy::too_many_arguments)]
+    pub fn learnable_vslider(
+        &mut self,
+        ui: &mut egui::Ui,
+        device: &D,
+        param_id: D::ParamId,
+        label: &str,
+        value: &mut u8,
+        range: RangeInclusive<u8>,
+        default_val: u8,
+        bipolar: bool,
+        accent: Color32,
+        height: f32,
+        display_value: &str,
+    ) -> bool {
+        let badge = self.learn.badge_for_param(
+            device,
+            &self.persisted.device_state,
+            self.active_tab_id,
+            &param_id,
+        );
+        let has_explicit = self.learn.table.find_by_param(&param_id).is_some();
+        let mut changed = false;
+        let mut reset_clicked = false;
+        let mut learn_clicked = false;
+        let mut clear_clicked = false;
+
+        let min_v = *range.start();
+        let max_v = *range.end();
+        let span = f32::from(max_v.saturating_sub(min_v)).max(1.0);
+
+        ui.allocate_ui_with_layout(
+            Vec2::new(50.0, height + 50.0),
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| {
+                ui.label(
+                    RichText::new(label)
+                        .size(10.5)
+                        .strong()
+                        .color(Color32::from_gray(235)),
+                );
+
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::new(28.0, height), Sense::click_and_drag());
+
+                let track_top = rect.top() + 8.0;
+                let track_bot = rect.bottom() - 8.0;
+                let track_h = (track_bot - track_top).max(1.0);
+
+                if resp.double_clicked() {
+                    *value = default_val;
+                    changed = true;
+                } else if resp.dragged() {
+                    if let Some(pos) = resp.interact_pointer_pos() {
+                        let new_norm = ((track_bot - pos.y) / track_h).clamp(0.0, 1.0);
+                        let new_raw = min_v + (new_norm * span).round() as u8;
+                        if new_raw != *value {
+                            *value = new_raw;
+                            changed = true;
+                        }
+                    }
+                } else if resp.hovered() {
+                    let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
+                    if scroll_y.abs() > 0.5 {
+                        let step = if scroll_y > 0.0 { 1i16 } else { -1i16 };
+                        let new_raw = (i16::from(*value) + step)
+                            .clamp(i16::from(min_v), i16::from(max_v))
+                            as u8;
+                        if new_raw != *value {
+                            *value = new_raw;
+                            changed = true;
+                        }
+                    }
+                }
+
+                let cur_norm = (f32::from((*value).clamp(min_v, max_v).saturating_sub(min_v))
+                    / span)
+                    .clamp(0.0, 1.0);
+                let thumb_y = track_bot - cur_norm * track_h;
+                let cx = rect.center().x;
+
+                let painter = ui.painter_at(rect.expand(2.0));
+
+                // Groove
+                let groove = Rect::from_min_max(
+                    Pos2::new(cx - 2.5, track_top),
+                    Pos2::new(cx + 2.5, track_bot),
+                );
+                painter.rect_filled(groove, CornerRadius::same(2), Color32::from_gray(24));
+
+                // Center detent ticks for bipolar faders
+                let mid_y = 0.5 * (track_top + track_bot);
+                if bipolar {
+                    painter.line_segment(
+                        [Pos2::new(cx - 10.0, mid_y), Pos2::new(cx + 10.0, mid_y)],
+                        Stroke::new(1.0, Color32::from_gray(110)),
+                    );
+                }
+
+                // Active fill bar
+                let (fy0, fy1) = if bipolar {
+                    if thumb_y < mid_y {
+                        (thumb_y, mid_y)
+                    } else {
+                        (mid_y, thumb_y)
+                    }
+                } else {
+                    (thumb_y, track_bot)
+                };
+                if (fy1 - fy0).abs() > 0.5 {
+                    painter.rect_filled(
+                        Rect::from_min_max(Pos2::new(cx - 2.5, fy0), Pos2::new(cx + 2.5, fy1)),
+                        CornerRadius::same(1),
+                        accent,
+                    );
+                }
+
+                // Hardware fader cap
+                let cap = Rect::from_center_size(Pos2::new(cx, thumb_y), Vec2::new(22.0, 11.0));
+                let cap_fill = if resp.dragged() {
+                    Color32::from_gray(95)
+                } else if resp.hovered() {
+                    Color32::from_gray(80)
+                } else {
+                    Color32::from_gray(64)
+                };
+                painter.rect_filled(cap, CornerRadius::same(2), cap_fill);
+                painter.rect_stroke(
+                    cap,
+                    CornerRadius::same(2),
+                    Stroke::new(1.0, Color32::from_gray(150)),
+                    egui::StrokeKind::Inside,
+                );
+                painter.line_segment(
+                    [Pos2::new(cap.left() + 3.0, thumb_y), Pos2::new(cap.right() - 3.0, thumb_y)],
+                    Stroke::new(1.5, Color32::WHITE),
+                );
+
+                let tip = format!(
+                    "{label}: {display_value} (raw {} / 0x{:02X})\nDrag vertically • Double-click=reset • Right-click=MIDI Learn",
+                    *value, *value
+                );
+                let resp = resp.on_hover_text(tip);
+                attach_param_context_menu(
+                    &resp,
+                    has_explicit,
+                    &mut learn_clicked,
+                    &mut clear_clicked,
+                    &mut reset_clicked,
+                );
+
+                ui.label(
+                    RichText::new(display_value)
+                        .monospace()
+                        .size(10.0)
+                        .color(Color32::from_gray(215)),
+                );
+                ui.allocate_ui_with_layout(
+                    Vec2::new(50.0, 16.0),
+                    egui::Layout::top_down(egui::Align::Center),
+                    |ui| {
+                        if let Some(b) = badge {
+                            let b_resp = render_binding_badge(ui, b);
+                            attach_param_context_menu(
+                                &b_resp,
+                                has_explicit,
+                                &mut learn_clicked,
+                                &mut clear_clicked,
+                                &mut reset_clicked,
+                            );
+                        }
+                    },
+                );
+            },
+        );
+
+        self.apply_widget_actions(
+            &param_id,
+            learn_clicked,
+            clear_clicked,
+            reset_clicked,
+            &mut changed,
+            || *value = default_val,
+        );
+        changed
+    }
+
     fn apply_widget_actions(
         &mut self,
         param_id: &D::ParamId,
@@ -438,6 +890,23 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             self.learn.unlatch_param(param_id);
         }
     }
+}
+
+fn sample_arc_points(
+    center: Pos2,
+    radius: f32,
+    start_angle: f32,
+    end_angle: f32,
+    steps: usize,
+) -> Vec<Pos2> {
+    let n = steps.max(2);
+    (0..=n)
+        .map(|i| {
+            let t = (i as f32) / (n as f32);
+            let a = start_angle + t * (end_angle - start_angle);
+            Pos2::new(center.x + radius * a.cos(), center.y + radius * a.sin())
+        })
+        .collect()
 }
 
 fn attach_param_context_menu(
@@ -609,15 +1078,22 @@ pub fn render_host_toolbar<D: SynthDevice>(
     toolbar: &mut HostToolbarState,
     port_controls: impl FnOnce(&mut egui::Ui),
 ) {
+    // Row 1: Device brand + Host MIDI I/O routing
     ui.horizontal_wrapped(|ui| {
-        ui.strong(device.name());
+        ui.label(
+            RichText::new(device.name())
+                .strong()
+                .size(14.0)
+                .color(Color32::from_rgb(130, 195, 255)),
+        );
         ui.separator();
-
-        // Host-supplied MIDI port controls slot
         port_controls(ui);
+    });
 
-        ui.separator();
+    ui.add_space(2.0);
 
+    // Row 2: Hardware actions, Patch/SysEx I/O, Context Bank, SysEx Pace
+    ui.horizontal_wrapped(|ui| {
         if ui
             .button("Reset")
             .on_hover_text("Send device reset SysEx (e.g. GS Reset)")
@@ -707,7 +1183,7 @@ pub fn render_host_toolbar<D: SynthDevice>(
                 .corner_radius(CornerRadius::same(4))
                 .inner_margin(Margin::symmetric(8, 4))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new("MIDI Learn: turn a knob or press Esc to cancel")
                                 .strong()
