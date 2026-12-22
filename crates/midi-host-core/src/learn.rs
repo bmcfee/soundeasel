@@ -250,6 +250,46 @@ impl<P: Clone + Eq + Hash> MidiLearnEngine<P> {
         }
     }
 
+    /// Pre-allocates binding and takeover storage so real-time audio callbacks
+    /// can look up, update, or learn CC bindings without heap allocation.
+    pub fn preallocate(&mut self, capacity: usize) {
+        if self.table.bindings.capacity() < capacity {
+            self.table
+                .bindings
+                .reserve(capacity - self.table.bindings.len());
+        }
+        if self.explicit_takeover.capacity() < capacity {
+            self.explicit_takeover
+                .reserve(capacity - self.explicit_takeover.len());
+        }
+        for entry in &self.table.bindings {
+            self.explicit_takeover.entry(entry.key).or_default();
+        }
+    }
+
+    /// Resolves which parameter `(channel, cc)` currently controls (explicit
+    /// binding first, then enabled Context Bank slot) without mutating state.
+    pub fn resolve_cc_target<D>(
+        &self,
+        device: &D,
+        state: &D::State,
+        active_tab_id: u8,
+        channel: u8,
+        cc: u8,
+    ) -> Option<P>
+    where
+        D: SynthDevice<ParamId = P>,
+    {
+        if let Some((_, param)) = self.table.find_by_cc(channel, cc) {
+            return Some(param.clone());
+        }
+        if let Some(slot_idx) = self.table.context_bank_slot_for_cc(channel, cc) {
+            let bank = device.context_bank(state, active_tab_id);
+            return bank[slot_idx].clone();
+        }
+        None
+    }
+
     /// Replaces the mapping table (e.g. after loading a saved patch) and unlatches all bindings.
     pub fn replace_table(&mut self, table: MidiMappingTable<P>) {
         self.table = table;

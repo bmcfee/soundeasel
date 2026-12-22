@@ -38,6 +38,8 @@ pub struct Sc88ProUi {
     pub(crate) cm64_bank_filter: Option<u8>,
     // EFX live search filter (family always derives from active state.efx so UI never desyncs)
     pub(crate) efx_search: String,
+    // Per-algorithm draggable pedalboard panel positions & measured sizes
+    pub(crate) efx_board: efx::EfxPanelBoard,
 }
 
 impl Default for Sc88ProUi {
@@ -52,6 +54,7 @@ impl Default for Sc88ProUi {
             selected_program: 0,
             cm64_bank_filter: None,
             efx_search: String::new(),
+            efx_board: efx::EfxPanelBoard::default(),
         }
     }
 }
@@ -1098,8 +1101,8 @@ mod tests {
         let mut central_min_rect = egui::Rect::NOTHING;
         let mut top_min_rect = egui::Rect::NOTHING;
 
-        // Run two frames so ScrollAreas and wrapped rows settle to their steady-state sizes
-        for _ in 0..2 {
+        // Run three frames so ScrollAreas, wrapped rows, and measured-size board panels settle
+        for _ in 0..3 {
             let raw = egui::RawInput {
                 screen_rect: Some(screen),
                 ..Default::default()
@@ -1158,6 +1161,31 @@ mod tests {
             central_min_rect.bottom(),
             viewport.y
         );
+
+        // Verify measured EFX board panels never overlap each other once settled
+        if dev_ui.active_tab == Sc88ProTab::Efx {
+            let key = (
+                persisted.device_state.efx.type_msb,
+                persisted.device_state.efx.type_lsb,
+            );
+            if let Some(board) = dev_ui.efx_board.layouts.get(&key) {
+                for i in 0..board.positions.len() {
+                    let ri = egui::Rect::from_min_size(board.positions[i], board.measured_sizes[i]);
+                    for j in (i + 1)..board.positions.len() {
+                        let rj = egui::Rect::from_min_size(
+                            board.positions[j],
+                            board.measured_sizes[j],
+                        );
+                        assert!(
+                            !ri.shrink(1.0).intersects(rj.shrink(1.0)),
+                            "{label} @ {}x{}: EFX panels {i} ({ri:?}) and {j} ({rj:?}) overlap",
+                            viewport.x,
+                            viewport.y
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -39,6 +39,17 @@ impl OutboundQueue {
         }
     }
 
+    /// Creates an empty queue with pre-allocated ring capacities so real-time
+    /// audio callbacks (`process()`) can enqueue and drain without heap growth.
+    pub fn with_capacity(cooldown_ms: u32, channel_cap: usize, sysex_cap: usize) -> Self {
+        Self {
+            channel_fifo: VecDeque::with_capacity(channel_cap),
+            sysex_queue: VecDeque::with_capacity(sysex_cap),
+            cooldown_ms,
+            cooldown_remaining_us: 0,
+        }
+    }
+
     /// Returns the configured SysEx pacing cooldown in milliseconds.
     #[inline]
     pub fn cooldown_ms(&self) -> u32 {

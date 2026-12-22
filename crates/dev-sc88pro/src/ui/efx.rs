@@ -3,15 +3,17 @@
 //!
 //! Features:
 //! - Strict family / algorithm sync with `state.efx.(type_msb, type_lsb)` plus `◀`/`▶` stepping
-//! - BOSS compact-pedal inspired enamel panel fills (SD-1 Yellow, DS-1 Orange, CS-3 Blue,
-//!   CE-2 Sky Blue, BF-2 Purple, PH-2 Emerald, AW-2 Lime, TR-2 Teal, DD-3 Silver, PS-2 Cobalt,
-//!   GE-7 Charcoal, RT-20 Mahogany) that dim when a pedal stage is bypassed
-//! - Compact, hardware-accurate topologies for all 64 algorithms inside a viewport-safe
-//!   responsive card layout and both-axis `ScrollArea`
+//! - BOSS compact-pedal inspired enamel panel fills that dim when a pedal stage is bypassed
+//! - Interactive draggable pedalboard canvas: every effect panel can be dragged by its
+//!   `⠿` header bar into any position (with 8px grid snapping, z-order bring-to-front,
+//!   live signal-chain patch cables, and a one-click `Reset Layout` button)
+//! - Exact measured-size auto-layout guaranteeing zero overlapping controls or panels
 
-use std::ops::Range;
+use std::collections::HashMap;
 
-use egui::{Color32, CornerRadius, Frame, Margin, Pos2, RichText, Sense, Stroke, Vec2};
+use egui::{
+    Color32, CornerRadius, CursorIcon, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2,
+};
 use midi_host_ui::HostUiContext;
 
 use crate::data::{catalog, EfxAlgorithm, EfxControlKind, EfxParameter};
@@ -27,6 +29,63 @@ const EFX_FAMILIES: &[&str] = &[
     "Filter", "Drive", "Mod", "Comp", "Chorus", "Dly/Rev", "Pitch", "Lo-Fi/3D", "Series", "Multi",
     "Parallel",
 ];
+
+/// Persistent per-algorithm draggable panel positions & measured sizes.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct EfxPanelBoard {
+    pub(crate) layouts: HashMap<(u8, u8), AlgoBoardState>,
+}
+
+/// Layout state for one EFX algorithm's pedalboard canvas.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct AlgoBoardState {
+    pub(crate) positions: Vec<Pos2>,
+    pub(crate) measured_sizes: Vec<Vec2>,
+    pub(crate) z_order: Vec<usize>,
+    pub(crate) user_arranged: bool,
+    pub(crate) last_auto_width: f32,
+}
+
+impl AlgoBoardState {
+    fn ensure_panels(&mut self, count: usize, initial_sizes: &[Vec2], max_w: f32, gap_x: f32) {
+        if self.positions.len() != count || self.measured_sizes.len() != count {
+            self.measured_sizes = initial_sizes.to_vec();
+            self.z_order = (0..count).collect();
+            self.user_arranged = false;
+            self.recompute_auto_layout(max_w, gap_x, 10.0);
+        } else if !self.user_arranged && (self.last_auto_width - max_w).abs() > 2.0 {
+            self.recompute_auto_layout(max_w, gap_x, 10.0);
+        }
+    }
+
+    fn recompute_auto_layout(&mut self, max_w: f32, gap_x: f32, gap_y: f32) {
+        let count = self.measured_sizes.len();
+        self.positions.resize(count, Pos2::ZERO);
+        let mut x = 0.0f32;
+        let mut y = 0.0f32;
+        let mut row_h = 0.0f32;
+
+        for i in 0..count {
+            let sz = self.measured_sizes[i];
+            if x > 0.0 && x + sz.x > max_w {
+                x = 0.0;
+                y += row_h + gap_y;
+                row_h = 0.0;
+            }
+            self.positions[i] = Pos2::new(x, y);
+            x += sz.x + gap_x;
+            row_h = row_h.max(sz.y);
+        }
+        self.last_auto_width = max_w;
+    }
+
+    fn bring_to_front(&mut self, idx: usize) {
+        if let Some(pos) = self.z_order.iter().position(|&k| k == idx) {
+            self.z_order.remove(pos);
+            self.z_order.push(idx);
+        }
+    }
+}
 
 /// BOSS stompbox enamel color scheme for an effect or pedalboard stage.
 #[derive(Clone, Copy, Debug)]
@@ -54,9 +113,8 @@ impl Sc88ProUi {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("EFX:").strong());
 
-            // Prev / Next stepper across 00 (Thru) .. 64
             let cur_pos: usize = active_algo.map_or(0, |a| usize::from(a.index));
-            let total_slots = cat.efx.algorithms.len() + 1; // 65 (0=Thru, 1..=64)
+            let total_slots = cat.efx.algorithms.len() + 1;
             if ui
                 .button("◀")
                 .on_hover_text("Previous EFX algorithm")
@@ -188,7 +246,10 @@ impl Sc88ProUi {
                                     let lbl = format!("{:02} {}", algo.index, algo.name);
                                     let btn = if is_cur {
                                         egui::Button::new(
-                                            RichText::new(lbl).strong().size(11.5).color(Color32::WHITE),
+                                            RichText::new(lbl)
+                                                .strong()
+                                                .size(11.5)
+                                                .color(Color32::WHITE),
                                         )
                                         .fill(theme.panel_bg)
                                         .stroke(Stroke::new(1.2, theme.accent))
@@ -246,6 +307,11 @@ impl Sc88ProUi {
                 // 4. Hardware-topology EFX faceplate scoped by (type_msb, type_lsb) ID
                 let rack_inner_w = (viewport_w - 22.0).max(240.0);
                 if let Some(algo) = active_algo {
+                    let board_state = self
+                        .efx_board
+                        .layouts
+                        .entry((algo.type_msb, algo.type_lsb))
+                        .or_default();
                     ui.push_id(("efx_hw_faceplate", algo.type_msb, algo.type_lsb), |ui| {
                         render_efx_hardware_faceplate(
                             ui,
@@ -253,6 +319,7 @@ impl Sc88ProUi {
                             &state,
                             algo,
                             rack_inner_w,
+                            board_state,
                             ctx,
                         );
                     });
@@ -467,7 +534,689 @@ fn render_efx_bottom_strip(
 }
 
 // ---------------------------------------------------------------------------
-// Hardware Topology Dispatch & Compact BOSS-Inspired Renderers
+// Draggable Pedalboard Canvas Engine
+// ---------------------------------------------------------------------------
+
+enum PanelBody<'a> {
+    ParamGroup {
+        params: Vec<&'a EfxParameter>,
+        strip_prefix: &'static str,
+    },
+    UnifiedStompbox {
+        main: Vec<&'a EfxParameter>,
+        out: Vec<&'a EfxParameter>,
+    },
+    RotaryModule {
+        params: Vec<&'a EfxParameter>,
+    },
+    EqShelfBand {
+        freq: Option<&'a EfxParameter>,
+        gain: Option<&'a EfxParameter>,
+    },
+    EqMidBand {
+        q: Option<&'a EfxParameter>,
+        freq: Option<&'a EfxParameter>,
+        gain: Option<&'a EfxParameter>,
+    },
+    SingleKnob {
+        param: Option<&'a EfxParameter>,
+        label: &'static str,
+    },
+    SpectrumBands {
+        algo: &'a EfxAlgorithm,
+    },
+    SpectrumOut {
+        width: Option<&'a EfxParameter>,
+        pan: Option<&'a EfxParameter>,
+        level: Option<&'a EfxParameter>,
+    },
+    MultiTapMatrix {
+        times: Vec<&'a EfxParameter>,
+        levels: Vec<&'a EfxParameter>,
+    },
+}
+
+struct BoardPanel<'a> {
+    title: String,
+    theme: BossTheme,
+    header_switch: Option<&'a EfxParameter>,
+    static_led: Option<bool>,
+    max_width: f32,
+    est_size: Vec2,
+    body: PanelBody<'a>,
+}
+
+/// Renders a hardware rack header with a `Reset Layout` button and an interactive
+/// draggable pedalboard canvas where every panel can be dragged into position.
+#[allow(clippy::too_many_arguments)]
+fn render_draggable_rack(
+    ui: &mut egui::Ui,
+    device: &Sc88Pro,
+    state: &Sc88ProState,
+    algo: &EfxAlgorithm,
+    rack_title: &str,
+    rack_accent: Color32,
+    rack_w: f32,
+    draw_chain_cables: bool,
+    board: &mut AlgoBoardState,
+    panels: Vec<BoardPanel<'_>>,
+    top_banner: impl FnOnce(&mut egui::Ui),
+    ctx: &mut HostUiContext<'_, Sc88Pro>,
+) {
+    let gap_x = if draw_chain_cables { 24.0 } else { 10.0 };
+    let gap_y = 10.0;
+    let initial_sizes: Vec<Vec2> = panels.iter().map(|p| p.est_size).collect();
+    board.ensure_panels(panels.len(), &initial_sizes, rack_w, gap_x);
+
+    Frame::new()
+        .fill(Color32::from_rgb(20, 23, 28))
+        .stroke(Stroke::new(1.1, rack_accent.gamma_multiply(0.65)))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::same(8))
+        .show(ui, |ui| {
+            // Rack header bar + drag hint + Reset Layout button
+            ui.horizontal_wrapped(|ui| {
+                let (dot_rect, _) = ui.allocate_exact_size(Vec2::new(5.0, 14.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(dot_rect, CornerRadius::same(2), rack_accent);
+                ui.label(
+                    RichText::new(rack_title)
+                        .strong()
+                        .size(11.5)
+                        .color(rack_accent),
+                );
+                if panels.len() > 1 {
+                    ui.separator();
+                    ui.label(
+                        RichText::new("Drag ⠿ headers to arrange")
+                            .size(10.5)
+                            .weak(),
+                    );
+                    let reset_btn = if board.user_arranged {
+                        egui::Button::new(
+                            RichText::new("Reset Layout")
+                                .size(10.5)
+                                .strong()
+                                .color(Color32::WHITE),
+                        )
+                        .fill(Color32::from_rgb(45, 78, 122))
+                    } else {
+                        egui::Button::new(RichText::new("Auto-Arrange").size(10.5))
+                    };
+                    if ui
+                        .add(reset_btn)
+                        .on_hover_text("Snap all effect panels back into clean rows")
+                        .clicked()
+                    {
+                        board.user_arranged = false;
+                        board.recompute_auto_layout(rack_w, gap_x, gap_y);
+                    }
+                }
+            });
+
+            ui.add_space(4.0);
+            top_banner(ui);
+
+            // Compute canvas bounding rect enclosing all panels
+            let mut max_x = rack_w.min(200.0);
+            let mut max_y = 110.0f32;
+            for i in 0..panels.len() {
+                let pos = board.positions[i];
+                let sz = board.measured_sizes[i];
+                max_x = max_x.max(pos.x + sz.x + 6.0);
+                max_y = max_y.max(pos.y + sz.y + 6.0);
+            }
+            let canvas_size = Vec2::new(max_x.max(rack_w.min(max_x)), max_y);
+            let (canvas_rect, _) = ui.allocate_exact_size(canvas_size, Sense::hover());
+
+            // Subtle pedalboard dot grid when user is arranging multiple panels
+            if panels.len() > 1 {
+                let painter = ui.painter_at(canvas_rect);
+                let grid_col = Color32::from_rgba_unmultiplied(120, 132, 152, 24);
+                let step = 24.0;
+                let mut gx = canvas_rect.left() + step;
+                while gx < canvas_rect.right() {
+                    let mut gy = canvas_rect.top() + step;
+                    while gy < canvas_rect.bottom() {
+                        painter.circle_filled(Pos2::new(gx, gy), 1.0, grid_col);
+                        gy += step;
+                    }
+                    gx += step;
+                }
+
+                // Draw signal-chain patch cables between consecutive stages on Series/Multi boards
+                if draw_chain_cables && panels.len() >= 2 {
+                    let cable_stroke = Stroke::new(2.0, Color32::from_rgb(125, 138, 160));
+                    for i in 0..(panels.len() - 1) {
+                        let a_pos = canvas_rect.min + board.positions[i].to_vec2();
+                        let a_sz = board.measured_sizes[i];
+                        let b_pos = canvas_rect.min + board.positions[i + 1].to_vec2();
+                        let b_sz = board.measured_sizes[i + 1];
+
+                        let start = Pos2::new(a_pos.x + a_sz.x, a_pos.y + a_sz.y * 0.5);
+                        let end = Pos2::new(b_pos.x, b_pos.y + b_sz.y * 0.5);
+
+                        if (start.y - end.y).abs() < 40.0 && end.x >= start.x - 4.0 {
+                            // Same row: crisp straight arrow
+                            painter.line_segment([start, end], cable_stroke);
+                            draw_arrowhead(&painter, end, Vec2::new(1.0, 0.0), cable_stroke.color);
+                        } else {
+                            // Wrapped or dragged to another row: neat orthogonal patch cable
+                            let mid_y = 0.5 * (start.y + end.y);
+                            let p1 = Pos2::new(start.x + 10.0, start.y);
+                            let p2 = Pos2::new(start.x + 10.0, mid_y);
+                            let p3 = Pos2::new((end.x - 10.0).max(canvas_rect.left() + 2.0), mid_y);
+                            let p4 = Pos2::new(p3.x, end.y);
+                            painter.add(egui::Shape::line(
+                                vec![start, p1, p2, p3, p4, end],
+                                cable_stroke,
+                            ));
+                            draw_arrowhead(&painter, end, Vec2::new(1.0, 0.0), cable_stroke.color);
+                        }
+                    }
+                }
+            }
+
+            // Render panels in z-order (frontmost drawn last so it receives clicks first)
+            let order = board.z_order.clone();
+            let mut dragged_idx: Option<(usize, Vec2, bool)> = None;
+            let mut size_changed = false;
+
+            for idx in order {
+                let panel = &panels[idx];
+                let top_left = canvas_rect.min + board.positions[idx].to_vec2();
+                let child_rect = Rect::from_min_size(
+                    top_left,
+                    Vec2::new(panel.max_width.max(96.0), 1400.0),
+                );
+
+                let mut child_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(child_rect)
+                        .id_salt(("efx_board_panel", algo.type_msb, algo.type_lsb, idx)),
+                );
+
+                let (frame_rect, drag_delta, drag_stopped) = render_board_panel(
+                    &mut child_ui,
+                    device,
+                    state,
+                    algo.index,
+                    panel,
+                    panels.len() > 1,
+                    ctx,
+                );
+
+                let actual_size = frame_rect.size();
+                if (actual_size.x - board.measured_sizes[idx].x).abs() > 1.5
+                    || (actual_size.y - board.measured_sizes[idx].y).abs() > 1.5
+                {
+                    board.measured_sizes[idx] = actual_size;
+                    size_changed = true;
+                }
+
+                if drag_delta != Vec2::ZERO || drag_stopped {
+                    dragged_idx = Some((idx, drag_delta, drag_stopped));
+                }
+            }
+
+            // Apply drag movement & 8px grid snap on release
+            if let Some((idx, delta, stopped)) = dragged_idx {
+                if delta != Vec2::ZERO {
+                    board.user_arranged = true;
+                    board.bring_to_front(idx);
+                    board.positions[idx].x = (board.positions[idx].x + delta.x).max(0.0);
+                    board.positions[idx].y = (board.positions[idx].y + delta.y).max(0.0);
+                }
+                if stopped && board.user_arranged {
+                    board.positions[idx].x = (board.positions[idx].x / 8.0).round() * 8.0;
+                    board.positions[idx].y = (board.positions[idx].y / 8.0).round() * 8.0;
+                }
+                ui.ctx().request_repaint();
+            } else if size_changed && !board.user_arranged {
+                // First frame measured exact sizes -> immediately snap into zero-overlap layout
+                board.recompute_auto_layout(rack_w, gap_x, gap_y);
+                ui.ctx().request_repaint();
+            }
+        });
+}
+
+fn draw_arrowhead(painter: &egui::Painter, tip: Pos2, dir: Vec2, color: Color32) {
+    let d = dir.normalized();
+    let perp = Vec2::new(-d.y, d.x);
+    let p1 = tip - d * 6.0 + perp * 3.5;
+    let p2 = tip - d * 6.0 - perp * 3.5;
+    painter.add(egui::Shape::convex_polygon(
+        vec![tip, p1, p2],
+        color,
+        Stroke::NONE,
+    ));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_board_panel(
+    ui: &mut egui::Ui,
+    device: &Sc88Pro,
+    state: &Sc88ProState,
+    algo_idx: u8,
+    panel: &BoardPanel<'_>,
+    draggable: bool,
+    ctx: &mut HostUiContext<'_, Sc88Pro>,
+) -> (Rect, Vec2, bool) {
+    let sw_on = panel
+        .header_switch
+        .map(|p| state.efx.params[usize::from(p.param_index - 1)] != 0);
+    let led_state = sw_on.or(panel.static_led);
+    let is_bypassed = led_state == Some(false);
+
+    let border_col = if is_bypassed {
+        Color32::from_gray(64)
+    } else {
+        panel.theme.accent.gamma_multiply(0.92)
+    };
+    let bg_col = if is_bypassed {
+        Color32::from_rgb(24, 25, 29)
+    } else {
+        panel.theme.panel_bg
+    };
+
+    let mut drag_delta = Vec2::ZERO;
+    let mut drag_stopped = false;
+
+    let frame_resp = Frame::new()
+        .fill(bg_col)
+        .stroke(Stroke::new(1.3, border_col))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::same(8))
+        .show(ui, |ui| {
+            ui.set_max_width((panel.max_width - 18.0).max(86.0));
+            ui.vertical(|ui| {
+                // Header strip (with grip handle + LED + title + optional bypass toggle)
+                ui.horizontal(|ui| {
+                    if draggable {
+                        let (grip_rect, grip_resp) =
+                            ui.allocate_exact_size(Vec2::new(14.0, 16.0), Sense::drag());
+                        ui.painter().text(
+                            grip_rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "⠿",
+                            egui::FontId::proportional(12.0),
+                            Color32::from_gray(195),
+                        );
+                        let grip_dragged = grip_resp.dragged();
+                        let grip_resp = grip_resp.on_hover_cursor(if grip_dragged {
+                            CursorIcon::Grabbing
+                        } else {
+                            CursorIcon::Grab
+                        });
+                        if grip_resp.dragged() {
+                            drag_delta += grip_resp.drag_delta();
+                        }
+                        if grip_resp.drag_stopped() {
+                            drag_stopped = true;
+                        }
+                    }
+
+                    if let Some(on) = led_state {
+                        let (led_rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(9.0), Sense::hover());
+                        let led_col = if on {
+                            Color32::from_rgb(255, 70, 50)
+                        } else {
+                            Color32::from_gray(62)
+                        };
+                        ui.painter().circle_filled(led_rect.center(), 4.0, led_col);
+                    }
+
+                    // Make the title label itself draggable too!
+                    let title_text = RichText::new(&panel.title).strong().size(11.0).color(
+                        if is_bypassed {
+                            Color32::from_gray(135)
+                        } else {
+                            Color32::WHITE
+                        },
+                    );
+                    let title_resp = ui.add(
+                        egui::Label::new(title_text)
+                            .selectable(false)
+                            .sense(if draggable {
+                                Sense::drag()
+                            } else {
+                                Sense::hover()
+                            }),
+                    );
+                    if draggable {
+                        let title_dragged = title_resp.dragged();
+                        let title_resp = title_resp.on_hover_cursor(if title_dragged {
+                            CursorIcon::Grabbing
+                        } else {
+                            CursorIcon::Grab
+                        });
+                        if title_resp.dragged() {
+                            drag_delta += title_resp.drag_delta();
+                        }
+                        if title_resp.drag_stopped() {
+                            drag_stopped = true;
+                        }
+                    }
+
+                    if let Some(sw) = panel.header_switch {
+                        let mut active = state.efx.params[usize::from(sw.param_index - 1)] != 0;
+                        let lbl = if active { "ON" } else { "BYP" };
+                        if ctx.learnable_toggle_button(
+                            ui,
+                            device,
+                            Sc88ProParamId::EfxParam(sw.param_index),
+                            &mut active,
+                            lbl,
+                            sw.default != 0,
+                        ) {
+                            ctx.push_cmd(Sc88ProCmd::SetEfxParam {
+                                param_index: sw.param_index,
+                                value: u8::from(active),
+                            });
+                        }
+                    }
+                });
+
+                ui.separator();
+
+                match &panel.body {
+                    PanelBody::ParamGroup {
+                        params,
+                        strip_prefix,
+                    } => {
+                        render_param_group_stripped(
+                            ui,
+                            device,
+                            state,
+                            algo_idx,
+                            strip_prefix,
+                            params,
+                            panel.theme.accent,
+                            ctx,
+                        );
+                    }
+                    PanelBody::UnifiedStompbox { main, out } => {
+                        render_unified_stompbox_body(
+                            ui,
+                            device,
+                            state,
+                            algo_idx,
+                            main,
+                            out,
+                            panel.theme.accent,
+                            ctx,
+                        );
+                    }
+                    PanelBody::RotaryModule { params } => {
+                        render_rotary_module_body(
+                            ui,
+                            device,
+                            state,
+                            algo_idx,
+                            params,
+                            panel.theme.accent,
+                            ctx,
+                        );
+                    }
+                    PanelBody::EqShelfBand { freq, gain } => {
+                        if let Some(p) = freq {
+                            render_eq_freq_toggle(ui, device, state, p, ctx);
+                            ui.add_space(4.0);
+                        }
+                        if let Some(p) = gain {
+                            render_efx_knob_param(
+                                ui,
+                                device,
+                                state,
+                                p,
+                                "Gain",
+                                panel.theme.accent,
+                                40.0,
+                                ctx,
+                            );
+                        }
+                    }
+                    PanelBody::EqMidBand { q, freq, gain } => {
+                        if let Some(p) = q {
+                            render_eq_q_combo(ui, device, state, algo_idx, p, ctx);
+                            ui.add_space(4.0);
+                        }
+                        ui.horizontal(|ui| {
+                            if let Some(p) = freq {
+                                render_efx_knob_param(
+                                    ui,
+                                    device,
+                                    state,
+                                    p,
+                                    "Freq",
+                                    panel.theme.accent,
+                                    40.0,
+                                    ctx,
+                                );
+                            }
+                            if let Some(p) = gain {
+                                render_efx_knob_param(
+                                    ui,
+                                    device,
+                                    state,
+                                    p,
+                                    "Gain",
+                                    panel.theme.accent,
+                                    40.0,
+                                    ctx,
+                                );
+                            }
+                        });
+                    }
+                    PanelBody::SingleKnob { param, label } => {
+                        if let Some(p) = param {
+                            render_efx_knob_param(
+                                ui,
+                                device,
+                                state,
+                                p,
+                                label,
+                                panel.theme.accent,
+                                40.0,
+                                ctx,
+                            );
+                        }
+                    }
+                    PanelBody::SpectrumBands { algo } => {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            for (i, &freq_lbl) in SPECTRUM_BAND_LABELS.iter().enumerate() {
+                                let name = format!("Band {}", i + 1);
+                                if let Some(p) = algo.parameters.iter().find(|p| p.name == name) {
+                                    render_efx_vslider(
+                                        ui,
+                                        device,
+                                        state,
+                                        p,
+                                        freq_lbl,
+                                        panel.theme.accent,
+                                        106.0,
+                                        ctx,
+                                    );
+                                }
+                            }
+                        });
+                    }
+                    PanelBody::SpectrumOut { width, pan, level } => {
+                        if let Some(p) = width {
+                            render_efx_control_compact(
+                                ui,
+                                device,
+                                state,
+                                algo_idx,
+                                p,
+                                panel.theme.accent,
+                                ctx,
+                            );
+                            ui.add_space(4.0);
+                        }
+                        ui.horizontal(|ui| {
+                            if let Some(p) = pan {
+                                render_efx_knob_param(
+                                    ui,
+                                    device,
+                                    state,
+                                    p,
+                                    "Pan",
+                                    panel.theme.accent,
+                                    40.0,
+                                    ctx,
+                                );
+                            }
+                            if let Some(p) = level {
+                                render_efx_knob_param(
+                                    ui,
+                                    device,
+                                    state,
+                                    p,
+                                    "Level",
+                                    panel.theme.accent,
+                                    40.0,
+                                    ctx,
+                                );
+                            }
+                        });
+                    }
+                    PanelBody::MultiTapMatrix { times, levels } => {
+                        ui.horizontal(|ui| {
+                            for p in times {
+                                let lbl = p.name.replace("Dly ", "");
+                                render_efx_knob_param(
+                                    ui,
+                                    device,
+                                    state,
+                                    p,
+                                    &lbl,
+                                    panel.theme.accent,
+                                    38.0,
+                                    ctx,
+                                );
+                            }
+                        });
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            for p in levels {
+                                let lbl = p.name.replace("Dly ", "");
+                                render_efx_knob_param(
+                                    ui,
+                                    device,
+                                    state,
+                                    p,
+                                    &lbl,
+                                    Color32::from_rgb(130, 210, 250),
+                                    38.0,
+                                    ctx,
+                                );
+                            }
+                        });
+                    }
+                }
+            });
+        });
+
+    (frame_resp.response.rect, drag_delta, drag_stopped)
+}
+
+/// Compact toggle button for Stereo-EQ Low/Hi Shelf frequency (`"200 Hz"` / `"400 Hz"`).
+fn render_eq_freq_toggle(
+    ui: &mut egui::Ui,
+    device: &Sc88Pro,
+    state: &Sc88ProState,
+    param: &EfxParameter,
+    ctx: &mut HostUiContext<'_, Sc88Pro>,
+) {
+    let slot = param.param_index;
+    let param_id = Sc88ProParamId::EfxParam(slot);
+    let cur_val = state.efx.params[usize::from(slot - 1)];
+
+    let mut entries: Vec<(u8, &str)> = param
+        .enum_labels
+        .as_ref()
+        .map(|labels| {
+            let mut v: Vec<(u8, &str)> = labels
+                .iter()
+                .filter_map(|(k, lbl)| k.parse::<u8>().ok().map(|b| (b, lbl.as_str())))
+                .collect();
+            v.sort_by_key(|(b, _)| *b);
+            v
+        })
+        .unwrap_or_else(|| vec![(0, "Low"), (1, "High")]);
+    if entries.len() < 2 {
+        entries = vec![(0, "Low"), (1, "High")];
+    }
+    let (off_byte, off_lbl) = entries[0];
+    let (on_byte, on_lbl) = entries[1];
+    let mut is_on = cur_val == on_byte;
+    let def_on = param.default == on_byte;
+    let unit = param.unit.as_deref().unwrap_or("");
+    let lbl = if unit.is_empty() {
+        if is_on { on_lbl } else { off_lbl }.to_string()
+    } else {
+        format!("{} {unit}", if is_on { on_lbl } else { off_lbl })
+    };
+    if ctx.learnable_toggle_button(ui, device, param_id, &mut is_on, &lbl, def_on) {
+        ctx.push_cmd(Sc88ProCmd::SetEfxParam {
+            param_index: slot,
+            value: if is_on { on_byte } else { off_byte },
+        });
+    }
+}
+
+/// Compact Q selector combo for Stereo-EQ Mid 1 / Mid 2 bands.
+fn render_eq_q_combo(
+    ui: &mut egui::Ui,
+    device: &Sc88Pro,
+    state: &Sc88ProState,
+    algo_idx: u8,
+    param: &EfxParameter,
+    ctx: &mut HostUiContext<'_, Sc88Pro>,
+) {
+    let slot = param.param_index;
+    let param_id = Sc88ProParamId::EfxParam(slot);
+    let mut v = state.efx.params[usize::from(slot - 1)];
+    let mut options: Vec<(u8, &str)> = param
+        .enum_labels
+        .as_ref()
+        .map(|labels| {
+            let mut list: Vec<(u8, &str)> = labels
+                .iter()
+                .filter_map(|(k, lbl)| k.parse::<u8>().ok().map(|b| (b, lbl.as_str())))
+                .collect();
+            list.sort_by_key(|(b, _)| *b);
+            list
+        })
+        .unwrap_or_default();
+    if options.is_empty() {
+        options.push((v, "1.0"));
+    }
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Q:").size(11.0).color(Color32::from_gray(235)));
+        if ctx.learnable_combo(
+            ui,
+            device,
+            ("efx_eq_q", algo_idx, param.param_index),
+            param_id,
+            &mut v,
+            &options,
+            param.default,
+            58.0,
+        ) {
+            ctx.push_cmd(Sc88ProCmd::SetEfxParam {
+                param_index: slot,
+                value: v,
+            });
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Hardware Topology Dispatch & Panel Builders (All 64 Algorithms)
 // ---------------------------------------------------------------------------
 
 fn render_efx_hardware_faceplate(
@@ -476,278 +1225,211 @@ fn render_efx_hardware_faceplate(
     state: &Sc88ProState,
     algo: &EfxAlgorithm,
     rack_w: f32,
+    board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     match (algo.type_msb, algo.type_lsb) {
-        (0x01, 0x00) => render_stereo_eq_rack(ui, device, state, algo, rack_w, ctx),
-        (0x01, 0x01) => render_spectrum_graphic_eq(ui, device, state, algo, rack_w, ctx),
-        (0x01, 0x21) => render_autowah_pedal(ui, device, state, algo, rack_w, ctx),
-        (0x01, 0x22) => render_rotary_cabinet(ui, device, state, algo, rack_w, ctx),
-        (0x01, 0x40) => render_hexa_chorus_pedal(ui, device, state, algo, rack_w, ctx),
-        (0x01, 0x41) => render_tremolo_chorus_pedal(ui, device, state, algo, rack_w, ctx),
-        (0x01, 0x51) => render_mod_delay_pedal(ui, device, state, algo, rack_w, ctx),
-        (0x01, 0x52 | 0x53 | 0x57) => render_multitap_delay_rack(ui, device, state, algo, rack_w, ctx),
-        (0x01, 0x60) => render_dual_pitch_shifter(ui, device, state, algo, rack_w, ctx),
-        (0x01, 0x73) => render_lofi2_rack(ui, device, state, algo, rack_w, ctx),
-        (0x02 | 0x04 | 0x05, _) => render_series_pedalboard(ui, device, state, algo, rack_w, ctx),
-        (0x11, _) => render_parallel_dual_rack(ui, device, state, algo, rack_w, ctx),
-        _ => render_single_stompbox_rack(ui, device, state, algo, rack_w, ctx),
+        (0x01, 0x00) => render_stereo_eq_rack(ui, device, state, algo, rack_w, board, ctx),
+        (0x01, 0x01) => render_spectrum_graphic_eq(ui, device, state, algo, rack_w, board, ctx),
+        (0x01, 0x21) => render_autowah_pedal(ui, device, state, algo, rack_w, board, ctx),
+        (0x01, 0x22) => render_rotary_cabinet(ui, device, state, algo, rack_w, board, ctx),
+        (0x01, 0x40) => render_hexa_chorus_pedal(ui, device, state, algo, rack_w, board, ctx),
+        (0x01, 0x41) => render_tremolo_chorus_pedal(ui, device, state, algo, rack_w, board, ctx),
+        (0x01, 0x51) => render_mod_delay_pedal(ui, device, state, algo, rack_w, board, ctx),
+        (0x01, 0x52 | 0x53 | 0x57) => {
+            render_multitap_delay_rack(ui, device, state, algo, rack_w, board, ctx)
+        }
+        (0x01, 0x60) => render_dual_pitch_shifter(ui, device, state, algo, rack_w, board, ctx),
+        (0x01, 0x73) => render_lofi2_rack(ui, device, state, algo, rack_w, board, ctx),
+        (0x02 | 0x04 | 0x05, _) => {
+            render_series_pedalboard(ui, device, state, algo, rack_w, board, ctx)
+        }
+        (0x11, _) => render_parallel_dual_rack(ui, device, state, algo, rack_w, board, ctx),
+        _ => render_single_stompbox_rack(ui, device, state, algo, rack_w, board, ctx),
     }
 }
 
-/// 01: Stereo-EQ (`01 00`) — BOSS PQ-4 / Studio 4-Band Parametric EQ with uniform band strips.
+/// 01: Stereo-EQ (`01 00`) — Compact EQ curve matched to 5 draggable EQ band strips.
 fn render_stereo_eq_rack(
     ui: &mut egui::Ui,
     device: &Sc88Pro,
     state: &Sc88ProState,
     algo: &EfxAlgorithm,
     rack_w: f32,
+    board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
-    let eq_theme = boss_theme_eq();
-    hardware_module_frame(
-        ui,
-        "01: STEREO-EQ — 4-BAND PARAMETRIC EQUALIZER",
-        eq_theme.accent,
-        |ui| {
-            let low_g = state.efx.params[1];
-            let m1_f = state.efx.params[4];
-            let m1_g = state.efx.params[6];
-            let m2_f = state.efx.params[7];
-            let m2_g = state.efx.params[9];
-            let hi_g = state.efx.params[3];
-            draw_parametric_eq_curve(ui, rack_w, low_g, m1_f, m1_g, m2_f, m2_g, hi_g);
-            ui.add_space(6.0);
+    let find = |name: &str| algo.parameters.iter().find(|p| p.name == name);
+    let low_g = state.efx.params[1];
+    let m1_f = state.efx.params[4];
+    let m1_g = state.efx.params[6];
+    let m2_f = state.efx.params[7];
+    let m2_g = state.efx.params[9];
+    let hi_g = state.efx.params[3];
 
-            let find = |name: &str| algo.parameters.iter().find(|p| p.name == name);
-
-            // Compact, uniform-height band strips: Freq/Q on top, Gain knobs on one clean baseline
-            let card_widths = [118.0, 186.0, 186.0, 118.0, 106.0];
-            let rows = pack_card_rows(&card_widths, rack_w, 6.0);
-
-            let low_theme = BossTheme {
+    let panels = vec![
+        BoardPanel {
+            title: "LOW SHELF".to_string(),
+            theme: BossTheme {
                 panel_bg: Color32::from_rgb(24, 42, 58),
                 accent: Color32::from_rgb(95, 195, 250),
-            };
-            let m1_theme = BossTheme {
+            },
+            header_switch: None,
+            static_led: None,
+            max_width: 150.0,
+            est_size: Vec2::new(134.0, 154.0),
+            body: PanelBody::EqShelfBand {
+                freq: find("Low Freq"),
+                gain: find("Low Gain"),
+            },
+        },
+        BoardPanel {
+            title: "MID 1".to_string(),
+            theme: BossTheme {
                 panel_bg: Color32::from_rgb(24, 48, 38),
                 accent: Color32::from_rgb(100, 222, 155),
-            };
-            let m2_theme = BossTheme {
+            },
+            header_switch: None,
+            static_led: None,
+            max_width: 210.0,
+            est_size: Vec2::new(194.0, 154.0),
+            body: PanelBody::EqMidBand {
+                q: find("M1 Q"),
+                freq: find("M1 Freq"),
+                gain: find("M1 Gain"),
+            },
+        },
+        BoardPanel {
+            title: "MID 2".to_string(),
+            theme: BossTheme {
                 panel_bg: Color32::from_rgb(52, 46, 22),
                 accent: Color32::from_rgb(242, 204, 82),
-            };
-            let hi_theme = BossTheme {
+            },
+            header_switch: None,
+            static_led: None,
+            max_width: 210.0,
+            est_size: Vec2::new(194.0, 154.0),
+            body: PanelBody::EqMidBand {
+                q: find("M2 Q"),
+                freq: find("M2 Freq"),
+                gain: find("M2 Gain"),
+            },
+        },
+        BoardPanel {
+            title: "HIGH SHELF".to_string(),
+            theme: BossTheme {
                 panel_bg: Color32::from_rgb(56, 32, 26),
                 accent: Color32::from_rgb(248, 132, 98),
-            };
-            let out_theme = boss_theme_out();
-
-            for (row_i, range) in rows.into_iter().enumerate() {
-                if row_i > 0 {
-                    ui.add_space(6.0);
-                }
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    for card_idx in range {
-                        match card_idx {
-                            0 => eq_band_strip(ui, "LOW SHELF", low_theme, |ui| {
-                                ui.allocate_ui_with_layout(
-                                    Vec2::new(100.0, 24.0),
-                                    egui::Layout::top_down(egui::Align::Center),
-                                    |ui| {
-                                        if let Some(p) = find("Low Freq") {
-                                            render_efx_control_compact_named(
-                                                ui, device, state, algo.index, p, "Freq",
-                                                low_theme.accent, ctx,
-                                            );
-                                        }
-                                    },
-                                );
-                                if let Some(p) = find("Low Gain") {
-                                    render_efx_knob_param(
-                                        ui, device, state, p, "Gain", low_theme.accent, 40.0, ctx,
-                                    );
-                                }
-                            }),
-                            1 => eq_band_strip(ui, "MID 1", m1_theme, |ui| {
-                                ui.allocate_ui_with_layout(
-                                    Vec2::new(168.0, 24.0),
-                                    egui::Layout::top_down(egui::Align::Center),
-                                    |ui| {
-                                        if let Some(p) = find("M1 Q") {
-                                            render_efx_control_compact_named(
-                                                ui, device, state, algo.index, p, "Q",
-                                                m1_theme.accent, ctx,
-                                            );
-                                        }
-                                    },
-                                );
-                                ui.horizontal(|ui| {
-                                    if let Some(p) = find("M1 Freq") {
-                                        render_efx_knob_param(
-                                            ui, device, state, p, "Freq", m1_theme.accent, 40.0,
-                                            ctx,
-                                        );
-                                    }
-                                    if let Some(p) = find("M1 Gain") {
-                                        render_efx_knob_param(
-                                            ui, device, state, p, "Gain", m1_theme.accent, 40.0,
-                                            ctx,
-                                        );
-                                    }
-                                });
-                            }),
-                            2 => eq_band_strip(ui, "MID 2", m2_theme, |ui| {
-                                ui.allocate_ui_with_layout(
-                                    Vec2::new(168.0, 24.0),
-                                    egui::Layout::top_down(egui::Align::Center),
-                                    |ui| {
-                                        if let Some(p) = find("M2 Q") {
-                                            render_efx_control_compact_named(
-                                                ui, device, state, algo.index, p, "Q",
-                                                m2_theme.accent, ctx,
-                                            );
-                                        }
-                                    },
-                                );
-                                ui.horizontal(|ui| {
-                                    if let Some(p) = find("M2 Freq") {
-                                        render_efx_knob_param(
-                                            ui, device, state, p, "Freq", m2_theme.accent, 40.0,
-                                            ctx,
-                                        );
-                                    }
-                                    if let Some(p) = find("M2 Gain") {
-                                        render_efx_knob_param(
-                                            ui, device, state, p, "Gain", m2_theme.accent, 40.0,
-                                            ctx,
-                                        );
-                                    }
-                                });
-                            }),
-                            3 => eq_band_strip(ui, "HIGH SHELF", hi_theme, |ui| {
-                                ui.allocate_ui_with_layout(
-                                    Vec2::new(100.0, 24.0),
-                                    egui::Layout::top_down(egui::Align::Center),
-                                    |ui| {
-                                        if let Some(p) = find("Hi Freq") {
-                                            render_efx_control_compact_named(
-                                                ui, device, state, algo.index, p, "Freq",
-                                                hi_theme.accent, ctx,
-                                            );
-                                        }
-                                    },
-                                );
-                                if let Some(p) = find("Hi Gain") {
-                                    render_efx_knob_param(
-                                        ui, device, state, p, "Gain", hi_theme.accent, 40.0, ctx,
-                                    );
-                                }
-                            }),
-                            _ => eq_band_strip(ui, "OUTPUT", out_theme, |ui| {
-                                ui.add_space(24.0);
-                                if let Some(p) = find("Level") {
-                                    render_efx_knob_param(
-                                        ui, device, state, p, "Level", out_theme.accent, 40.0, ctx,
-                                    );
-                                }
-                            }),
-                        }
-                    }
-                });
-            }
+            },
+            header_switch: None,
+            static_led: None,
+            max_width: 150.0,
+            est_size: Vec2::new(134.0, 154.0),
+            body: PanelBody::EqShelfBand {
+                freq: find("Hi Freq"),
+                gain: find("Hi Gain"),
+            },
         },
+        BoardPanel {
+            title: "OUTPUT".to_string(),
+            theme: boss_theme_out(),
+            header_switch: None,
+            static_led: None,
+            max_width: 120.0,
+            est_size: Vec2::new(108.0, 154.0),
+            body: PanelBody::SingleKnob {
+                param: find("Level"),
+                label: "Level",
+            },
+        },
+    ];
+
+    // Match EQ plot width cleanly to the compact EQ band strip (~720px max, never full 1200px)
+    let curve_w = rack_w.min(720.0);
+    render_draggable_rack(
+        ui,
+        device,
+        state,
+        algo,
+        "01: STEREO-EQ — 4-BAND PARAMETRIC EQUALIZER",
+        boss_theme_eq().accent,
+        rack_w,
+        false,
+        board,
+        panels,
+        |ui| {
+            draw_parametric_eq_curve(ui, curve_w, low_g, m1_f, m1_g, m2_f, m2_g, hi_g);
+            ui.add_space(6.0);
+        },
+        ctx,
     );
 }
 
-/// 02: Spectrum (`01 01`) — Unified BOSS GE-7 Charcoal-Slate 8-Band Graphic Equalizer.
+/// 02: Spectrum (`01 01`) — BOSS GE-7 8-Band Graphic Equalizer + Shape/Out.
 fn render_spectrum_graphic_eq(
     ui: &mut egui::Ui,
     device: &Sc88Pro,
     state: &Sc88ProState,
     algo: &EfxAlgorithm,
     rack_w: f32,
+    board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     let theme = boss_theme_eq();
     let find = |name: &str| algo.parameters.iter().find(|p| p.name == name);
 
-    hardware_module_frame(
+    let panels = vec![
+        BoardPanel {
+            title: "8-BAND GRAPHIC EQ".to_string(),
+            theme,
+            header_switch: None,
+            static_led: Some(true),
+            max_width: 470.0,
+            est_size: Vec2::new(450.0, 195.0),
+            body: PanelBody::SpectrumBands { algo },
+        },
+        BoardPanel {
+            title: "SHAPE & OUTPUT".to_string(),
+            theme: boss_theme_out(),
+            header_switch: None,
+            static_led: None,
+            max_width: 220.0,
+            est_size: Vec2::new(206.0, 165.0),
+            body: PanelBody::SpectrumOut {
+                width: find("Width"),
+                pan: find("Pan"),
+                level: find("Level"),
+            },
+        },
+    ];
+
+    render_draggable_rack(
         ui,
+        device,
+        state,
+        algo,
         "02: SPECTRUM — 8-BAND GRAPHIC EQUALIZER",
         theme.accent,
-        |ui| {
-            let render_fader_bank = |ui: &mut egui::Ui, ctx: &mut HostUiContext<'_, Sc88Pro>| {
-                Frame::new()
-                    .fill(Color32::from_rgb(26, 29, 34))
-                    .stroke(Stroke::new(1.1, theme.accent.gamma_multiply(0.75)))
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(Margin::same(8))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 3.0;
-                            for (i, &freq_lbl) in SPECTRUM_BAND_LABELS.iter().enumerate() {
-                                let name = format!("Band {}", i + 1);
-                                if let Some(p) = algo.parameters.iter().find(|p| p.name == name) {
-                                    render_efx_vslider(
-                                        ui, device, state, p, freq_lbl, theme.accent, 108.0, ctx,
-                                    );
-                                }
-                            }
-                        });
-                    });
-            };
-
-            let render_out_panel = |ui: &mut egui::Ui, ctx: &mut HostUiContext<'_, Sc88Pro>| {
-                let out_theme = boss_theme_out();
-                pedal_box(ui, "SHAPE & OUTPUT", out_theme, None, 220.0, |ui| {
-                    if let Some(p) = find("Width") {
-                        render_efx_control_compact(
-                            ui, device, state, algo.index, p, out_theme.accent, ctx,
-                        );
-                        ui.add_space(6.0);
-                    }
-                    ui.horizontal(|ui| {
-                        if let Some(p) = find("Pan") {
-                            render_efx_knob_param(
-                                ui, device, state, p, "Pan", out_theme.accent, 40.0, ctx,
-                            );
-                        }
-                        if let Some(p) = find("Level") {
-                            render_efx_knob_param(
-                                ui, device, state, p, "Level", out_theme.accent, 40.0, ctx,
-                            );
-                        }
-                    });
-                });
-            };
-
-            if rack_w >= 690.0 {
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    render_fader_bank(ui, ctx);
-                    render_out_panel(ui, ctx);
-                });
-            } else {
-                render_fader_bank(ui, ctx);
-                ui.add_space(6.0);
-                render_out_panel(ui, ctx);
-            }
-        },
+        rack_w,
+        false,
+        board,
+        panels,
+        |_| {},
+        ctx,
     );
 }
 
-/// 08: Auto Wah (`01 21`) — BOSS AW-2 Olive-Lime Dynamic Wah (Filter/Env + LFO + Tone/Out).
+/// 08: Auto Wah (`01 21`) — BOSS AW-2 Olive-Lime Dynamic Wah.
 fn render_autowah_pedal(
     ui: &mut egui::Ui,
     device: &Sc88Pro,
     state: &Sc88ProState,
     algo: &EfxAlgorithm,
     rack_w: f32,
+    board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
-    let aw_theme = boss_theme_wah();
+    let aw = boss_theme_wah();
     let filter_env: Vec<&EfxParameter> = algo
         .parameters
         .iter()
@@ -764,27 +1446,39 @@ fn render_autowah_pedal(
         .filter(|p| is_post_eq_or_output(&p.name))
         .collect();
 
-    let cards = vec![
-        ("FILTER & ENVELOPE", aw_theme, filter_env),
-        ("AUTO LFO", boss_theme_trem(), lfo),
-        ("TONE & OUTPUT", boss_theme_out(), out),
+    let panels = vec![
+        make_param_panel("FILTER & ENVELOPE", aw, None, Some(true), filter_env, "", rack_w),
+        make_param_panel("AUTO LFO", boss_theme_trem(), None, None, lfo, "", rack_w),
+        make_param_panel("TONE & OUTPUT", boss_theme_out(), None, None, out, "", rack_w),
     ];
 
-    hardware_module_frame(ui, "08: AUTO WAH — DYNAMIC FILTER", aw_theme.accent, |ui| {
-        render_responsive_pedal_cards(ui, device, state, algo.index, &cards, rack_w, ctx);
-    });
+    render_draggable_rack(
+        ui,
+        device,
+        state,
+        algo,
+        "08: AUTO WAH — DYNAMIC FILTER",
+        aw.accent,
+        rack_w,
+        false,
+        board,
+        panels,
+        |_| {},
+        ctx,
+    );
 }
 
-/// 09: Rotary (`01 22`) — BOSS RT-20 Mahogany Dual-Rotor Speaker Cabinet.
+/// 09: Rotary (`01 22`) — BOSS RT-20 Dual-Rotor Speaker Cabinet.
 fn render_rotary_cabinet(
     ui: &mut egui::Ui,
     device: &Sc88Pro,
     state: &Sc88ProState,
     algo: &EfxAlgorithm,
     rack_w: f32,
+    board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
-    let rt_theme = boss_theme_rotary();
+    let rt = boss_theme_rotary();
     let low_params: Vec<&EfxParameter> = algo
         .parameters
         .iter()
@@ -805,29 +1499,36 @@ fn render_rotary_cabinet(
         panel_bg: Color32::from_rgb(26, 44, 66),
         accent: Color32::from_rgb(100, 185, 248),
     };
-    let cards = vec![
-        ("WOOFER (LOW ROTOR)", woofer_theme, low_params),
-        ("HORN (HIGH ROTOR)", rt_theme, hi_params),
-        ("MOTOR, EQ & OUT", boss_theme_out(), motor_out),
+    let panels = vec![
+        make_param_panel("WOOFER (LOW ROTOR)", woofer_theme, None, None, low_params, "", rack_w),
+        make_param_panel("HORN (HIGH ROTOR)", rt, None, None, hi_params, "", rack_w),
+        make_param_panel("MOTOR, EQ & OUT", boss_theme_out(), None, None, motor_out, "", rack_w),
     ];
 
-    hardware_module_frame(
+    render_draggable_rack(
         ui,
+        device,
+        state,
+        algo,
         "09: ROTARY — DUAL-ROTOR SPEAKER CABINET",
-        rt_theme.accent,
-        |ui| {
-            render_responsive_pedal_cards(ui, device, state, algo.index, &cards, rack_w, ctx);
-        },
+        rt.accent,
+        rack_w,
+        false,
+        board,
+        panels,
+        |_| {},
+        ctx,
     );
 }
 
-/// 16: Hexa Chorus (`01 40`) — BOSS CE-2 Sky-Blue 6-Voice Chorus (Core + Deviation + Tone/Out).
+/// 16: Hexa Chorus (`01 40`).
 fn render_hexa_chorus_pedal(
     ui: &mut egui::Ui,
     device: &Sc88Pro,
     state: &Sc88ProState,
     algo: &EfxAlgorithm,
     rack_w: f32,
+    board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     let cho = boss_theme_chorus();
@@ -851,24 +1552,36 @@ fn render_hexa_chorus_pedal(
         panel_bg: Color32::from_rgb(22, 46, 76),
         accent: Color32::from_rgb(125, 195, 255),
     };
-    let cards = vec![
-        ("CHORUS CORE", cho, core),
-        ("6-VOICE SPREAD", dev_theme, dev),
-        ("TONE & OUTPUT", boss_theme_out(), out),
+    let panels = vec![
+        make_param_panel("CHORUS CORE", cho, None, Some(true), core, "", rack_w),
+        make_param_panel("6-VOICE SPREAD", dev_theme, None, None, dev, "", rack_w),
+        make_param_panel("TONE & OUTPUT", boss_theme_out(), None, None, out, "", rack_w),
     ];
 
-    hardware_module_frame(ui, "16: HEXA CHORUS — 6-VOICE CHORUS", cho.accent, |ui| {
-        render_responsive_pedal_cards(ui, device, state, algo.index, &cards, rack_w, ctx);
-    });
+    render_draggable_rack(
+        ui,
+        device,
+        state,
+        algo,
+        "16: HEXA CHORUS — 6-VOICE CHORUS",
+        cho.accent,
+        rack_w,
+        false,
+        board,
+        panels,
+        |_| {},
+        ctx,
+    );
 }
 
-/// 17: Tremolo Chorus (`01 41`) — Dual CE-2 Chorus + TR-2 Tremolo Stage + Tone/Out.
+/// 17: Tremolo Chorus (`01 41`).
 fn render_tremolo_chorus_pedal(
     ui: &mut egui::Ui,
     device: &Sc88Pro,
     state: &Sc88ProState,
     algo: &EfxAlgorithm,
     rack_w: f32,
+    board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     let cho = boss_theme_chorus();
@@ -889,24 +1602,36 @@ fn render_tremolo_chorus_pedal(
         .filter(|p| is_post_eq_or_output(&p.name))
         .collect();
 
-    let cards = vec![
-        ("CHORUS", cho, cho_p),
-        ("TREMOLO", trem, trem_p),
-        ("TONE & OUTPUT", boss_theme_out(), out_p),
+    let panels = vec![
+        make_param_panel("CHORUS", cho, None, Some(true), cho_p, "", rack_w),
+        make_param_panel("TREMOLO", trem, None, Some(true), trem_p, "", rack_w),
+        make_param_panel("TONE & OUTPUT", boss_theme_out(), None, None, out_p, "", rack_w),
     ];
 
-    hardware_module_frame(ui, "17: TREMOLO CHORUS", cho.accent, |ui| {
-        render_responsive_pedal_cards(ui, device, state, algo.index, &cards, rack_w, ctx);
-    });
+    render_draggable_rack(
+        ui,
+        device,
+        state,
+        algo,
+        "17: TREMOLO CHORUS",
+        cho.accent,
+        rack_w,
+        false,
+        board,
+        panels,
+        |_| {},
+        ctx,
+    );
 }
 
-/// 22: Mod Delay (`01 51`) — BOSS DD-3 Delay + CE-2 Modulation + Tone/Out.
+/// 22: Mod Delay (`01 51`).
 fn render_mod_delay_pedal(
     ui: &mut egui::Ui,
     device: &Sc88Pro,
     state: &Sc88ProState,
     algo: &EfxAlgorithm,
     rack_w: f32,
+    board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     let dly = boss_theme_delay();
@@ -926,24 +1651,36 @@ fn render_mod_delay_pedal(
         .filter(|p| is_post_eq_or_output(&p.name))
         .collect();
 
-    let cards = vec![
-        ("DELAY & FEEDBACK", dly, dly_p),
-        ("MODULATION", boss_theme_chorus(), mod_p),
-        ("TONE & OUTPUT", boss_theme_out(), out_p),
+    let panels = vec![
+        make_param_panel("DELAY & FEEDBACK", dly, None, Some(true), dly_p, "", rack_w),
+        make_param_panel("MODULATION", boss_theme_chorus(), None, None, mod_p, "", rack_w),
+        make_param_panel("TONE & OUTPUT", boss_theme_out(), None, None, out_p, "", rack_w),
     ];
 
-    hardware_module_frame(ui, "22: MOD DELAY — MODULATED STEREO DELAY", dly.accent, |ui| {
-        render_responsive_pedal_cards(ui, device, state, algo.index, &cards, rack_w, ctx);
-    });
+    render_draggable_rack(
+        ui,
+        device,
+        state,
+        algo,
+        "22: MOD DELAY — MODULATED STEREO DELAY",
+        dly.accent,
+        rack_w,
+        false,
+        board,
+        panels,
+        |_| {},
+        ctx,
+    );
 }
 
-/// 23/24/28: 3 Tap Delay / 4 Tap Delay / 3D Delay — Aligned Tap Time + Tap Level Matrix.
+/// 23/24/28: 3 Tap / 4 Tap / 3D Delay — Aligned Tap Time + Tap Level Matrix.
 fn render_multitap_delay_rack(
     ui: &mut egui::Ui,
     device: &Sc88Pro,
     state: &Sc88ProState,
     algo: &EfxAlgorithm,
     rack_w: f32,
+    board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     let dly = boss_theme_delay();
@@ -963,72 +1700,52 @@ fn render_multitap_delay_rack(
         .filter(|p| !p.name.starts_with("Dly Tm ") && !p.name.starts_with("Dly Lev "))
         .collect();
 
+    let taps_w = ((tap_times.len().max(1) as f32) * 86.0 + 26.0).min(rack_w);
+    let panels = vec![
+        BoardPanel {
+            title: "DELAY TAPS (TIME / LEVEL)".to_string(),
+            theme: dly,
+            header_switch: None,
+            static_led: Some(true),
+            max_width: taps_w,
+            est_size: Vec2::new(taps_w, 224.0),
+            body: PanelBody::MultiTapMatrix {
+                times: tap_times,
+                levels: tap_levels,
+            },
+        },
+        make_param_panel("FEEDBACK, EQ & OUT", boss_theme_out(), None, None, rest, "", rack_w),
+    ];
+
     let title = format!(
         "{:02}: {} — MULTI-TAP DELAY MATRIX",
         algo.index,
         algo.name.to_uppercase()
     );
-
-    hardware_module_frame(ui, &title, dly.accent, |ui| {
-        let taps_w = ((tap_times.len().max(1) as f32) * 86.0 + 26.0).min(rack_w);
-        let rest_w = estimate_param_group_width(&rest).min(rack_w);
-        let side_by_side = taps_w + rest_w + 8.0 <= rack_w;
-
-        let render_taps = |ui: &mut egui::Ui, max_w: f32, ctx: &mut HostUiContext<'_, Sc88Pro>| {
-            pedal_box(ui, "DELAY TAPS (TIME / LEVEL)", dly, None, max_w, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for p in &tap_times {
-                        let lbl = p.name.replace("Dly ", "");
-                        render_efx_knob_param(ui, device, state, p, &lbl, dly.accent, 38.0, ctx);
-                    }
-                });
-                ui.add_space(2.0);
-                ui.horizontal_wrapped(|ui| {
-                    for p in &tap_levels {
-                        let lbl = p.name.replace("Dly ", "");
-                        render_efx_knob_param(
-                            ui,
-                            device,
-                            state,
-                            p,
-                            &lbl,
-                            Color32::from_rgb(130, 210, 250),
-                            38.0,
-                            ctx,
-                        );
-                    }
-                });
-            });
-        };
-
-        let render_rest = |ui: &mut egui::Ui, max_w: f32, ctx: &mut HostUiContext<'_, Sc88Pro>| {
-            let out_theme = boss_theme_out();
-            pedal_box(ui, "FEEDBACK, EQ & OUT", out_theme, None, max_w, |ui| {
-                render_param_group(ui, device, state, algo.index, &rest, out_theme.accent, ctx);
-            });
-        };
-
-        if side_by_side {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                render_taps(ui, taps_w, ctx);
-                render_rest(ui, (rack_w - taps_w - 8.0).max(200.0), ctx);
-            });
-        } else {
-            render_taps(ui, rack_w, ctx);
-            ui.add_space(6.0);
-            render_rest(ui, rack_w, ctx);
-        }
-    });
+    render_draggable_rack(
+        ui,
+        device,
+        state,
+        algo,
+        &title,
+        dly.accent,
+        rack_w,
+        false,
+        board,
+        panels,
+        |_| {},
+        ctx,
+    );
 }
 
-/// 29: 2 Pitch Shifter (`01 60`) — BOSS PS-2 Cobalt Dual-Voice Harmonizer.
+/// 29: 2 Pitch Shifter (`01 60`).
 fn render_dual_pitch_shifter(
     ui: &mut egui::Ui,
     device: &Sc88Pro,
     state: &Sc88ProState,
     algo: &EfxAlgorithm,
     rack_w: f32,
+    board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     let ps = boss_theme_pitch();
@@ -1052,29 +1769,36 @@ fn render_dual_pitch_shifter(
         panel_bg: Color32::from_rgb(44, 30, 74),
         accent: Color32::from_rgb(185, 145, 255),
     };
-    let cards = vec![
-        ("PITCH VOICE A", ps, v1),
-        ("PITCH VOICE B", v2_theme, v2),
-        ("MODE, MIX & OUT", boss_theme_out(), rest),
+    let panels = vec![
+        make_param_panel("PITCH VOICE A", ps, None, Some(true), v1, "", rack_w),
+        make_param_panel("PITCH VOICE B", v2_theme, None, Some(true), v2, "", rack_w),
+        make_param_panel("MODE, MIX & OUT", boss_theme_out(), None, None, rest, "", rack_w),
     ];
 
-    hardware_module_frame(
+    render_draggable_rack(
         ui,
+        device,
+        state,
+        algo,
         "29: 2 PITCH SHIFTER — DUAL HARMONIZER",
         ps.accent,
-        |ui| {
-            render_responsive_pedal_cards(ui, device, state, algo.index, &cards, rack_w, ctx);
-        },
+        rack_w,
+        false,
+        board,
+        panels,
+        |_| {},
+        ctx,
     );
 }
 
-/// 34: Lo-Fi 2 (`01 73`) — Multi-Generator Lo-Fi / Radio / Vinyl / Hum Rack.
+/// 34: Lo-Fi 2 (`01 73`).
 fn render_lofi2_rack(
     ui: &mut egui::Ui,
     device: &Sc88Pro,
     state: &Sc88ProState,
     algo: &EfxAlgorithm,
     rack_w: f32,
+    board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     let lofi = boss_theme_lofi();
@@ -1133,29 +1857,39 @@ fn render_lofi2_rack(
     }
     buckets.retain(|(_, _, ps)| !ps.is_empty());
 
-    hardware_module_frame(
+    let panels: Vec<BoardPanel<'_>> = buckets
+        .into_iter()
+        .map(|(title, theme, ps)| make_param_panel(title, theme, None, None, ps, "", rack_w))
+        .collect();
+
+    render_draggable_rack(
         ui,
+        device,
+        state,
+        algo,
         "34: LO-FI 2 — RADIO / VINYL / NOISE PROCESSOR",
         lofi.accent,
-        |ui| {
-            render_responsive_pedal_cards(ui, device, state, algo.index, &buckets, rack_w, ctx);
-        },
+        rack_w,
+        false,
+        board,
+        panels,
+        |_| {},
+        ctx,
     );
 }
 
-/// Series 2 & Multi-FX (`02/04/05 xx`) — BOSS Pedalboard Signal Chain (`→`).
+/// Series 2 & Multi-FX (`02/04/05 xx`) — Draggable BOSS Pedalboard with Live Patch Cables.
 fn render_series_pedalboard(
     ui: &mut egui::Ui,
     device: &Sc88Pro,
     state: &Sc88ProState,
     algo: &EfxAlgorithm,
     rack_w: f32,
+    board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     let mut modules = group_params_by_module_prefix(&algo.parameters);
 
-    // If OUT only holds a single Master Level param (all 9 Multi-FX 47..55), pull it out
-    // into a compact Master Cap so it never becomes a bulky lonely 5th pedal card.
     let single_master_level: Option<&EfxParameter> = modules
         .last()
         .filter(|(k, ps)| *k == "OUT" && ps.len() == 1 && ps[0].name == "Level")
@@ -1164,154 +1898,112 @@ fn render_series_pedalboard(
         modules.pop();
     }
 
+    let chain_pills: Vec<(&'static str, BossTheme)> = modules
+        .iter()
+        .map(|(k, _)| module_boss_theme(k))
+        .collect();
+
+    let mut panels: Vec<BoardPanel<'_>> = modules
+        .into_iter()
+        .map(|(key, params)| {
+            let (mod_title, theme) = module_boss_theme(key);
+            let sw_param = params
+                .iter()
+                .copied()
+                .find(|p| p.name.ends_with(" Sw") && !p.name.contains("Amp Sw"));
+            let body_params: Vec<&EfxParameter> = params
+                .iter()
+                .copied()
+                .filter(|p| sw_param.map_or(true, |sw| sw.param_index != p.param_index))
+                .collect();
+
+            if key == "RT" {
+                let w = 368.0f32.min(rack_w);
+                BoardPanel {
+                    title: mod_title.to_string(),
+                    theme,
+                    header_switch: sw_param,
+                    static_led: sw_param.is_none().then_some(true),
+                    max_width: w,
+                    est_size: Vec2::new(w, 250.0),
+                    body: PanelBody::RotaryModule {
+                        params: body_params,
+                    },
+                }
+            } else {
+                make_param_panel(
+                    mod_title,
+                    theme,
+                    sw_param,
+                    sw_param.is_none().then_some(true),
+                    body_params,
+                    key,
+                    rack_w,
+                )
+            }
+        })
+        .collect();
+
+    if let Some(lvl_p) = single_master_level {
+        panels.push(BoardPanel {
+            title: "OUT".to_string(),
+            theme: boss_theme_out(),
+            header_switch: None,
+            static_led: None,
+            max_width: 112.0,
+            est_size: Vec2::new(106.0, 140.0),
+            body: PanelBody::SingleKnob {
+                param: Some(lvl_p),
+                label: "Level",
+            },
+        });
+    }
+
     let title = format!(
         "{:02}: {} — SERIES PEDALBOARD ({} STAGES)",
         algo.index,
         algo.name.to_uppercase(),
-        modules.len()
+        chain_pills.len()
     );
 
-    hardware_module_frame(ui, &title, Color32::from_rgb(240, 180, 75), |ui| {
-        // Color-coded BOSS signal chain overview strip
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("IN →").monospace().weak());
-            for (i, (key, _)) in modules.iter().enumerate() {
-                let (mod_title, theme) = module_boss_theme(key);
-                Frame::new()
-                    .fill(theme.panel_bg)
-                    .stroke(Stroke::new(1.0, theme.accent))
-                    .corner_radius(CornerRadius::same(4))
-                    .inner_margin(Margin::symmetric(6, 2))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(mod_title)
-                                .strong()
-                                .size(10.5)
-                                .color(Color32::WHITE),
-                        );
-                    });
-                if i + 1 < modules.len() {
-                    ui.label(RichText::new("→").strong().color(Color32::from_gray(175)));
-                }
-            }
-            ui.label(RichText::new("→ OUT").monospace().weak());
-        });
-
-        ui.add_space(6.0);
-
-        let prepared: Vec<(&str, Option<&EfxParameter>, Vec<&EfxParameter>, f32)> = modules
-            .iter()
-            .map(|(key, params)| {
-                let sw_param = params
-                    .iter()
-                    .copied()
-                    .find(|p| p.name.ends_with(" Sw") && !p.name.contains("Amp Sw"));
-                let body_params: Vec<&EfxParameter> = params
-                    .iter()
-                    .copied()
-                    .filter(|p| sw_param.map_or(true, |sw| sw.param_index != p.param_index))
-                    .collect();
-                let est_w = if *key == "RT" {
-                    // Rotary inside Multi-FX renders Low Rotor (4) over High Rotor (4)
-                    366.0f32.min(rack_w)
-                } else {
-                    estimate_param_group_width(&body_params).min(rack_w)
-                };
-                (*key, sw_param, body_params, est_w)
-            })
-            .collect();
-
-        // Append compact Master Level cap width if present
-        let mut widths: Vec<f32> = prepared.iter().map(|(_, _, _, w)| *w).collect();
-        if single_master_level.is_some() {
-            widths.push(108.0);
-        }
-        let rows = pack_card_rows(&widths, rack_w, 26.0);
-
-        for (row_i, range) in rows.into_iter().enumerate() {
-            if row_i > 0 {
-                ui.add_space(6.0);
-            }
-            let row_start = range.start;
-            let row_end = range.end;
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                if row_i > 0 {
-                    ui.label(
-                        RichText::new("↳")
-                            .size(16.0)
-                            .strong()
-                            .color(Color32::from_gray(150)),
-                    );
-                }
-                for idx in row_start..row_end {
-                    if idx < prepared.len() {
-                        let (key, sw_param, ref body_params, est_w) = prepared[idx];
-                        let (mod_title, theme) = module_boss_theme(key);
-                        let card_max_w = est_w.min(rack_w);
-
-                        pedal_box_with_header_switch(
-                            ui,
-                            device,
-                            state,
-                            mod_title,
-                            theme,
-                            sw_param,
-                            card_max_w,
-                            ctx,
-                            |ui, ctx| {
-                                if key == "RT" {
-                                    render_rotary_module_body(
-                                        ui,
-                                        device,
-                                        state,
-                                        algo.index,
-                                        body_params,
-                                        theme.accent,
-                                        ctx,
-                                    );
-                                } else {
-                                    render_param_group_stripped(
-                                        ui,
-                                        device,
-                                        state,
-                                        algo.index,
-                                        key,
-                                        body_params,
-                                        theme.accent,
-                                        ctx,
-                                    );
-                                }
-                            },
-                        );
-                    } else if let Some(lvl_p) = single_master_level {
-                        let out_theme = boss_theme_out();
-                        pedal_box(ui, "OUT", out_theme, None, 108.0, |ui| {
-                            render_efx_knob_param(
-                                ui,
-                                device,
-                                state,
-                                lvl_p,
-                                "Level",
-                                out_theme.accent,
-                                40.0,
-                                ctx,
+    render_draggable_rack(
+        ui,
+        device,
+        state,
+        algo,
+        &title,
+        Color32::from_rgb(240, 180, 75),
+        rack_w,
+        true,
+        board,
+        panels,
+        |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("IN →").monospace().weak());
+                for (i, (mod_title, theme)) in chain_pills.iter().enumerate() {
+                    Frame::new()
+                        .fill(theme.panel_bg)
+                        .stroke(Stroke::new(1.0, theme.accent))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::symmetric(6, 2))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(*mod_title)
+                                    .strong()
+                                    .size(10.5)
+                                    .color(Color32::WHITE),
                             );
                         });
-                    }
-
-                    if idx + 1 < widths.len() && idx + 1 < row_end {
-                        ui.label(
-                            RichText::new("→")
-                                .size(17.0)
-                                .strong()
-                                .color(Color32::from_gray(155)),
-                        );
+                    if i + 1 < chain_pills.len() {
+                        ui.label(RichText::new("→").strong().color(Color32::from_gray(175)));
                     }
                 }
+                ui.label(RichText::new("→ OUT").monospace().weak());
             });
-        }
-    });
+            ui.add_space(6.0);
+        },
+        ctx,
+    );
 }
 
 /// Parallel 2 (`11 xx`) — Dual BOSS-Colored Parallel Signal Paths (`Path A` / `Path B` -> `OUT`).
@@ -1321,119 +2013,101 @@ fn render_parallel_dual_rack(
     state: &Sc88ProState,
     algo: &EfxAlgorithm,
     rack_w: f32,
+    board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     let modules = group_params_by_module_prefix(&algo.parameters);
+    let mut path_modules: Vec<(&'static str, Vec<&EfxParameter>)> = Vec::new();
+    let mut master_out: Vec<&EfxParameter> = Vec::new();
+    for (key, params) in modules {
+        if key == "OUT" {
+            master_out.extend(params);
+        } else {
+            path_modules.push((key, params));
+        }
+    }
+
+    let mut panels: Vec<BoardPanel<'_>> = path_modules
+        .into_iter()
+        .enumerate()
+        .map(|(lane_idx, (key, params))| {
+            let (mod_title, theme) = module_boss_theme(key);
+            let lane_lbl = format!(
+                "PATH {} — {mod_title}",
+                if lane_idx == 0 { "A" } else { "B" }
+            );
+            if key == "RT" {
+                let w = 380.0f32.min(rack_w);
+                BoardPanel {
+                    title: lane_lbl,
+                    theme,
+                    header_switch: None,
+                    static_led: Some(true),
+                    max_width: w,
+                    est_size: Vec2::new(w, 260.0),
+                    body: PanelBody::RotaryModule { params },
+                }
+            } else {
+                make_param_panel(&lane_lbl, theme, None, Some(true), params, key, rack_w)
+            }
+        })
+        .collect();
+
+    if master_out.len() == 1 && master_out[0].name == "Level" {
+        panels.push(BoardPanel {
+            title: "MASTER OUT".to_string(),
+            theme: boss_theme_out(),
+            header_switch: None,
+            static_led: None,
+            max_width: 118.0,
+            est_size: Vec2::new(112.0, 140.0),
+            body: PanelBody::SingleKnob {
+                param: Some(master_out[0]),
+                label: "Level",
+            },
+        });
+    } else if !master_out.is_empty() {
+        panels.push(make_param_panel(
+            "MASTER OUT",
+            boss_theme_out(),
+            None,
+            None,
+            master_out,
+            "",
+            rack_w,
+        ));
+    }
+
     let title = format!(
         "{:02}: {} — DUAL PARALLEL SIGNAL PATHS",
         algo.index,
         algo.name.to_uppercase()
     );
-
-    hardware_module_frame(ui, &title, Color32::from_rgb(95, 185, 250), |ui| {
-        let mut path_modules: Vec<(&str, Vec<&EfxParameter>)> = Vec::new();
-        let mut master_out: Vec<&EfxParameter> = Vec::new();
-        for (key, params) in modules {
-            if key == "OUT" {
-                master_out.extend(params);
-            } else {
-                path_modules.push((key, params));
-            }
-        }
-
-        let render_lanes = |ui: &mut egui::Ui,
-                            lane_max_w: f32,
-                            ctx: &mut HostUiContext<'_, Sc88Pro>| {
-            for (lane_idx, (key, params)) in path_modules.iter().enumerate() {
-                let (mod_title, theme) = module_boss_theme(key);
-                let lane_lbl = format!(
-                    "PATH {} — {mod_title}",
-                    if lane_idx == 0 { "A" } else { "B" }
-                );
-                pedal_box(ui, &lane_lbl, theme, Some(true), lane_max_w, |ui| {
-                    if *key == "RT" {
-                        render_rotary_module_body(
-                            ui,
-                            device,
-                            state,
-                            algo.index,
-                            params,
-                            theme.accent,
-                            ctx,
-                        );
-                    } else {
-                        render_param_group_stripped(
-                            ui,
-                            device,
-                            state,
-                            algo.index,
-                            key,
-                            params,
-                            theme.accent,
-                            ctx,
-                        );
-                    }
-                });
-                if lane_idx + 1 < path_modules.len() {
-                    ui.add_space(6.0);
-                }
-            }
-        };
-
-        let render_master = |ui: &mut egui::Ui,
-                             master_max_w: f32,
-                             ctx: &mut HostUiContext<'_, Sc88Pro>| {
-            if !master_out.is_empty() {
-                let out_theme = boss_theme_out();
-                pedal_box(ui, "MASTER OUT", out_theme, None, master_max_w, |ui| {
-                    render_param_group(
-                        ui,
-                        device,
-                        state,
-                        algo.index,
-                        &master_out,
-                        out_theme.accent,
-                        ctx,
-                    );
-                });
-            }
-        };
-
-        // Master on Parallel is always 1 knob (`Level`), so give it a slim 112px right cap!
-        let master_w = if master_out.len() == 1 {
-            114.0
-        } else {
-            estimate_param_group_width(&master_out).clamp(130.0, rack_w * 0.34)
-        };
-
-        if rack_w >= 620.0 && !master_out.is_empty() {
-            let lanes_w = (rack_w - master_w - 10.0).max(300.0);
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.vertical(|ui| {
-                    ui.set_max_width(lanes_w);
-                    render_lanes(ui, lanes_w, ctx);
-                });
-                render_master(ui, master_w, ctx);
-            });
-        } else {
-            render_lanes(ui, rack_w, ctx);
-            if !master_out.is_empty() {
-                ui.add_space(6.0);
-                render_master(ui, rack_w, ctx);
-            }
-        }
-    });
+    render_draggable_rack(
+        ui,
+        device,
+        state,
+        algo,
+        &title,
+        Color32::from_rgb(95, 185, 250),
+        rack_w,
+        false,
+        board,
+        panels,
+        |_| {},
+        ctx,
+    );
 }
 
 /// Single Stompbox / Rack Unit — Unified BOSS pedal for compact effects (`<= 8` params),
-/// or clean 2-card (Core + Tone/Out) layout for deeper units (`9+` params).
+/// or clean 2-panel (Core + Tone/Out) layout for deeper units (`9+` params).
 fn render_single_stompbox_rack(
     ui: &mut egui::Ui,
     device: &Sc88Pro,
     state: &Sc88ProState,
     algo: &EfxAlgorithm,
     rack_w: f32,
+    board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     let theme = single_effect_boss_theme(algo);
@@ -1455,74 +2129,104 @@ fn render_single_stompbox_rack(
         .filter(|p| is_post_eq_or_output(&p.name))
         .collect();
 
-    hardware_module_frame(ui, &title, theme.accent, |ui| {
-        if algo.parameters.len() <= 8 {
-            // Compact BOSS compact-pedal layout: ONE cohesive enamel stompbox with all controls
-            let all_params: Vec<&EfxParameter> = main_params
-                .iter()
-                .copied()
-                .chain(out_params.iter().copied())
-                .collect();
-            let pedal_w = estimate_unified_pedal_width(&all_params).min(rack_w);
-            pedal_box(
-                ui,
+    let panels = if algo.parameters.len() <= 8 {
+        let all_params: Vec<&EfxParameter> = main_params
+            .iter()
+            .copied()
+            .chain(out_params.iter().copied())
+            .collect();
+        let est_w = estimate_unified_pedal_width(&all_params).min(rack_w);
+        vec![BoardPanel {
+            title: algo.name.to_uppercase(),
+            theme,
+            header_switch: None,
+            static_led: Some(true),
+            max_width: est_w,
+            est_size: Vec2::new(est_w, 165.0),
+            body: PanelBody::UnifiedStompbox {
+                main: main_params,
+                out: out_params,
+            },
+        }]
+    } else {
+        let mut list = Vec::new();
+        if !main_params.is_empty() {
+            list.push(make_param_panel(
                 &algo.name.to_uppercase(),
                 theme,
+                None,
                 Some(true),
-                pedal_w,
-                |ui| {
-                    render_unified_stompbox_body(
-                        ui,
-                        device,
-                        state,
-                        algo.index,
-                        &main_params,
-                        &out_params,
-                        theme.accent,
-                        ctx,
-                    );
-                },
-            );
-        } else {
-            // Deeper single rack effect (9..12 params): Core pedal + Post EQ/Output block
-            let main_title = algo.name.to_uppercase();
-            let mut cards: Vec<(&str, BossTheme, Vec<&EfxParameter>)> = Vec::new();
-            if !main_params.is_empty() {
-                cards.push((main_title.as_str(), theme, main_params));
-            }
-            if !out_params.is_empty() {
-                cards.push(("TONE & OUTPUT", boss_theme_out(), out_params));
-            }
-            render_responsive_pedal_cards(ui, device, state, algo.index, &cards, rack_w, ctx);
+                main_params,
+                "",
+                rack_w,
+            ));
         }
-    });
+        if !out_params.is_empty() {
+            list.push(make_param_panel(
+                "TONE & OUTPUT",
+                boss_theme_out(),
+                None,
+                None,
+                out_params,
+                "",
+                rack_w,
+            ));
+        }
+        list
+    };
+
+    render_draggable_rack(
+        ui,
+        device,
+        state,
+        algo,
+        &title,
+        theme.accent,
+        rack_w,
+        false,
+        board,
+        panels,
+        |_| {},
+        ctx,
+    );
 }
 
-// ---------------------------------------------------------------------------
-// Responsive Card Packing & BOSS Pedal Helpers
-// ---------------------------------------------------------------------------
+fn make_param_panel<'a>(
+    title: &str,
+    theme: BossTheme,
+    header_switch: Option<&'a EfxParameter>,
+    static_led: Option<bool>,
+    params: Vec<&'a EfxParameter>,
+    strip_prefix: &'static str,
+    rack_w: f32,
+) -> BoardPanel<'a> {
+    let est_w = estimate_param_group_width(&params).min(rack_w);
+    let has_discrete = params
+        .iter()
+        .any(|p| !matches!(p.control_kind, EfxControlKind::Range));
+    let knob_count = params
+        .iter()
+        .filter(|p| matches!(p.control_kind, EfxControlKind::Range))
+        .count();
+    let knob_rows = if knob_count == 0 {
+        0
+    } else {
+        knob_count.div_ceil(4)
+    };
+    let est_h = 46.0 + if has_discrete { 34.0 } else { 0.0 } + (knob_rows as f32) * 98.0;
 
-/// Packs card widths greedily into rows whose combined width stays within `max_row_w`
-/// (always placing at least one card per row).
-fn pack_card_rows(widths: &[f32], max_row_w: f32, gap: f32) -> Vec<Range<usize>> {
-    let mut rows = Vec::new();
-    let mut start = 0usize;
-    while start < widths.len() {
-        let mut end = start + 1;
-        let mut row_w = widths[start];
-        while end < widths.len() {
-            let next_w = row_w + gap + widths[end];
-            if next_w <= max_row_w {
-                row_w = next_w;
-                end += 1;
-            } else {
-                break;
-            }
-        }
-        rows.push(start..end);
-        start = end;
+    BoardPanel {
+        title: title.to_string(),
+        theme,
+        header_switch,
+        static_led,
+        max_width: est_w,
+        est_size: Vec2::new(est_w, est_h.max(120.0)),
+        body: PanelBody::ParamGroup {
+            params,
+            strip_prefix,
+        },
     }
-    rows
 }
 
 fn estimate_unified_pedal_width(params: &[&EfxParameter]) -> f32 {
@@ -1531,12 +2235,12 @@ fn estimate_unified_pedal_width(params: &[&EfxParameter]) -> f32 {
     for p in params {
         match p.control_kind {
             EfxControlKind::Range => knob_count += 1,
-            EfxControlKind::Enum => discrete_w += 160.0,
-            EfxControlKind::Toggle => discrete_w += 116.0,
+            EfxControlKind::Enum => discrete_w += 172.0,
+            EfxControlKind::Toggle => discrete_w += 132.0,
         }
     }
-    let knobs_w = (knob_count.min(8) as f32) * 86.0 + 18.0;
-    knobs_w.max(discrete_w.min(620.0)).max(160.0) + 24.0
+    let knobs_w = (knob_count.min(8) as f32) * 86.0 + 22.0;
+    knobs_w.max(discrete_w.min(640.0)).max(170.0) + 24.0
 }
 
 fn estimate_param_group_width(params: &[&EfxParameter]) -> f32 {
@@ -1545,205 +2249,13 @@ fn estimate_param_group_width(params: &[&EfxParameter]) -> f32 {
     for p in params {
         match p.control_kind {
             EfxControlKind::Range => knob_count += 1,
-            EfxControlKind::Enum => discrete_w += 160.0,
-            EfxControlKind::Toggle => discrete_w += 116.0,
+            EfxControlKind::Enum => discrete_w += 172.0,
+            EfxControlKind::Toggle => discrete_w += 132.0,
         }
     }
-    let knobs_w = (knob_count.min(5) as f32) * 86.0;
-    let content_w = knobs_w.max(discrete_w.min(440.0)).max(120.0);
-    content_w + 24.0
-}
-
-fn render_responsive_pedal_cards(
-    ui: &mut egui::Ui,
-    device: &Sc88Pro,
-    state: &Sc88ProState,
-    algo_idx: u8,
-    cards: &[(&str, BossTheme, Vec<&EfxParameter>)],
-    rack_w: f32,
-    ctx: &mut HostUiContext<'_, Sc88Pro>,
-) {
-    let widths: Vec<f32> = cards
-        .iter()
-        .map(|(_, _, ps)| estimate_param_group_width(ps).min(rack_w))
-        .collect();
-    let rows = pack_card_rows(&widths, rack_w, 8.0);
-
-    for (row_i, range) in rows.into_iter().enumerate() {
-        if row_i > 0 {
-            ui.add_space(6.0);
-        }
-        let n_in_row = range.len();
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            for idx in range {
-                let (title, theme, ref params) = cards[idx];
-                let card_max_w = if n_in_row == 1 {
-                    rack_w
-                } else {
-                    widths[idx].min(rack_w)
-                };
-                pedal_box(ui, title, theme, None, card_max_w, |ui| {
-                    render_param_group(ui, device, state, algo_idx, params, theme.accent, ctx);
-                });
-            }
-        });
-    }
-}
-
-/// Compact uniform band card for Stereo-EQ with BOSS-tinted background.
-fn eq_band_strip(
-    ui: &mut egui::Ui,
-    title: &str,
-    theme: BossTheme,
-    body: impl FnOnce(&mut egui::Ui),
-) {
-    Frame::new()
-        .fill(theme.panel_bg)
-        .stroke(Stroke::new(1.2, theme.accent.gamma_multiply(0.85)))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::symmetric(7, 6))
-        .show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.label(RichText::new(title).strong().size(10.5).color(Color32::WHITE));
-                ui.add_space(3.0);
-                body(ui);
-            });
-        });
-}
-
-fn pedal_box(
-    ui: &mut egui::Ui,
-    title: &str,
-    theme: BossTheme,
-    active_led: Option<bool>,
-    max_width: f32,
-    body: impl FnOnce(&mut egui::Ui),
-) {
-    let is_bypassed = active_led == Some(false);
-    let border_col = if is_bypassed {
-        Color32::from_gray(64)
-    } else {
-        theme.accent.gamma_multiply(0.9)
-    };
-    let bg_col = if is_bypassed {
-        Color32::from_rgb(24, 25, 29)
-    } else {
-        theme.panel_bg
-    };
-
-    Frame::new()
-        .fill(bg_col)
-        .stroke(Stroke::new(1.3, border_col))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::same(8))
-        .show(ui, |ui| {
-            ui.set_max_width((max_width - 18.0).max(90.0));
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    if let Some(on) = active_led {
-                        let (led_rect, _) =
-                            ui.allocate_exact_size(Vec2::splat(9.0), Sense::hover());
-                        let led_col = if on {
-                            Color32::from_rgb(255, 70, 50)
-                        } else {
-                            Color32::from_gray(62)
-                        };
-                        ui.painter().circle_filled(led_rect.center(), 4.0, led_col);
-                    }
-                    ui.label(
-                        RichText::new(title)
-                            .strong()
-                            .size(11.0)
-                            .color(if is_bypassed {
-                                Color32::from_gray(135)
-                            } else {
-                                Color32::WHITE
-                            }),
-                    );
-                });
-                ui.separator();
-                body(ui);
-            });
-        });
-}
-
-#[allow(clippy::too_many_arguments)]
-fn pedal_box_with_header_switch(
-    ui: &mut egui::Ui,
-    device: &Sc88Pro,
-    state: &Sc88ProState,
-    title: &str,
-    theme: BossTheme,
-    sw_param: Option<&EfxParameter>,
-    max_width: f32,
-    ctx: &mut HostUiContext<'_, Sc88Pro>,
-    body: impl FnOnce(&mut egui::Ui, &mut HostUiContext<'_, Sc88Pro>),
-) {
-    let is_on = sw_param.map(|p| state.efx.params[usize::from(p.param_index - 1)] != 0);
-    let is_bypassed = is_on == Some(false);
-    let border_col = if is_bypassed {
-        Color32::from_gray(64)
-    } else {
-        theme.accent.gamma_multiply(0.9)
-    };
-    let bg_col = if is_bypassed {
-        Color32::from_rgb(24, 25, 29)
-    } else {
-        theme.panel_bg
-    };
-
-    Frame::new()
-        .fill(bg_col)
-        .stroke(Stroke::new(1.3, border_col))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::same(8))
-        .show(ui, |ui| {
-            ui.set_max_width((max_width - 18.0).max(90.0));
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    if let Some(on) = is_on {
-                        let (led_rect, _) =
-                            ui.allocate_exact_size(Vec2::splat(9.0), Sense::hover());
-                        let led_col = if on {
-                            Color32::from_rgb(255, 70, 50)
-                        } else {
-                            Color32::from_gray(62)
-                        };
-                        ui.painter().circle_filled(led_rect.center(), 4.0, led_col);
-                    }
-                    ui.label(
-                        RichText::new(title)
-                            .strong()
-                            .size(11.0)
-                            .color(if is_bypassed {
-                                Color32::from_gray(135)
-                            } else {
-                                Color32::WHITE
-                            }),
-                    );
-                    if let Some(sw) = sw_param {
-                        let mut active = state.efx.params[usize::from(sw.param_index - 1)] != 0;
-                        let lbl = if active { "ON" } else { "BYP" };
-                        if ctx.learnable_toggle_button(
-                            ui,
-                            device,
-                            Sc88ProParamId::EfxParam(sw.param_index),
-                            &mut active,
-                            lbl,
-                            sw.default != 0,
-                        ) {
-                            ctx.push_cmd(Sc88ProCmd::SetEfxParam {
-                                param_index: sw.param_index,
-                                value: u8::from(active),
-                            });
-                        }
-                    }
-                });
-                ui.separator();
-                body(ui, ctx);
-            });
-        });
+    let knobs_w = (knob_count.min(4) as f32) * 86.0;
+    let content_w = knobs_w.max(discrete_w.min(360.0)).max(130.0);
+    content_w + 26.0
 }
 
 /// Renders a unified compact stompbox body (switches on top; core knobs + divider + tone/out knobs).
@@ -1803,8 +2315,7 @@ fn render_unified_stompbox_body(
     });
 }
 
-/// Structured body for `RT` (Rotary) modules inside Multi-FX & Parallel racks:
-/// Speed/Sept/Pan/Level on top, Low Rotor (4) on Row 1, High Rotor (4) on Row 2.
+/// Structured body for `RT` (Rotary) modules inside Multi-FX & Parallel racks.
 fn render_rotary_module_body(
     ui: &mut egui::Ui,
     device: &Sc88Pro,
@@ -1880,18 +2391,6 @@ fn render_rotary_module_body(
             }
         });
     }
-}
-
-fn render_param_group(
-    ui: &mut egui::Ui,
-    device: &Sc88Pro,
-    state: &Sc88ProState,
-    algo_idx: u8,
-    params: &[&EfxParameter],
-    accent: Color32,
-    ctx: &mut HostUiContext<'_, Sc88Pro>,
-) {
-    render_param_group_stripped(ui, device, state, algo_idx, "", params, accent, ctx);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2187,7 +2686,7 @@ fn render_efx_control_slot(
 #[allow(clippy::too_many_arguments)]
 fn draw_parametric_eq_curve(
     ui: &mut egui::Ui,
-    max_w: f32,
+    target_w: f32,
     low_g: u8,
     m1_f: u8,
     m1_g: u8,
@@ -2195,8 +2694,8 @@ fn draw_parametric_eq_curve(
     m2_g: u8,
     hi_g: u8,
 ) {
-    let plot_w = ui.available_width().min(max_w).max(160.0);
-    let desired = Vec2::new(plot_w, 68.0);
+    let plot_w = ui.available_width().min(target_w).max(160.0);
+    let desired = Vec2::new(plot_w, 66.0);
     let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
     let painter = ui.painter_at(rect);
 
@@ -2312,119 +2811,102 @@ fn strip_module_prefix(name: &str, prefix: &str) -> String {
 
 // Iconic BOSS compact pedal color palette
 const fn boss_theme_od() -> BossTheme {
-    // BOSS SD-1 / OD-1 Super OverDrive (Golden Yellow)
     BossTheme {
         panel_bg: Color32::from_rgb(66, 54, 16),
         accent: Color32::from_rgb(252, 206, 54),
     }
 }
 const fn boss_theme_ds() -> BossTheme {
-    // BOSS DS-1 Distortion (Burnt Orange)
     BossTheme {
         panel_bg: Color32::from_rgb(74, 34, 16),
         accent: Color32::from_rgb(255, 128, 48),
     }
 }
 const fn boss_theme_comp() -> BossTheme {
-    // BOSS CS-3 Compression Sustainer (Royal Steel Blue)
     BossTheme {
         panel_bg: Color32::from_rgb(22, 42, 74),
         accent: Color32::from_rgb(105, 178, 255),
     }
 }
 const fn boss_theme_chorus() -> BossTheme {
-    // BOSS CE-2 / CE-5 Chorus Ensemble (Sky Blue)
     BossTheme {
         panel_bg: Color32::from_rgb(20, 52, 76),
         accent: Color32::from_rgb(92, 204, 255),
     }
 }
 const fn boss_theme_flanger() -> BossTheme {
-    // BOSS BF-2 Flanger (Magenta-Purple)
     BossTheme {
         panel_bg: Color32::from_rgb(60, 24, 66),
         accent: Color32::from_rgb(228, 114, 246),
     }
 }
 const fn boss_theme_phaser() -> BossTheme {
-    // BOSS PH-2 Super Phaser (Emerald Green)
     BossTheme {
         panel_bg: Color32::from_rgb(18, 56, 40),
         accent: Color32::from_rgb(82, 224, 152),
     }
 }
 const fn boss_theme_wah() -> BossTheme {
-    // BOSS AW-2 Auto Wah (Olive-Lime)
     BossTheme {
         panel_bg: Color32::from_rgb(42, 56, 20),
         accent: Color32::from_rgb(176, 226, 86),
     }
 }
 const fn boss_theme_trem() -> BossTheme {
-    // BOSS TR-2 / PN-2 Tremolo Pan (Deep Teal)
     BossTheme {
         panel_bg: Color32::from_rgb(18, 54, 56),
         accent: Color32::from_rgb(78, 218, 210),
     }
 }
 const fn boss_theme_delay() -> BossTheme {
-    // BOSS DD-3 / DD-5 Digital Delay (Cool Ice-Silver Slate)
     BossTheme {
         panel_bg: Color32::from_rgb(40, 48, 60),
         accent: Color32::from_rgb(192, 216, 244),
     }
 }
 const fn boss_theme_reverb() -> BossTheme {
-    // BOSS RV-3 Digital Reverb (Gunmetal Indigo-Slate)
     BossTheme {
         panel_bg: Color32::from_rgb(32, 38, 60),
         accent: Color32::from_rgb(148, 182, 242),
     }
 }
 const fn boss_theme_pitch() -> BossTheme {
-    // BOSS PS-2 Digital Pitch Shifter (Cobalt Indigo)
     BossTheme {
         panel_bg: Color32::from_rgb(30, 34, 76),
         accent: Color32::from_rgb(140, 168, 255),
     }
 }
 const fn boss_theme_eq() -> BossTheme {
-    // BOSS GE-7 / PQ-4 Equalizer (Charcoal Studio Slate)
     BossTheme {
         panel_bg: Color32::from_rgb(38, 43, 48),
         accent: Color32::from_rgb(132, 222, 178),
     }
 }
 const fn boss_theme_enhancer() -> BossTheme {
-    // BOSS EH-2 Enhancer (Seafoam Slate)
     BossTheme {
         panel_bg: Color32::from_rgb(24, 50, 52),
         accent: Color32::from_rgb(118, 224, 212),
     }
 }
 const fn boss_theme_crimson() -> BossTheme {
-    // BOSS PW-2 / Ring Mod / Humanizer (Deep Crimson-Berry)
     BossTheme {
         panel_bg: Color32::from_rgb(68, 24, 42),
         accent: Color32::from_rgb(246, 108, 152),
     }
 }
 const fn boss_theme_rotary() -> BossTheme {
-    // BOSS RT-20 Rotary Ensemble (Leslie Mahogany)
     BossTheme {
         panel_bg: Color32::from_rgb(58, 30, 40),
         accent: Color32::from_rgb(235, 146, 126),
     }
 }
 const fn boss_theme_lofi() -> BossTheme {
-    // Roland RSS / Lo-Fi (Vintage Amber-Bronze)
     BossTheme {
         panel_bg: Color32::from_rgb(56, 40, 24),
         accent: Color32::from_rgb(236, 178, 102),
     }
 }
 const fn boss_theme_out() -> BossTheme {
-    // Studio Output / Master (Graphite + Gold trim)
     BossTheme {
         panel_bg: Color32::from_rgb(32, 34, 38),
         accent: Color32::from_rgb(238, 196, 86),
@@ -2642,22 +3124,28 @@ mod tests {
     }
 
     #[test]
-    fn pack_card_rows_respects_viewport_width_and_preserves_order() {
-        let widths = [118.0, 186.0, 186.0, 118.0, 106.0];
-        let wide = pack_card_rows(&widths, 760.0, 6.0);
-        assert_eq!(wide, vec![0..5]);
+    fn algo_board_auto_layout_produces_strictly_non_overlapping_rects() {
+        let sizes = vec![
+            Vec2::new(134.0, 154.0),
+            Vec2::new(194.0, 154.0),
+            Vec2::new(194.0, 154.0),
+            Vec2::new(134.0, 154.0),
+            Vec2::new(108.0, 154.0),
+        ];
 
-        let med = pack_card_rows(&widths, 520.0, 6.0);
-        assert_eq!(med, vec![0..3, 3..5]);
-        for row in &med {
-            if row.len() > 1 {
-                let total: f32 =
-                    row.clone().map(|i| widths[i]).sum::<f32>() + 6.0 * (row.len() - 1) as f32;
-                assert!(total <= 520.0, "row {row:?} exceeded width: {total}");
+        for max_w in [900.0, 620.0, 400.0, 220.0] {
+            let mut board = AlgoBoardState::default();
+            board.ensure_panels(sizes.len(), &sizes, max_w, 10.0);
+            for i in 0..sizes.len() {
+                let ri = Rect::from_min_size(board.positions[i], board.measured_sizes[i]);
+                for j in (i + 1)..sizes.len() {
+                    let rj = Rect::from_min_size(board.positions[j], board.measured_sizes[j]);
+                    assert!(
+                        !ri.intersects(rj),
+                        "panels {i} ({ri:?}) and {j} ({rj:?}) overlapped at max_w={max_w}"
+                    );
+                }
             }
         }
-
-        let narrow = pack_card_rows(&widths, 100.0, 6.0);
-        assert_eq!(narrow, vec![0..1, 1..2, 2..3, 3..4, 4..5]);
     }
 }
