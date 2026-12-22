@@ -1,0 +1,4817 @@
+{
+  "device": "Roland SC-88Pro",
+  "source": "docs/SC-88PRO_OM.pdf",
+  "source_pages": "194-199",
+  "model_id": 66,
+  "manufacturer_id": 65,
+  "port_b_address_msb": 80,
+  "block_number_mapping": {
+    "part_1_to_9": "x = part_number (1..9)",
+    "part_10": "x = 0",
+    "part_11_to_16": "x = part_number - 1 (0xA..0xF)"
+  },
+  "sections": {
+    "patch_common": [
+      {
+        "address_hex": "40 00 00",
+        "address_bytes": [
+          64,
+          0,
+          0
+        ],
+        "size": 4,
+        "size_bytes": [
+          0,
+          0,
+          4
+        ],
+        "name": "MASTER TUNE",
+        "min": 0,
+        "max": 15,
+        "default": [
+          0,
+          4,
+          0,
+          0
+        ],
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "-100.0 - +100.0 [cent]; Use nibblized data.",
+        "nibblized": true,
+        "raw_range_hex": "0018 - 07E8",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 00 04",
+        "address_bytes": [
+          64,
+          0,
+          4
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MASTER VOLUME",
+        "min": 0,
+        "max": 127,
+        "default": 127,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 127; (= F0 7F 7F 04 01 00 vv F7 )"
+      },
+      {
+        "address_hex": "40 00 05",
+        "address_bytes": [
+          64,
+          0,
+          5
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MASTER KEY-SHIFT",
+        "min": 40,
+        "max": 88,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-24 - +24 [semitones]",
+        "unit": "semitones"
+      },
+      {
+        "address_hex": "40 00 06",
+        "address_bytes": [
+          64,
+          0,
+          6
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MASTER PAN",
+        "min": 1,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-63 (LEFT) - +63 (RIGHT)"
+      },
+      {
+        "address_hex": "40 00 7F",
+        "address_bytes": [
+          64,
+          0,
+          127
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MODE SET",
+        "min": 0,
+        "max": 0,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "00 = GS Reset; (Rx. only)",
+        "enum_labels": {
+          "0": "GS Reset"
+        }
+      },
+      {
+        "address_hex": "40 01 00",
+        "address_bytes": [
+          64,
+          1,
+          0
+        ],
+        "size": 16,
+        "size_bytes": [
+          0,
+          0,
+          16
+        ],
+        "name": "PATCH NAME",
+        "min": 32,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "16 ASCII Characters"
+      }
+    ],
+    "reverb": [
+      {
+        "address_hex": "40 01 30",
+        "address_bytes": [
+          64,
+          1,
+          48
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "REVERB MACRO",
+        "min": 0,
+        "max": 7,
+        "default": 4,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "00: Room 1; 01: Room 2; 02: Room 3; 03: Hall 1; 04: Hall 2; 05: Plate; 06: Delay; 07: Panning Delay",
+        "enum_labels": {
+          "0": "Room 1",
+          "1": "Room 2",
+          "2": "Room 3",
+          "3": "Hall 1",
+          "4": "Hall 2",
+          "5": "Plate",
+          "6": "Delay",
+          "7": "Panning Delay"
+        }
+      },
+      {
+        "address_hex": "40 01 31",
+        "address_bytes": [
+          64,
+          1,
+          49
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "REVERB CHARACTER",
+        "min": 0,
+        "max": 7,
+        "default": 4,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 7"
+      },
+      {
+        "address_hex": "40 01 32",
+        "address_bytes": [
+          64,
+          1,
+          50
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "REVERB PRE-LPF",
+        "min": 0,
+        "max": 7,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 7"
+      },
+      {
+        "address_hex": "40 01 33",
+        "address_bytes": [
+          64,
+          1,
+          51
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "REVERB LEVEL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 127"
+      },
+      {
+        "address_hex": "40 01 34",
+        "address_bytes": [
+          64,
+          1,
+          52
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "REVERB TIME",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 127"
+      },
+      {
+        "address_hex": "40 01 35",
+        "address_bytes": [
+          64,
+          1,
+          53
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "REVERB DELAY FEEDBACK",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 127"
+      },
+      {
+        "address_hex": "40 01 37",
+        "address_bytes": [
+          64,
+          1,
+          55
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "REVERB PREDELAY TIME",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "0 - 127[ms]",
+        "unit": "ms"
+      }
+    ],
+    "chorus": [
+      {
+        "address_hex": "40 01 38",
+        "address_bytes": [
+          64,
+          1,
+          56
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CHORUS MACRO",
+        "min": 0,
+        "max": 7,
+        "default": 2,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "00: Chorus 1; 01: Chorus 2; 02: Chorus 3; 03: Chorus 4; 04: Feedback Chorus; 05: Flanger; 06: Short Delay; 07: Short Delay(FB)",
+        "enum_labels": {
+          "0": "Chorus 1",
+          "1": "Chorus 2",
+          "2": "Chorus 3",
+          "3": "Chorus 4",
+          "4": "Feedback Chorus",
+          "5": "Flanger",
+          "6": "Short Delay",
+          "7": "Short Delay(FB)"
+        }
+      },
+      {
+        "address_hex": "40 01 39",
+        "address_bytes": [
+          64,
+          1,
+          57
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CHORUS PRE-LPF",
+        "min": 0,
+        "max": 7,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0-7"
+      },
+      {
+        "address_hex": "40 01 3A",
+        "address_bytes": [
+          64,
+          1,
+          58
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CHORUS LEVEL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0-127"
+      },
+      {
+        "address_hex": "40 01 3B",
+        "address_bytes": [
+          64,
+          1,
+          59
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CHORUS FEEDBACK",
+        "min": 0,
+        "max": 127,
+        "default": 8,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0-127"
+      },
+      {
+        "address_hex": "40 01 3C",
+        "address_bytes": [
+          64,
+          1,
+          60
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CHORUS DELAY",
+        "min": 0,
+        "max": 127,
+        "default": 80,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0-127"
+      },
+      {
+        "address_hex": "40 01 3D",
+        "address_bytes": [
+          64,
+          1,
+          61
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CHORUS RATE",
+        "min": 0,
+        "max": 127,
+        "default": 3,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0-127"
+      },
+      {
+        "address_hex": "40 01 3E",
+        "address_bytes": [
+          64,
+          1,
+          62
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CHORUS DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 19,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0-127"
+      },
+      {
+        "address_hex": "40 01 3F",
+        "address_bytes": [
+          64,
+          1,
+          63
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CHORUS SEND LEVEL TO REVERB",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0-127"
+      },
+      {
+        "address_hex": "40 01 40",
+        "address_bytes": [
+          64,
+          1,
+          64
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CHORUS SEND LEVEL TO DELAY",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "0-127"
+      }
+    ],
+    "delay": [
+      {
+        "address_hex": "40 01 50",
+        "address_bytes": [
+          64,
+          1,
+          80
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "DELAY MACRO",
+        "min": 0,
+        "max": 9,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "00: Delay 1; 01: Delay 2; 02: Delay 3; 03: Delay 4; 04: Pan Delay 1; 05: Pan Delay 2; 06: Pan Delay 3; 07: Pan Delay 4; 08: Delay to Reverb; 09: Pan Repeat",
+        "enum_labels": {
+          "0": "Delay 1",
+          "1": "Delay 2",
+          "2": "Delay 3",
+          "3": "Delay 4",
+          "4": "Pan Delay 1",
+          "5": "Pan Delay 2",
+          "6": "Pan Delay 3",
+          "7": "Pan Delay 4",
+          "8": "Delay to Reverb",
+          "9": "Pan Repeat"
+        }
+      },
+      {
+        "address_hex": "40 01 51",
+        "address_bytes": [
+          64,
+          1,
+          81
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "DELAY PRE-LPF",
+        "min": 0,
+        "max": 7,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "0 - 7"
+      },
+      {
+        "address_hex": "40 01 52",
+        "address_bytes": [
+          64,
+          1,
+          82
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "DELAY TIME CENTER",
+        "min": 1,
+        "max": 115,
+        "default": 97,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "0.1ms - 1sec",
+        "unit": "ms"
+      },
+      {
+        "address_hex": "40 01 53",
+        "address_bytes": [
+          64,
+          1,
+          83
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "DELAY TIME RATIO LEFT",
+        "min": 1,
+        "max": 120,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "4 - 500%",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 01 54",
+        "address_bytes": [
+          64,
+          1,
+          84
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "DELAY TIME RATIO RIGHT",
+        "min": 1,
+        "max": 120,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "4 - 500%",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 01 55",
+        "address_bytes": [
+          64,
+          1,
+          85
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "DELAY LEVEL CENTER",
+        "min": 0,
+        "max": 127,
+        "default": 127,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "0 - 127"
+      },
+      {
+        "address_hex": "40 01 56",
+        "address_bytes": [
+          64,
+          1,
+          86
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "DELAY LEVEL LEFT",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "0 - 127"
+      },
+      {
+        "address_hex": "40 01 57",
+        "address_bytes": [
+          64,
+          1,
+          87
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "DELAY LEVEL RIGHT",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "0 - 127"
+      },
+      {
+        "address_hex": "40 01 58",
+        "address_bytes": [
+          64,
+          1,
+          88
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "DELAY LEVEL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "0 - 127"
+      },
+      {
+        "address_hex": "40 01 59",
+        "address_bytes": [
+          64,
+          1,
+          89
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "DELAY FEEDBACK",
+        "min": 0,
+        "max": 127,
+        "default": 80,
+        "bipolar_center": 64,
+        "generation": "sc88",
+        "description": "-64 - +63"
+      },
+      {
+        "address_hex": "40 01 5A",
+        "address_bytes": [
+          64,
+          1,
+          90
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "DELAY SENDLEVEL TO REVERB",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "0 - 127"
+      }
+    ],
+    "eq": [
+      {
+        "address_hex": "40 02 00",
+        "address_bytes": [
+          64,
+          2,
+          0
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EQ LOW FREQ.",
+        "min": 0,
+        "max": 1,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "200Hz, 400Hz",
+        "unit": "Hz",
+        "enum_labels": {
+          "0": "200Hz",
+          "1": "400Hz"
+        }
+      },
+      {
+        "address_hex": "40 02 01",
+        "address_bytes": [
+          64,
+          2,
+          1
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EQ LOW GAIN",
+        "min": 52,
+        "max": 76,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "sc88",
+        "description": "-12 - +12dB",
+        "unit": "dB"
+      },
+      {
+        "address_hex": "40 02 02",
+        "address_bytes": [
+          64,
+          2,
+          2
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EQ HIGH FREQ.",
+        "min": 0,
+        "max": 1,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "3kHz, 6kHz",
+        "unit": "Hz",
+        "enum_labels": {
+          "0": "3kHz",
+          "1": "6kHz"
+        }
+      },
+      {
+        "address_hex": "40 02 03",
+        "address_bytes": [
+          64,
+          2,
+          3
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EQ HIGH GAIN",
+        "min": 52,
+        "max": 76,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "sc88",
+        "description": "-12 - +12dB",
+        "unit": "dB"
+      }
+    ],
+    "efx": [
+      {
+        "address_hex": "40 03 00",
+        "address_bytes": [
+          64,
+          3,
+          0
+        ],
+        "size": 2,
+        "size_bytes": [
+          0,
+          0,
+          2
+        ],
+        "name": "EFX TYPE",
+        "min": 0,
+        "max": 127,
+        "default": [
+          0,
+          0
+        ],
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 03",
+        "address_bytes": [
+          64,
+          3,
+          3
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 1",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 04",
+        "address_bytes": [
+          64,
+          3,
+          4
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 2",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 05",
+        "address_bytes": [
+          64,
+          3,
+          5
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 3",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 06",
+        "address_bytes": [
+          64,
+          3,
+          6
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 4",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 07",
+        "address_bytes": [
+          64,
+          3,
+          7
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 5",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 08",
+        "address_bytes": [
+          64,
+          3,
+          8
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 6",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 09",
+        "address_bytes": [
+          64,
+          3,
+          9
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 7",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 0A",
+        "address_bytes": [
+          64,
+          3,
+          10
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 8",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 0B",
+        "address_bytes": [
+          64,
+          3,
+          11
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 9",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 0C",
+        "address_bytes": [
+          64,
+          3,
+          12
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 10",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 0D",
+        "address_bytes": [
+          64,
+          3,
+          13
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 11",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 0E",
+        "address_bytes": [
+          64,
+          3,
+          14
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 12",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 0F",
+        "address_bytes": [
+          64,
+          3,
+          15
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 13",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 10",
+        "address_bytes": [
+          64,
+          3,
+          16
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 14",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 11",
+        "address_bytes": [
+          64,
+          3,
+          17
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 15",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 12",
+        "address_bytes": [
+          64,
+          3,
+          18
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 16",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 13",
+        "address_bytes": [
+          64,
+          3,
+          19
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 17",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 14",
+        "address_bytes": [
+          64,
+          3,
+          20
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 18",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 15",
+        "address_bytes": [
+          64,
+          3,
+          21
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 19",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 16",
+        "address_bytes": [
+          64,
+          3,
+          22
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX PARAMETER 20",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": ""
+      },
+      {
+        "address_hex": "40 03 17",
+        "address_bytes": [
+          64,
+          3,
+          23
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX SEND LEVEL TO REVERB",
+        "min": 0,
+        "max": 127,
+        "default": 40,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": "0-127"
+      },
+      {
+        "address_hex": "40 03 18",
+        "address_bytes": [
+          64,
+          3,
+          24
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX SEND LEVEL TO CHORUS",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": "0-127"
+      },
+      {
+        "address_hex": "40 03 19",
+        "address_bytes": [
+          64,
+          3,
+          25
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX SEND LEVEL TO DELAY",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": "0-127"
+      },
+      {
+        "address_hex": "40 03 1B",
+        "address_bytes": [
+          64,
+          3,
+          27
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX CONTROL SOURCE1",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": "Off, CC1-95, CAf, Bend"
+      },
+      {
+        "address_hex": "40 03 1C",
+        "address_bytes": [
+          64,
+          3,
+          28
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX CONTROL DEPTH1",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "sc88pro",
+        "description": "-100 - 0 - +100 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 03 1D",
+        "address_bytes": [
+          64,
+          3,
+          29
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX CONTROL SOURCE2",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": "Off, CC1 - 95, CAf, Bend"
+      },
+      {
+        "address_hex": "40 03 1E",
+        "address_bytes": [
+          64,
+          3,
+          30
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX CONTROL DEPTH2",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "sc88pro",
+        "description": "-100 - 0 - +100 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 03 1F",
+        "address_bytes": [
+          64,
+          3,
+          31
+        ],
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EFX SEND EQ SWITCH",
+        "min": 0,
+        "max": 127,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": "OFF/ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      }
+    ],
+    "patch_part": [
+      {
+        "address_hex": "40 1x 00",
+        "address_bytes": [
+          64,
+          16,
+          0
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 2,
+        "size_bytes": [
+          0,
+          0,
+          2
+        ],
+        "name": "TONE NUMBER",
+        "min": 0,
+        "max": 127,
+        "default": [
+          0,
+          0
+        ],
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "CC#00 VALUE 0 - 127; P.C. VALUE 1 - 128"
+      },
+      {
+        "address_hex": "40 1x 02",
+        "address_bytes": [
+          64,
+          16,
+          2
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. CHANNEL",
+        "min": 0,
+        "max": 16,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "1 - 16, OFF"
+      },
+      {
+        "address_hex": "40 1x 03",
+        "address_bytes": [
+          64,
+          16,
+          3
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. PITCH BEND",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 04",
+        "address_bytes": [
+          64,
+          16,
+          4
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. CH PRESSURE(CAf)",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 05",
+        "address_bytes": [
+          64,
+          16,
+          5
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. PROGRAM CHANGE",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 06",
+        "address_bytes": [
+          64,
+          16,
+          6
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. CONTROL CHANGE",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 07",
+        "address_bytes": [
+          64,
+          16,
+          7
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. POLY PRESSURE(PAf)",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 08",
+        "address_bytes": [
+          64,
+          16,
+          8
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. NOTE MESSAGE",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 09",
+        "address_bytes": [
+          64,
+          16,
+          9
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. RPN",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 0A",
+        "address_bytes": [
+          64,
+          16,
+          10
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. NRPN",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        },
+        "default_notes": "manual=00(01*) (OFF(ON*))"
+      },
+      {
+        "address_hex": "40 1x 0B",
+        "address_bytes": [
+          64,
+          16,
+          11
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. MODULATION",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 0C",
+        "address_bytes": [
+          64,
+          16,
+          12
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. VOLUME",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 0D",
+        "address_bytes": [
+          64,
+          16,
+          13
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. PANPOT",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 0E",
+        "address_bytes": [
+          64,
+          16,
+          14
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. EXPRESSION",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 0F",
+        "address_bytes": [
+          64,
+          16,
+          15
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. HOLD1",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 10",
+        "address_bytes": [
+          64,
+          16,
+          16
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. PORTAMENTO",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 11",
+        "address_bytes": [
+          64,
+          16,
+          17
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. SOSTENUTO",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 12",
+        "address_bytes": [
+          64,
+          16,
+          18
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. SOFT",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 13",
+        "address_bytes": [
+          64,
+          16,
+          19
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MONO/POLY MODE",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "Mono / Poly; (=CC# 126 01 / CC# 127 00)",
+        "enum_labels": {
+          "0": "Mono",
+          "1": "Poly"
+        }
+      },
+      {
+        "address_hex": "40 1x 14",
+        "address_bytes": [
+          64,
+          16,
+          20
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "ASSIGN MODE",
+        "min": 0,
+        "max": 2,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 = SINGLE; 1 = LIMITED-MULTI; 2 = FULL-MULTI",
+        "enum_labels": {
+          "0": "SINGLE",
+          "1": "LIMITED-MULTI",
+          "2": "FULL-MULTI"
+        },
+        "default_notes": "SC-88/Native MAP 01 SC-55 MAP 00 at x=0 01 at x≠0 | LIMITED-MULTI SINGLE (Drum Part) LIMITED-MULTI (Normal Part)"
+      },
+      {
+        "address_hex": "40 1x 15",
+        "address_bytes": [
+          64,
+          16,
+          21
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "USE FOR RHYTHM PART",
+        "min": 0,
+        "max": 2,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 = OFF; 1 = MAP1; 2 = MAP2",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "MAP1",
+          "2": "MAP2"
+        },
+        "default_notes": "00 at x≠0 01 at x=0 | OFF (Normal Part) MAP1 (Drum Part)"
+      },
+      {
+        "address_hex": "40 1x 16",
+        "address_bytes": [
+          64,
+          16,
+          22
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PITCH KEY SHIFT",
+        "min": 40,
+        "max": 88,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-24 - +24 [semitones]",
+        "unit": "semitones"
+      },
+      {
+        "address_hex": "40 1x 17",
+        "address_bytes": [
+          64,
+          16,
+          23
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 2,
+        "size_bytes": [
+          0,
+          0,
+          2
+        ],
+        "name": "PITCH OFFSET FINE",
+        "min": 0,
+        "max": 15,
+        "default": [
+          8,
+          0
+        ],
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "-12.0 - +12.0 [Hz]; Use nibblized data.",
+        "nibblized": true,
+        "raw_range_hex": "08 - F8",
+        "unit": "Hz"
+      },
+      {
+        "address_hex": "40 1x 19",
+        "address_bytes": [
+          64,
+          16,
+          25
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PART LEVEL",
+        "min": 0,
+        "max": 127,
+        "default": 100,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 127; (=CC# 7)"
+      },
+      {
+        "address_hex": "40 1x 1A",
+        "address_bytes": [
+          64,
+          16,
+          26
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "VELOCITY SENSE DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 127"
+      },
+      {
+        "address_hex": "40 1x 1B",
+        "address_bytes": [
+          64,
+          16,
+          27
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "VELOCITY SENSE OFFSET",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 127"
+      },
+      {
+        "address_hex": "40 1x 1C",
+        "address_bytes": [
+          64,
+          16,
+          28
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PART PANPOT",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-64(RANDOM),; -63(LEFT) - +63(RIGHT); (=CC# 10, except RANDOM)"
+      },
+      {
+        "address_hex": "40 1x 1D",
+        "address_bytes": [
+          64,
+          16,
+          29
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "KEYBOARD RANGE LOW",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "(C-1) - (G9)"
+      },
+      {
+        "address_hex": "40 1x 1E",
+        "address_bytes": [
+          64,
+          16,
+          30
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "KEYBOARD RANGE HIGH",
+        "min": 0,
+        "max": 127,
+        "default": 127,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "(C-1) - (G9)"
+      },
+      {
+        "address_hex": "40 1x 1F",
+        "address_bytes": [
+          64,
+          16,
+          31
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC1 CONTROLLER NUMBER",
+        "min": 0,
+        "max": 95,
+        "default": 16,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 95"
+      },
+      {
+        "address_hex": "40 1x 20",
+        "address_bytes": [
+          64,
+          16,
+          32
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC2 CONTROLLER NUMBER",
+        "min": 0,
+        "max": 95,
+        "default": 17,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 95"
+      },
+      {
+        "address_hex": "40 1x 21",
+        "address_bytes": [
+          64,
+          16,
+          33
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CHORUS SEND LEVEL",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 127; (=CC# 93)"
+      },
+      {
+        "address_hex": "40 1x 22",
+        "address_bytes": [
+          64,
+          16,
+          34
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "REVERB SEND LEVEL",
+        "min": 0,
+        "max": 127,
+        "default": 40,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 127; (=CC# 91)"
+      },
+      {
+        "address_hex": "40 1x 23",
+        "address_bytes": [
+          64,
+          16,
+          35
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx.BANK SELECT",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        },
+        "default_notes": "manual=01(00*) (ON(OFF*))"
+      },
+      {
+        "address_hex": "40 1x 24",
+        "address_bytes": [
+          64,
+          16,
+          36
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "RX BANK SELECT LSB",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 1x 2A",
+        "address_bytes": [
+          64,
+          16,
+          42
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 2,
+        "size_bytes": [
+          0,
+          0,
+          2
+        ],
+        "name": "PITCH FINE TUNE",
+        "min": 0,
+        "max": 127,
+        "default": [
+          64,
+          0
+        ],
+        "bipolar_center": 64,
+        "generation": "sc88",
+        "description": "-100 - 0 - +100 [cent]; (= RPN#1)",
+        "raw_range_hex": "00 00 - 40 00 - 7F 7F",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 1x 2C",
+        "address_bytes": [
+          64,
+          16,
+          44
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "DELAY SEND LEVEL",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "0-127; (=CC# 94)"
+      },
+      {
+        "address_hex": "40 1x 30",
+        "address_bytes": [
+          64,
+          16,
+          48
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "TONE MODIFY1 (Vibrato Rate)",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "sc88",
+        "description": "-64 - +63; (=NRPN# 8)"
+      },
+      {
+        "address_hex": "40 1x 31",
+        "address_bytes": [
+          64,
+          16,
+          49
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "TONE MODIFY2 (Vibrato Depth)",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "sc88",
+        "description": "-64 - +63; (=NRPN# 9)"
+      },
+      {
+        "address_hex": "40 1x 32",
+        "address_bytes": [
+          64,
+          16,
+          50
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "TONE MODIFY3 (TVF Cutoff Freq.)",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "sc88",
+        "description": "-64 - +63; (=NRPN# 32)"
+      },
+      {
+        "address_hex": "40 1x 33",
+        "address_bytes": [
+          64,
+          16,
+          51
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "TONE MODIFY4 (TVF Resonance)",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "sc88",
+        "description": "-64 - +63; (=NRPN# 33)"
+      },
+      {
+        "address_hex": "40 1x 34",
+        "address_bytes": [
+          64,
+          16,
+          52
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "TONE MODIFY5 (TVF&TVA Env.attack)",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "sc88",
+        "description": "-64 - +63; (=NRPN# 99)"
+      },
+      {
+        "address_hex": "40 1x 35",
+        "address_bytes": [
+          64,
+          16,
+          53
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "TONE MODIFY6 (TVF&TVA Env.decay)",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "sc88",
+        "description": "-64 - +63; (=NRPN# 100)"
+      },
+      {
+        "address_hex": "40 1x 36",
+        "address_bytes": [
+          64,
+          16,
+          54
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "TONE MODIFY7 (TVF&TVA Env.release)",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "sc88",
+        "description": "-64 - +63; (=NRPN# 102)"
+      },
+      {
+        "address_hex": "40 1x 37",
+        "address_bytes": [
+          64,
+          16,
+          55
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "TONE MODIFY8 (Vibrato Delay)",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "sc88",
+        "description": "-64 - +63; (=NRPN# 10)"
+      },
+      {
+        "address_hex": "40 1x 40",
+        "address_bytes": [
+          64,
+          16,
+          64
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 12,
+        "size_bytes": [
+          0,
+          0,
+          12
+        ],
+        "name": "SCALE TUNING (C - B)",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-64 - +63 [cent]",
+        "unit": "cent"
+      }
+    ],
+    "patch_part_controllers": [
+      {
+        "address_hex": "40 2x 00",
+        "address_bytes": [
+          64,
+          32,
+          0
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MOD PITCH CONTROL",
+        "min": 40,
+        "max": 88,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-24 - +24 [semitones]",
+        "unit": "semitones"
+      },
+      {
+        "address_hex": "40 2x 01",
+        "address_bytes": [
+          64,
+          32,
+          1
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MOD TVF CUTOFF CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-9600 - +9600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 02",
+        "address_bytes": [
+          64,
+          32,
+          2
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MOD AMPLITUDE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-100.0 - +100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 03",
+        "address_bytes": [
+          64,
+          32,
+          3
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MOD LFO1 RATE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-10.0 - +10.0 [Hz]",
+        "unit": "Hz"
+      },
+      {
+        "address_hex": "40 2x 04",
+        "address_bytes": [
+          64,
+          32,
+          4
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MOD LFO1 PITCH DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 10,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 05",
+        "address_bytes": [
+          64,
+          32,
+          5
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MOD LFO1 TVF DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 2400 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 06",
+        "address_bytes": [
+          64,
+          32,
+          6
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MOD LFO1 TVA DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 07",
+        "address_bytes": [
+          64,
+          32,
+          7
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MOD LFO2 RATE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-10.0 - +10.0 [Hz]",
+        "unit": "Hz"
+      },
+      {
+        "address_hex": "40 2x 08",
+        "address_bytes": [
+          64,
+          32,
+          8
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MOD LFO2 PITCH DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 09",
+        "address_bytes": [
+          64,
+          32,
+          9
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MOD LFO2 TVF DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 2400 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 0A",
+        "address_bytes": [
+          64,
+          32,
+          10
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "MOD LFO2 TVA DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 10",
+        "address_bytes": [
+          64,
+          32,
+          16
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "BEND PITCH CONTROL",
+        "min": 64,
+        "max": 88,
+        "default": 66,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 24 [semitones]",
+        "unit": "semitones"
+      },
+      {
+        "address_hex": "40 2x 11",
+        "address_bytes": [
+          64,
+          32,
+          17
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "BEND TVF CUTOFF CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-9600 - +9600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 12",
+        "address_bytes": [
+          64,
+          32,
+          18
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "BEND AMPLITUDE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-100.0 - +100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 13",
+        "address_bytes": [
+          64,
+          32,
+          19
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "BEND LFO1 RATE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-10.0 - +10.0 [Hz]",
+        "unit": "Hz"
+      },
+      {
+        "address_hex": "40 2x 14",
+        "address_bytes": [
+          64,
+          32,
+          20
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "BEND LFO1 PITCH DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 15",
+        "address_bytes": [
+          64,
+          32,
+          21
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "BEND LFO1 TVF DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 2400 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 16",
+        "address_bytes": [
+          64,
+          32,
+          22
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "BEND LFO1 TVA DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 17",
+        "address_bytes": [
+          64,
+          32,
+          23
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "BEND LFO2 RATE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-10.0 - +10.0 [Hz]",
+        "unit": "Hz"
+      },
+      {
+        "address_hex": "40 2x 18",
+        "address_bytes": [
+          64,
+          32,
+          24
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "BEND LFO2 PITCH DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 19",
+        "address_bytes": [
+          64,
+          32,
+          25
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "BEND LFO2 TVF DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 2400 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 1A",
+        "address_bytes": [
+          64,
+          32,
+          26
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "BEND LFO2 TVA DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 20",
+        "address_bytes": [
+          64,
+          32,
+          32
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CAf PITCH CONTROL",
+        "min": 40,
+        "max": 88,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-24 - +24 [semitones]",
+        "unit": "semitones"
+      },
+      {
+        "address_hex": "40 2x 21",
+        "address_bytes": [
+          64,
+          32,
+          33
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CAf TVF CUTOFF CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-9600 - +9600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 22",
+        "address_bytes": [
+          64,
+          32,
+          34
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CAf AMPLITUDE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-100.0 - +100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 23",
+        "address_bytes": [
+          64,
+          32,
+          35
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CAf LFO1 RATE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-10.0 - +10.0 [Hz]",
+        "unit": "Hz"
+      },
+      {
+        "address_hex": "40 2x 24",
+        "address_bytes": [
+          64,
+          32,
+          36
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CAf LFO1 PITCH DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 25",
+        "address_bytes": [
+          64,
+          32,
+          37
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CAf LFO1 TVF DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 2400 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 26",
+        "address_bytes": [
+          64,
+          32,
+          38
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CAf LFO1 TVA DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 27",
+        "address_bytes": [
+          64,
+          32,
+          39
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CAf LFO2 RATE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-10.0 - +10.0 [Hz]",
+        "unit": "Hz"
+      },
+      {
+        "address_hex": "40 2x 28",
+        "address_bytes": [
+          64,
+          32,
+          40
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CAf LFO2 PITCH DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 29",
+        "address_bytes": [
+          64,
+          32,
+          41
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CAf LFO2 TVF DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 2400 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 2A",
+        "address_bytes": [
+          64,
+          32,
+          42
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CAf LFO2 TVA DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 30",
+        "address_bytes": [
+          64,
+          32,
+          48
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PAf PITCH CONTROL",
+        "min": 40,
+        "max": 88,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-24 - +24 [semitones]",
+        "unit": "semitones"
+      },
+      {
+        "address_hex": "40 2x 31",
+        "address_bytes": [
+          64,
+          32,
+          49
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PAf TVF CUTOFF CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-9600 - +9600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 32",
+        "address_bytes": [
+          64,
+          32,
+          50
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PAf AMPLITUDE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-100.0 - +100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 33",
+        "address_bytes": [
+          64,
+          32,
+          51
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PAf LFO1 RATE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-10.0 - +10.0 [Hz]",
+        "unit": "Hz"
+      },
+      {
+        "address_hex": "40 2x 34",
+        "address_bytes": [
+          64,
+          32,
+          52
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PAf LFO1 PITCH DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 35",
+        "address_bytes": [
+          64,
+          32,
+          53
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PAf LFO1 TVF DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 2400 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 36",
+        "address_bytes": [
+          64,
+          32,
+          54
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PAf LFO1 TVA DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 37",
+        "address_bytes": [
+          64,
+          32,
+          55
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PAf LFO2 RATE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-10.0 - +10.0 [Hz]",
+        "unit": "Hz"
+      },
+      {
+        "address_hex": "40 2x 38",
+        "address_bytes": [
+          64,
+          32,
+          56
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PAf LFO2 PITCH DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 39",
+        "address_bytes": [
+          64,
+          32,
+          57
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PAf LFO2 TVF DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 2400 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 3A",
+        "address_bytes": [
+          64,
+          32,
+          58
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PAf LFO2 TVA DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 40",
+        "address_bytes": [
+          64,
+          32,
+          64
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC1 PITCH CONTROL",
+        "min": 40,
+        "max": 88,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-24 - +24 [semitones]",
+        "unit": "semitones"
+      },
+      {
+        "address_hex": "40 2x 41",
+        "address_bytes": [
+          64,
+          32,
+          65
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC1 TVF CUTOFF CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-9600 - +9600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 42",
+        "address_bytes": [
+          64,
+          32,
+          66
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC1 AMPLITUDE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-100.0 - +100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 43",
+        "address_bytes": [
+          64,
+          32,
+          67
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC1 LFO1 RATE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-10.0 - +10.0 [Hz]",
+        "unit": "Hz"
+      },
+      {
+        "address_hex": "40 2x 44",
+        "address_bytes": [
+          64,
+          32,
+          68
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC1 LFO1 PITCH DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 45",
+        "address_bytes": [
+          64,
+          32,
+          69
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC1 LFO1 TVF DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 2400 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 46",
+        "address_bytes": [
+          64,
+          32,
+          70
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC1 LFO1 TVA DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 47",
+        "address_bytes": [
+          64,
+          32,
+          71
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC1 LFO2 RATE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-10.0 - +10.0 [Hz]",
+        "unit": "Hz"
+      },
+      {
+        "address_hex": "40 2x 48",
+        "address_bytes": [
+          64,
+          32,
+          72
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC1 LFO2 PITCH DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 49",
+        "address_bytes": [
+          64,
+          32,
+          73
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC1 LFO2 TVF DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 2400 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 4A",
+        "address_bytes": [
+          64,
+          32,
+          74
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC1 LFO2 TVA DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 50",
+        "address_bytes": [
+          64,
+          32,
+          80
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC2 PITCH CONTROL",
+        "min": 40,
+        "max": 88,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-24 - +24 [semitones]",
+        "unit": "semitones"
+      },
+      {
+        "address_hex": "40 2x 51",
+        "address_bytes": [
+          64,
+          32,
+          81
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC2 TVF CUTOFF CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-9600 - +9600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 52",
+        "address_bytes": [
+          64,
+          32,
+          82
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC2 AMPLITUDE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-100.0 - +100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 53",
+        "address_bytes": [
+          64,
+          32,
+          83
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC2 LFO1 RATE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-10.0 - +10.0 [Hz]",
+        "unit": "Hz"
+      },
+      {
+        "address_hex": "40 2x 54",
+        "address_bytes": [
+          64,
+          32,
+          84
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC2 LFO1 PITCH DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 55",
+        "address_bytes": [
+          64,
+          32,
+          85
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC2 LFO1 TVF DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 2400 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 56",
+        "address_bytes": [
+          64,
+          32,
+          86
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC2 LFO1 TVA DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 100.0 [%]",
+        "unit": "%"
+      },
+      {
+        "address_hex": "40 2x 57",
+        "address_bytes": [
+          64,
+          32,
+          87
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC2 LFO2 RATE CONTROL",
+        "min": 0,
+        "max": 127,
+        "default": 64,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-10.0 - +10.0 [Hz]",
+        "unit": "Hz"
+      },
+      {
+        "address_hex": "40 2x 58",
+        "address_bytes": [
+          64,
+          32,
+          88
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC2 LFO2 PITCH DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 600 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 59",
+        "address_bytes": [
+          64,
+          32,
+          89
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC2 LFO2 TVF DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 2400 [cent]",
+        "unit": "cent"
+      },
+      {
+        "address_hex": "40 2x 5A",
+        "address_bytes": [
+          64,
+          32,
+          90
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CC2 LFO2 TVA DEPTH",
+        "min": 0,
+        "max": 127,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0 - 100.0 [%]",
+        "unit": "%"
+      }
+    ],
+    "patch_part_extensions": [
+      {
+        "address_hex": "40 4x 00",
+        "address_bytes": [
+          64,
+          64,
+          0
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "TONE MAP NUMBER",
+        "min": 0,
+        "max": 3,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": "MAP 0 - 3; 00 : SELECTED; 01 : SC-55 MAP; 02 : SC-88 MAP; 03 : Native MAP; (= CC#32 : Bank number LSB)",
+        "enum_labels": {
+          "0": "SELECTED",
+          "1": "SC-55 MAP",
+          "2": "SC-88 MAP",
+          "3": "Native MAP"
+        }
+      },
+      {
+        "address_hex": "40 4x 01",
+        "address_bytes": [
+          64,
+          64,
+          1
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "TONE MAP-0 NUMBER",
+        "min": 1,
+        "max": 3,
+        "default": 3,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": "01 : SC-55 MAP; 02 : SC-88 MAP; 03 : Native MAP",
+        "enum_labels": {
+          "1": "SC-55 MAP",
+          "2": "SC-88 MAP",
+          "3": "Native MAP"
+        }
+      },
+      {
+        "address_hex": "40 4x 20",
+        "address_bytes": [
+          64,
+          64,
+          32
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "EQ ON/OFF",
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "40 4x 21",
+        "address_bytes": [
+          64,
+          64,
+          33
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "OUTPUT ASSIGN",
+        "min": 0,
+        "max": 3,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": "00:OUTPUT-1; 01:OUTPUT-2; 02:OUTPUT-2L; 03:OUTPUT-2R",
+        "enum_labels": {
+          "0": "OUTPUT-1",
+          "1": "OUTPUT-2",
+          "2": "OUTPUT-2L",
+          "3": "OUTPUT-2R"
+        }
+      },
+      {
+        "address_hex": "40 4x 22",
+        "address_bytes": [
+          64,
+          64,
+          34
+        ],
+        "address_template_vars": {
+          "block_nibble_byte": 1
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PART EFX ASSIGN",
+        "min": 0,
+        "max": 1,
+        "default": 0,
+        "bipolar_center": null,
+        "generation": "sc88pro",
+        "description": "00:BYPASS; 01:EFX",
+        "enum_labels": {
+          "0": "BYPASS",
+          "1": "EFX"
+        }
+      }
+    ],
+    "drum_part": [
+      {
+        "address_hex": "41 m0 00",
+        "address_bytes": [
+          65,
+          0,
+          0
+        ],
+        "address_template_vars": {
+          "drum_map_nibble_byte": 1
+        },
+        "size": 12,
+        "size_bytes": [
+          0,
+          0,
+          12
+        ],
+        "name": "DRUM MAP NAME",
+        "min": 32,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "ASCII Character"
+      },
+      {
+        "address_hex": "41 m1 rr",
+        "address_bytes": [
+          65,
+          1,
+          0
+        ],
+        "address_template_vars": {
+          "drum_map_nibble_byte": 1,
+          "note_byte": 2
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PLAY NOTE NUMBER",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "Pitch coarse"
+      },
+      {
+        "address_hex": "41 m2 rr",
+        "address_bytes": [
+          65,
+          2,
+          0
+        ],
+        "address_template_vars": {
+          "drum_map_nibble_byte": 1,
+          "note_byte": 2
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "LEVEL",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "TVA level; (=NRPN# 26)"
+      },
+      {
+        "address_hex": "41 m3 rr",
+        "address_bytes": [
+          65,
+          3,
+          0
+        ],
+        "address_template_vars": {
+          "drum_map_nibble_byte": 1,
+          "note_byte": 2
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "ASSIGN GROUP NUMBER",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "Non, 1 - 127"
+      },
+      {
+        "address_hex": "41 m4 rr",
+        "address_bytes": [
+          65,
+          4,
+          0
+        ],
+        "address_template_vars": {
+          "drum_map_nibble_byte": 1,
+          "note_byte": 2
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "PANPOT",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": 64,
+        "generation": "gs",
+        "description": "-64(RANDOM),; -63(LEFT) - +63(RIGHT); (=NRPN# 28, except RANDOM)"
+      },
+      {
+        "address_hex": "41 m5 rr",
+        "address_bytes": [
+          65,
+          5,
+          0
+        ],
+        "address_template_vars": {
+          "drum_map_nibble_byte": 1,
+          "note_byte": 2
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "REVERB SEND LEVEL",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0.0 - 1.0; Multiplicand of the part reverb level; (=NRPN# 29)"
+      },
+      {
+        "address_hex": "41 m6 rr",
+        "address_bytes": [
+          65,
+          6,
+          0
+        ],
+        "address_template_vars": {
+          "drum_map_nibble_byte": 1,
+          "note_byte": 2
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "CHORUS SEND LEVEL",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "0.0 - 1.0; Multiplicand of the part chorus level; (=NRPN# 30)"
+      },
+      {
+        "address_hex": "41 m7 rr",
+        "address_bytes": [
+          65,
+          7,
+          0
+        ],
+        "address_template_vars": {
+          "drum_map_nibble_byte": 1,
+          "note_byte": 2
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. NOTE OFF",
+        "min": 0,
+        "max": 1,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "41 m8 rr",
+        "address_bytes": [
+          65,
+          8,
+          0
+        ],
+        "address_template_vars": {
+          "drum_map_nibble_byte": 1,
+          "note_byte": 2
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "Rx. NOTE ON",
+        "min": 0,
+        "max": 1,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "gs",
+        "description": "OFF / ON",
+        "enum_labels": {
+          "0": "OFF",
+          "1": "ON"
+        }
+      },
+      {
+        "address_hex": "41 m9 rr",
+        "address_bytes": [
+          65,
+          9,
+          0
+        ],
+        "address_template_vars": {
+          "drum_map_nibble_byte": 1,
+          "note_byte": 2
+        },
+        "size": 1,
+        "size_bytes": [
+          0,
+          0,
+          1
+        ],
+        "name": "DELAY SEND LEVEL",
+        "min": 0,
+        "max": 127,
+        "default": null,
+        "bipolar_center": null,
+        "generation": "sc88",
+        "description": "0.0 - 1.0; Multiplicand of the part delay level; (=NRPN# 31)"
+      }
+    ]
+  },
+  "delay_time_center_table": [
+    {
+      "min_byte": 1,
+      "max_byte": 20,
+      "min_ms": 0.1,
+      "max_ms": 2.0,
+      "resolution_ms": 0.1
+    },
+    {
+      "min_byte": 20,
+      "max_byte": 35,
+      "min_ms": 2.0,
+      "max_ms": 5.0,
+      "resolution_ms": 0.2
+    },
+    {
+      "min_byte": 35,
+      "max_byte": 45,
+      "min_ms": 5.0,
+      "max_ms": 10.0,
+      "resolution_ms": 0.5
+    },
+    {
+      "min_byte": 45,
+      "max_byte": 55,
+      "min_ms": 10.0,
+      "max_ms": 20.0,
+      "resolution_ms": 1.0
+    },
+    {
+      "min_byte": 55,
+      "max_byte": 70,
+      "min_ms": 20.0,
+      "max_ms": 50.0,
+      "resolution_ms": 2.0
+    },
+    {
+      "min_byte": 70,
+      "max_byte": 80,
+      "min_ms": 50.0,
+      "max_ms": 100.0,
+      "resolution_ms": 5.0
+    },
+    {
+      "min_byte": 80,
+      "max_byte": 90,
+      "min_ms": 100.0,
+      "max_ms": 200.0,
+      "resolution_ms": 10.0
+    },
+    {
+      "min_byte": 90,
+      "max_byte": 105,
+      "min_ms": 200.0,
+      "max_ms": 500.0,
+      "resolution_ms": 20.0
+    },
+    {
+      "min_byte": 105,
+      "max_byte": 115,
+      "min_ms": 500.0,
+      "max_ms": 1000.0,
+      "resolution_ms": 50.0
+    }
+  ]
+}

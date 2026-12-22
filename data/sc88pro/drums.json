@@ -1,0 +1,1286 @@
+{
+  "device": "Roland SC-88Pro",
+  "source": "docs/SC-88PRO_OM.pdf",
+  "source_pages": "163-175",
+  "counts": {
+    "total_entries": 49,
+    "unique_drum_sets": 42,
+    "by_map": {
+      "sc88pro": 25,
+      "sc88": 14,
+      "sc55": 10
+    },
+    "default_gs_drum_notes": 118
+  },
+  "drum_sets": [
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 0,
+      "name": "STANDARD 1",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 1,
+      "name": "STANDARD 2",
+      "same_as_map": "sc88",
+      "is_unique": false,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 2,
+      "name": "STANDARD 3",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": true
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 8,
+      "name": "ROOM",
+      "same_as_map": "sc88",
+      "is_unique": false,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 9,
+      "name": "HIP HOP",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 10,
+      "name": "JUNGLE",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 11,
+      "name": "TECHNO",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 16,
+      "name": "POWER",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 24,
+      "name": "ELECTRONIC",
+      "same_as_map": "sc88",
+      "is_unique": false,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 25,
+      "name": "TR-808",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 26,
+      "name": "DANCE",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 27,
+      "name": "CR-78",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 28,
+      "name": "TR-606",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 29,
+      "name": "TR-707",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 30,
+      "name": "TR-909",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 32,
+      "name": "JAZZ",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 40,
+      "name": "BRUSH",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 48,
+      "name": "ORCHESTRA",
+      "same_as_map": "sc88",
+      "is_unique": false,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 49,
+      "name": "ETHNIC",
+      "same_as_map": "sc88",
+      "is_unique": false,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 50,
+      "name": "KICK & SNARE",
+      "same_as_map": "sc88",
+      "is_unique": false,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 52,
+      "name": "ASIA",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 53,
+      "name": "CYMBAL&CLAPS",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 56,
+      "name": "SFX",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 57,
+      "name": "RHYTHM FX",
+      "same_as_map": "sc88",
+      "is_unique": false,
+      "random_variation": false
+    },
+    {
+      "map": "sc88pro",
+      "bank_lsb": 3,
+      "program": 58,
+      "name": "RHYTHM FX 2",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88",
+      "bank_lsb": 2,
+      "program": 0,
+      "name": "STANDARD 1",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88",
+      "bank_lsb": 2,
+      "program": 1,
+      "name": "STANDARD 2",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88",
+      "bank_lsb": 2,
+      "program": 8,
+      "name": "ROOM",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88",
+      "bank_lsb": 2,
+      "program": 16,
+      "name": "POWER",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88",
+      "bank_lsb": 2,
+      "program": 24,
+      "name": "ELECTRONIC",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88",
+      "bank_lsb": 2,
+      "program": 25,
+      "name": "TR-808/909",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88",
+      "bank_lsb": 2,
+      "program": 26,
+      "name": "DANCE",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88",
+      "bank_lsb": 2,
+      "program": 32,
+      "name": "JAZZ",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88",
+      "bank_lsb": 2,
+      "program": 40,
+      "name": "BRUSH",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88",
+      "bank_lsb": 2,
+      "program": 48,
+      "name": "ORCHESTRA",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88",
+      "bank_lsb": 2,
+      "program": 49,
+      "name": "ETHNIC",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88",
+      "bank_lsb": 2,
+      "program": 50,
+      "name": "KICK & SNARE",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88",
+      "bank_lsb": 2,
+      "program": 56,
+      "name": "SFX",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc88",
+      "bank_lsb": 2,
+      "program": 57,
+      "name": "RHYTHM FX",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc55",
+      "bank_lsb": 1,
+      "program": 0,
+      "name": "STANDARD",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc55",
+      "bank_lsb": 1,
+      "program": 8,
+      "name": "ROOM",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc55",
+      "bank_lsb": 1,
+      "program": 16,
+      "name": "POWER",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc55",
+      "bank_lsb": 1,
+      "program": 24,
+      "name": "ELECTRONIC",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc55",
+      "bank_lsb": 1,
+      "program": 25,
+      "name": "TR-808",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc55",
+      "bank_lsb": 1,
+      "program": 32,
+      "name": "JAZZ",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc55",
+      "bank_lsb": 1,
+      "program": 40,
+      "name": "BRUSH",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc55",
+      "bank_lsb": 1,
+      "program": 48,
+      "name": "ORCHESTRA",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc55",
+      "bank_lsb": 1,
+      "program": 56,
+      "name": "SFX",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    },
+    {
+      "map": "sc55",
+      "bank_lsb": 1,
+      "program": 127,
+      "name": "CM-64/32L",
+      "same_as_map": null,
+      "is_unique": true,
+      "random_variation": false
+    }
+  ],
+  "default_gs_drum_notes": [
+    {
+      "note": 0,
+      "name": "Standard 1 Kick 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 1,
+      "name": "Standard 1 Kick 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 2,
+      "name": "Standard 2 Kick 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 3,
+      "name": "Standard 2 Kick 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 4,
+      "name": "Kick Drum 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 5,
+      "name": "Kick Drum 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 6,
+      "name": "Jazz Kick 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 7,
+      "name": "Jazz Kick 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 8,
+      "name": "Room Kick 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 9,
+      "name": "Room Kick 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 10,
+      "name": "Power Kick 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 11,
+      "name": "Power Kick 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 12,
+      "name": "Electric Kick 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 13,
+      "name": "Electric Kick 1",
+      "voices": 2,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 14,
+      "name": "TR-808 Kick",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 15,
+      "name": "TR-909 Kick",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 16,
+      "name": "Dance Kick",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 17,
+      "name": "Voice One",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 18,
+      "name": "Voice Two",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 19,
+      "name": "Voice Three",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 22,
+      "name": "MC-500 Beep 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 23,
+      "name": "MC-500 Beep 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 24,
+      "name": "Concert SD",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 25,
+      "name": "Snare Roll",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 26,
+      "name": "Finger Snap 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 27,
+      "name": "High Q",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 28,
+      "name": "Slap",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 29,
+      "name": "Scratch Push",
+      "voices": 1,
+      "exc_group": 7,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 30,
+      "name": "Scratch Pull",
+      "voices": 1,
+      "exc_group": 7,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 31,
+      "name": "Sticks",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 32,
+      "name": "Square Click",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 33,
+      "name": "Metronome Click",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 34,
+      "name": "Metronome Bell",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 35,
+      "name": "Standard 1 Kick 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 36,
+      "name": "Standard 1 Kick 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 37,
+      "name": "Side Stick",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 38,
+      "name": "Standard 1 Snare 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 39,
+      "name": "TR-909 Hand Clap",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 40,
+      "name": "Standard 1 Snare 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 41,
+      "name": "Low Tom 2",
+      "voices": 2,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 42,
+      "name": "Closed Hi-Hat",
+      "voices": 1,
+      "exc_group": 1,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 43,
+      "name": "Low Tom 1",
+      "voices": 2,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 44,
+      "name": "Pedal Hi-Hat",
+      "voices": 1,
+      "exc_group": 1,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 45,
+      "name": "Mid Tom 2",
+      "voices": 2,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 46,
+      "name": "Open Hi-Hat",
+      "voices": 1,
+      "exc_group": 1,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 47,
+      "name": "Mid Tom 1",
+      "voices": 2,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 48,
+      "name": "High Tom 2",
+      "voices": 2,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 49,
+      "name": "Crash Cymbal1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 50,
+      "name": "High Tom 1",
+      "voices": 2,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 51,
+      "name": "Ride Cymbal 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 52,
+      "name": "Chinese Cymbal",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 53,
+      "name": "Ride Bell",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 54,
+      "name": "Tambourine",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 55,
+      "name": "Splash Cymbal",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 56,
+      "name": "Cowbell",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 57,
+      "name": "Crash Cymbal 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 58,
+      "name": "Vibra-slap",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 59,
+      "name": "Ride Cymbal 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 60,
+      "name": "High Bongo",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 61,
+      "name": "Low Bongo",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 62,
+      "name": "Mute High Conga",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 63,
+      "name": "Open High Conga",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 64,
+      "name": "Low Conga",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 65,
+      "name": "High Timbale",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 66,
+      "name": "Low Timbale",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 67,
+      "name": "High Agogo",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 68,
+      "name": "Low Agogo",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 69,
+      "name": "Cabasa",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 70,
+      "name": "Maracas",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 71,
+      "name": "Short High Whistle",
+      "voices": 1,
+      "exc_group": 2,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 72,
+      "name": "Long Low Whistle",
+      "voices": 1,
+      "exc_group": 2,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 73,
+      "name": "Short Guiro",
+      "voices": 1,
+      "exc_group": 3,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 74,
+      "name": "Long Guiro",
+      "voices": 1,
+      "exc_group": 3,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 75,
+      "name": "Claves",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 76,
+      "name": "High Wood Block",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 77,
+      "name": "Low Wood Block",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 78,
+      "name": "Mute Cuica",
+      "voices": 1,
+      "exc_group": 4,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 79,
+      "name": "Open Cuica",
+      "voices": 1,
+      "exc_group": 4,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 80,
+      "name": "Mute Triangle",
+      "voices": 1,
+      "exc_group": 5,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 81,
+      "name": "Open Triangle",
+      "voices": 1,
+      "exc_group": 5,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 82,
+      "name": "Shaker",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 83,
+      "name": "Jingle Bell",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 84,
+      "name": "Bell Tree",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 85,
+      "name": "Castanets",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 86,
+      "name": "Mute Surdo",
+      "voices": 1,
+      "exc_group": 6,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 87,
+      "name": "Open Surdo",
+      "voices": 1,
+      "exc_group": 6,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 88,
+      "name": "Applause 2",
+      "voices": 2,
+      "exc_group": null,
+      "scope": "gs_standard"
+    },
+    {
+      "note": 97,
+      "name": "Standard 1 Snare1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 98,
+      "name": "Standard 1 Snare 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 99,
+      "name": "Standard 2 Snare 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 100,
+      "name": "Standard 2 Snare 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 101,
+      "name": "Snare Drum 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 102,
+      "name": "Standard 1 Snare 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 103,
+      "name": "Standard 1 Snare 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 104,
+      "name": "Standard 1 Snare 3",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 105,
+      "name": "Jazz Snare 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 106,
+      "name": "Jazz Snare 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 107,
+      "name": "Room Snare 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 108,
+      "name": "Room Snare 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 109,
+      "name": "Power Snare 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 110,
+      "name": "Power Snare 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 111,
+      "name": "Gated Snare",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 112,
+      "name": "Dance Snare 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 113,
+      "name": "Dance Snare 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 114,
+      "name": "Disco Snare",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 115,
+      "name": "Electric Snare 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 116,
+      "name": "Electric Snare",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 117,
+      "name": "Electric Snare 3",
+      "voices": 2,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 118,
+      "name": "TR-707 Snare 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 119,
+      "name": "TR-808 Snare 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 120,
+      "name": "TR-808 Snare 2",
+      "voices": 2,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 121,
+      "name": "TR-909 Snare 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 122,
+      "name": "TR-909 Snare 2",
+      "voices": 2,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 123,
+      "name": "Rap Snare",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 124,
+      "name": "Jungle Snare 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 125,
+      "name": "House Snare 1",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 126,
+      "name": "House Snare",
+      "voices": 2,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    },
+    {
+      "note": 127,
+      "name": "House Snare 2",
+      "voices": 1,
+      "exc_group": null,
+      "scope": "sc88pro_extended"
+    }
+  ]
+}
