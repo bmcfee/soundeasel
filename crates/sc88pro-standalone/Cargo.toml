@@ -1,0 +1,10 @@
+[package]
+name = "sc88pro-standalone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dev-sc88pro = { workspace = true }
+midi-host-core = { workspace = true }
+midir = { workspace = true }

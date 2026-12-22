@@ -1,0 +1,13 @@
+[package]
+name = "sc88pro-clap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+dev-sc88pro = { workspace = true }
+midi-host-clap = { workspace = true }
+midi-host-core = { workspace = true }

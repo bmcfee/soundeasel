@@ -1,0 +1,8 @@
+[package]
+name = "midi-host-clap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+midi-host-core = { workspace = true }
