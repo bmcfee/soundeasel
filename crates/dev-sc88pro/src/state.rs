@@ -52,6 +52,32 @@ pub struct PartState {
     pub output_assign: u8,
     /// Part EFX Assign (`40 4x 22`: `false` = BYPASS, `true` = EFX).
     pub efx_enabled: bool,
+    /// Pitch Bend Range (`40 2x 10`: `0x40..=0x58` -> `0..=24` semitones, default `0x42` = 2).
+    #[serde(default = "default_pitch_bend_range")]
+    pub pitch_bend_range: u8,
+    /// Pitch Fine Tune MSB (`40 1x 2A`: `0..=127`, center `64` -> `-100..=+100` cents).
+    #[serde(default = "default_center_64")]
+    pub fine_tune: u8,
+    /// Portamento Switch (`CC#65`: `false` = 0, `true` = 127).
+    #[serde(default)]
+    pub portamento_on: bool,
+    /// Portamento Time (`CC#5`: `0..=127`).
+    #[serde(default)]
+    pub portamento_time: u8,
+    /// Host-side Mixer Mute toggle (preserves `level` while silencing hardware part).
+    #[serde(default)]
+    pub muted: bool,
+    /// Host-side Mixer Solo toggle.
+    #[serde(default)]
+    pub soloed: bool,
+}
+
+fn default_pitch_bend_range() -> u8 {
+    0x42
+}
+
+fn default_center_64() -> u8 {
+    64
 }
 
 impl PartState {
@@ -80,6 +106,12 @@ impl PartState {
             eq_enabled: true,
             output_assign: 0,
             efx_enabled: false,
+            pitch_bend_range: 0x42, // 2 semitones
+            fine_tune: 64,          // 0 cents
+            portamento_on: false,
+            portamento_time: 0,
+            muted: false,
+            soloed: false,
         }
     }
 }

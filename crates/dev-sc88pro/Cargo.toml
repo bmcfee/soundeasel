@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+egui = { workspace = true }
 midi-host-core = { workspace = true }
+midi-host-ui = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -1,3 +1,5 @@
-fn main() {
-    println!("sc88pro-standalone stub (use --bin smoke_test for hardware smoke testing)");
+use dev_sc88pro::{Sc88Pro, Sc88ProUi};
+
+fn main() -> eframe::Result<()> {
+    midi_host_standalone::run_standalone::<Sc88Pro, Sc88ProUi>(Sc88Pro::new())
 }

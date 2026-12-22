@@ -6,5 +6,7 @@ license.workspace = true
 
 [dependencies]
 dev-sc88pro = { workspace = true }
+eframe = { workspace = true }
 midi-host-core = { workspace = true }
+midi-host-standalone = { workspace = true }
 midir = { workspace = true }

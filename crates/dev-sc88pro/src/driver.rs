@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::data::{catalog, ToneMap};
 use crate::protocol::{
-    encode_bank_and_program, encode_gs_dt1, encode_gs_reset, part_ext_addr_mid,
-    part_patch_addr_mid,
+    encode_bank_and_program, encode_cc, encode_gs_dt1, encode_gs_reset, part_ctrl_addr_mid,
+    part_ext_addr_mid, part_patch_addr_mid,
 };
 use crate::state::Sc88ProState;
 
@@ -14,12 +14,17 @@ use crate::state::Sc88ProState;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Sc88ProParamId {
     // Per-part parameters (part: 0..=15)
+    PartRxChannel(u8),
     PartLevel(u8),
     PartPan(u8),
     PartReverbSend(u8),
     PartChorusSend(u8),
     PartDelaySend(u8),
     PartKeyShift(u8),
+    PartPitchBendRange(u8),
+    PartFineTune(u8),
+    PartPortamentoOn(u8),
+    PartPortamentoTime(u8),
     PartVibratoRate(u8),
     PartVibratoDepth(u8),
     PartCutoff(u8),
@@ -128,6 +133,20 @@ pub enum Sc88ProCmd {
     SelectPart {
         part: u8,
     },
+    /// Change the Roland SysEx Device ID (`0x00..=0x1F`, factory default `0x10` = "17").
+    SetDeviceId {
+        device_id: u8,
+    },
+    /// Toggle host-side Mixer Mute for `part` (adjusts hardware effective level).
+    SetPartMute {
+        part: u8,
+        muted: bool,
+    },
+    /// Toggle host-side Mixer Solo for `part` (adjusts hardware effective levels).
+    SetPartSolo {
+        part: u8,
+        soloed: bool,
+    },
 }
 
 /// Roland SC-88Pro [`SynthDevice`] driver.
@@ -135,17 +154,44 @@ pub enum Sc88ProCmd {
 pub struct Sc88Pro;
 
 impl Sc88Pro {
+    /// Creates a new [`Sc88Pro`] driver instance.
+    #[inline]
+    pub const fn new() -> Self {
+        Self
+    }
+
+    /// Computes the effective hardware Part Level (`0` when muted or silenced by another part's solo).
+    #[inline]
+    pub fn effective_part_level(state: &Sc88ProState, part: u8) -> u8 {
+        if part >= 16 {
+            return 0;
+        }
+        let any_solo = state.parts.iter().any(|p| p.soloed);
+        let p = &state.parts[usize::from(part)];
+        if p.muted || (any_solo && !p.soloed) {
+            0
+        } else {
+            p.level
+        }
+    }
+
     /// Returns the valid `(min, max)` 7-bit MIDI byte range for `id` in `state`.
     pub fn param_bounds(state: &Sc88ProState, id: &Sc88ProParamId) -> Option<(u8, u8)> {
         use Sc88ProParamId::*;
         let bounds = match *id {
+            PartRxChannel(p) if p < 16 => (0, 16),
             PartLevel(p) | PartPan(p) | PartReverbSend(p) | PartChorusSend(p)
-            | PartDelaySend(p) | PartVibratoRate(p) | PartVibratoDepth(p) | PartCutoff(p)
-            | PartResonance(p) | PartAttack(p) | PartDecay(p) | PartRelease(p)
-            | PartVibratoDelay(p) if p < 16 => (0, 127),
+            | PartDelaySend(p) | PartFineTune(p) | PartPortamentoTime(p)
+            | PartVibratoRate(p) | PartVibratoDepth(p) | PartCutoff(p) | PartResonance(p)
+            | PartAttack(p) | PartDecay(p) | PartRelease(p) | PartVibratoDelay(p)
+                if p < 16 =>
+            {
+                (0, 127)
+            }
             PartKeyShift(p) if p < 16 => (0x28, 0x58),
+            PartPitchBendRange(p) if p < 16 => (0x40, 0x58),
+            PartPortamentoOn(p) | PartEqEnabled(p) | PartEfxEnabled(p) if p < 16 => (0, 1),
             PartRhythmMap(p) if p < 16 => (0, 2),
-            PartEqEnabled(p) | PartEfxEnabled(p) if p < 16 => (0, 1),
             PartOutputAssign(p) if p < 16 => (0, 3),
 
             ReverbMacro | ReverbCharacter | ReverbPreLpf => (0, 7),
@@ -187,12 +233,17 @@ impl Sc88Pro {
     pub fn get_param_raw(state: &Sc88ProState, id: &Sc88ProParamId) -> Option<u8> {
         use Sc88ProParamId::*;
         let val = match *id {
+            PartRxChannel(p) => state.parts.get(usize::from(p))?.midi_channel,
             PartLevel(p) => state.parts.get(usize::from(p))?.level,
             PartPan(p) => state.parts.get(usize::from(p))?.pan,
             PartReverbSend(p) => state.parts.get(usize::from(p))?.reverb_send,
             PartChorusSend(p) => state.parts.get(usize::from(p))?.chorus_send,
             PartDelaySend(p) => state.parts.get(usize::from(p))?.delay_send,
             PartKeyShift(p) => state.parts.get(usize::from(p))?.key_shift,
+            PartPitchBendRange(p) => state.parts.get(usize::from(p))?.pitch_bend_range,
+            PartFineTune(p) => state.parts.get(usize::from(p))?.fine_tune,
+            PartPortamentoOn(p) => u8::from(state.parts.get(usize::from(p))?.portamento_on),
+            PartPortamentoTime(p) => state.parts.get(usize::from(p))?.portamento_time,
             PartVibratoRate(p) => state.parts.get(usize::from(p))?.vibrato_rate,
             PartVibratoDepth(p) => state.parts.get(usize::from(p))?.vibrato_depth,
             PartCutoff(p) => state.parts.get(usize::from(p))?.cutoff,
@@ -259,12 +310,15 @@ impl Sc88Pro {
     pub fn param_gs_address(id: &Sc88ProParamId) -> Option<[u8; 3]> {
         use Sc88ProParamId::*;
         let addr = match *id {
+            PartRxChannel(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x02],
             PartLevel(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x19],
             PartPan(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x1C],
             PartReverbSend(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x22],
             PartChorusSend(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x21],
             PartDelaySend(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x2C],
             PartKeyShift(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x16],
+            PartPitchBendRange(p) if p < 16 => [0x40, part_ctrl_addr_mid(p), 0x10],
+            PartFineTune(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x2A],
             PartVibratoRate(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x30],
             PartVibratoDepth(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x31],
             PartCutoff(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x32],
@@ -341,12 +395,53 @@ impl Sc88Pro {
 
         use Sc88ProParamId::*;
         match id {
-            PartLevel(p) => state.parts[usize::from(p)].level = clamped,
+            PartRxChannel(p) => state.parts[usize::from(p)].midi_channel = clamped,
+            PartLevel(p) => {
+                state.parts[usize::from(p)].level = clamped;
+                let eff = Self::effective_part_level(state, p);
+                out.push(encode_gs_dt1(
+                    state.port,
+                    state.device_id,
+                    [0x40, part_patch_addr_mid(p), 0x19],
+                    &[eff],
+                    true,
+                ));
+                return;
+            }
             PartPan(p) => state.parts[usize::from(p)].pan = clamped,
             PartReverbSend(p) => state.parts[usize::from(p)].reverb_send = clamped,
             PartChorusSend(p) => state.parts[usize::from(p)].chorus_send = clamped,
             PartDelaySend(p) => state.parts[usize::from(p)].delay_send = clamped,
             PartKeyShift(p) => state.parts[usize::from(p)].key_shift = clamped,
+            PartPitchBendRange(p) => state.parts[usize::from(p)].pitch_bend_range = clamped,
+            PartFineTune(p) => {
+                state.parts[usize::from(p)].fine_tune = clamped;
+                out.push(encode_gs_dt1(
+                    state.port,
+                    state.device_id,
+                    [0x40, part_patch_addr_mid(p), 0x2A],
+                    &[clamped, 0x00],
+                    true,
+                ));
+                return;
+            }
+            PartPortamentoOn(p) => {
+                let on = clamped != 0;
+                state.parts[usize::from(p)].portamento_on = on;
+                let ch = state.parts[usize::from(p)].midi_channel;
+                if ch < 16 {
+                    out.push(encode_cc(state.port, ch, 65, if on { 127 } else { 0 }));
+                }
+                return;
+            }
+            PartPortamentoTime(p) => {
+                state.parts[usize::from(p)].portamento_time = clamped;
+                let ch = state.parts[usize::from(p)].midi_channel;
+                if ch < 16 {
+                    out.push(encode_cc(state.port, ch, 5, clamped));
+                }
+                return;
+            }
             PartVibratoRate(p) => state.parts[usize::from(p)].vibrato_rate = clamped,
             PartVibratoDepth(p) => state.parts[usize::from(p)].vibrato_depth = clamped,
             PartCutoff(p) => state.parts[usize::from(p)].cutoff = clamped,
@@ -536,6 +631,46 @@ impl SynthDevice for Sc88Pro {
                     state.selected_part = part;
                 }
             }
+            Sc88ProCmd::SetDeviceId { device_id } => {
+                state.device_id = device_id.min(0x1F);
+            }
+            Sc88ProCmd::SetPartMute { part, muted } => {
+                if part >= 16 {
+                    return;
+                }
+                let prev = Self::effective_part_level(state, part);
+                state.parts[usize::from(part)].muted = muted;
+                let next = Self::effective_part_level(state, part);
+                if next != prev {
+                    out.push(encode_gs_dt1(
+                        state.port,
+                        state.device_id,
+                        [0x40, part_patch_addr_mid(part), 0x19],
+                        &[next],
+                        true,
+                    ));
+                }
+            }
+            Sc88ProCmd::SetPartSolo { part, soloed } => {
+                if part >= 16 {
+                    return;
+                }
+                let prev_levels: [u8; 16] =
+                    std::array::from_fn(|i| Self::effective_part_level(state, i as u8));
+                state.parts[usize::from(part)].soloed = soloed;
+                for i in 0u8..16u8 {
+                    let next = Self::effective_part_level(state, i);
+                    if next != prev_levels[usize::from(i)] {
+                        out.push(encode_gs_dt1(
+                            state.port,
+                            state.device_id,
+                            [0x40, part_patch_addr_mid(i), 0x19],
+                            &[next],
+                            true,
+                        ));
+                    }
+                }
+            }
         }
     }
 
@@ -568,7 +703,7 @@ impl SynthDevice for Sc88Pro {
         use Sc88ProParamId::*;
         let p = state.selected_part.min(15);
         match tab_id {
-            // Tab 0: Part Mixer & Routing
+            // Tab 0: Mixer (16 Parts) — active part mix & routing
             0 => [
                 Some(PartLevel(p)),
                 Some(PartPan(p)),
@@ -579,8 +714,19 @@ impl SynthDevice for Sc88Pro {
                 Some(PartEqEnabled(p)),
                 Some(PartEfxEnabled(p)),
             ],
-            // Tab 1: Part Tone Modify (Vibrato / TVF / TVA)
+            // Tab 1: Tone & Drum Browser — active part quick tone + mix controls
             1 => [
+                Some(PartLevel(p)),
+                Some(PartPan(p)),
+                Some(PartCutoff(p)),
+                Some(PartResonance(p)),
+                Some(PartAttack(p)),
+                Some(PartRelease(p)),
+                Some(PartReverbSend(p)),
+                Some(PartChorusSend(p)),
+            ],
+            // Tab 2: Part Synth — TVF / TVA / Vibrato
+            2 => [
                 Some(PartCutoff(p)),
                 Some(PartResonance(p)),
                 Some(PartAttack(p)),
@@ -590,8 +736,8 @@ impl SynthDevice for Sc88Pro {
                 Some(PartVibratoDepth(p)),
                 Some(PartVibratoDelay(p)),
             ],
-            // Tab 2: Active EFX first 8 parameters
-            2 => {
+            // Tab 3: Insertion Effect (EFX) — active algorithm's first 8 parameters
+            3 => {
                 let mut slots = [None; 8];
                 if let Some(algo) = catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)
                 {
@@ -601,8 +747,8 @@ impl SynthDevice for Sc88Pro {
                 }
                 slots
             }
-            // Tab 3: Global Reverb & Chorus
-            3 => [
+            // Tab 4: Global Reverb & Chorus
+            4 => [
                 Some(ReverbLevel),
                 Some(ReverbTime),
                 Some(ReverbPreLpf),
@@ -612,8 +758,8 @@ impl SynthDevice for Sc88Pro {
                 Some(ChorusDepth),
                 Some(ChorusFeedback),
             ],
-            // Tab 4: Global Delay & 2-band EQ
-            4 => [
+            // Tab 5: Global Delay & 2-band EQ
+            5 => [
                 Some(DelayLevel),
                 Some(DelayTimeCenter),
                 Some(DelayFeedback),
@@ -622,17 +768,6 @@ impl SynthDevice for Sc88Pro {
                 Some(EqLowGain),
                 Some(EqHighFreq),
                 Some(EqHighGain),
-            ],
-            // Tab 5: EFX Sends & Realtime Controllers
-            5 => [
-                Some(EfxSendToReverb),
-                Some(EfxSendToChorus),
-                Some(EfxSendToDelay),
-                Some(EfxSendEqSwitch),
-                Some(EfxControlSource1),
-                Some(EfxControlDepth1),
-                Some(EfxControlSource2),
-                Some(EfxControlDepth2),
             ],
             _ => [None; 8],
         }
@@ -730,23 +865,57 @@ impl SynthDevice for Sc88Pro {
             let p = &state.parts[usize::from(part_idx)];
             let dp = &def.parts[usize::from(part_idx)];
             let mid = part_patch_addr_mid(part_idx);
+            let ctrl = part_ctrl_addr_mid(part_idx);
             let ext = part_ext_addr_mid(part_idx);
 
+            Self::emit_dt1_if_diff(state, [0x40, mid, 0x02], p.midi_channel, dp.midi_channel, out);
             Self::emit_dt1_if_diff(state, [0x40, mid, 0x15], p.rhythm_map, dp.rhythm_map, out);
 
             if p.map != dp.map || p.bank_msb != dp.bank_msb || p.program != dp.program {
-                encode_bank_and_program(
-                    state.port,
-                    p.midi_channel,
-                    p.bank_msb,
-                    p.map.bank_lsb(),
-                    p.program,
-                    out,
-                );
+                if p.midi_channel < 16 {
+                    encode_bank_and_program(
+                        state.port,
+                        p.midi_channel,
+                        p.bank_msb,
+                        p.map.bank_lsb(),
+                        p.program,
+                        out,
+                    );
+                }
             }
 
             Self::emit_dt1_if_diff(state, [0x40, mid, 0x16], p.key_shift, dp.key_shift, out);
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x19], p.level, dp.level, out);
+            Self::emit_dt1_if_diff(
+                state,
+                [0x40, ctrl, 0x10],
+                p.pitch_bend_range,
+                dp.pitch_bend_range,
+                out,
+            );
+            if p.fine_tune != dp.fine_tune {
+                out.push(encode_gs_dt1(
+                    state.port,
+                    state.device_id,
+                    [0x40, mid, 0x2A],
+                    &[p.fine_tune, 0x00],
+                    true,
+                ));
+            }
+            if p.midi_channel < 16 {
+                if p.portamento_on != dp.portamento_on {
+                    out.push(encode_cc(
+                        state.port,
+                        p.midi_channel,
+                        65,
+                        if p.portamento_on { 127 } else { 0 },
+                    ));
+                }
+                if p.portamento_time != dp.portamento_time {
+                    out.push(encode_cc(state.port, p.midi_channel, 5, p.portamento_time));
+                }
+            }
+            let eff_level = Self::effective_part_level(state, part_idx);
+            Self::emit_dt1_if_diff(state, [0x40, mid, 0x19], eff_level, dp.level, out);
             Self::emit_dt1_if_diff(state, [0x40, mid, 0x1C], p.pan, dp.pan, out);
             Self::emit_dt1_if_diff(state, [0x40, mid, 0x21], p.chorus_send, dp.chorus_send, out);
             Self::emit_dt1_if_diff(state, [0x40, mid, 0x22], p.reverb_send, dp.reverb_send, out);
@@ -1056,7 +1225,7 @@ mod tests {
         assert_eq!(state.eq.low_gain, 0x4C);
         assert!((dev.get_param_norm(&state, &Sc88ProParamId::EqLowGain).unwrap() - 1.0).abs() < 1e-6);
 
-        // Select Phaser (01 20) and verify Tab 2 context bank exposes all 8 Phaser parameters
+        // Select Phaser (01 20) and verify Tab 3 (EFX) context bank exposes all 8 Phaser parameters
         dev.apply_edit(
             &mut state,
             Sc88ProCmd::SetEfxType {
@@ -1065,8 +1234,75 @@ mod tests {
             },
             &mut q,
         );
-        let bank = dev.context_bank(&state, 2);
+        let bank = dev.context_bank(&state, 3);
         assert_eq!(bank[0], Some(Sc88ProParamId::EfxParam(1))); // Manual (0x03)
         assert_eq!(bank[7], Some(Sc88ProParamId::EfxParam(20))); // Level (0x16)
+    }
+
+    #[test]
+    fn mute_solo_and_part_synth_params_emit_expected_messages() {
+        let dev = Sc88Pro::new();
+        let mut state = Sc88ProState::default();
+        let mut q = OutboundQueue::default();
+
+        // Mute Part 1 -> sends level 0 while preserving stored level 100
+        dev.apply_edit(&mut state, Sc88ProCmd::SetPartMute { part: 0, muted: true }, &mut q);
+        assert_eq!(state.parts[0].level, 100);
+        let pkt = q.pop_ready().unwrap();
+        assert_eq!(pkt.as_slice()[5..9], [0x40, 0x11, 0x19, 0x00]);
+
+        // Unmute Part 1 -> restores level 100 (0x64)
+        q.advance_ms(30);
+        dev.apply_edit(&mut state, Sc88ProCmd::SetPartMute { part: 0, muted: false }, &mut q);
+        let pkt = q.pop_ready().unwrap();
+        assert_eq!(pkt.as_slice()[5..9], [0x40, 0x11, 0x19, 0x64]);
+
+        // Pitch Bend Range on Part 1 (40 21 10 = 0x4C -> 12 semitones)
+        q.advance_ms(30);
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::PartPitchBendRange(0),
+                value: 0x4C,
+            },
+            &mut q,
+        );
+        let pkt = q.pop_ready().unwrap();
+        assert_eq!(pkt.as_slice()[5..9], [0x40, 0x21, 0x10, 0x4C]);
+
+        // Fine Tune on Part 1 (40 11 2A = 48 00)
+        q.advance_ms(30);
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::PartFineTune(0),
+                value: 0x48,
+            },
+            &mut q,
+        );
+        let pkt = q.pop_ready().unwrap();
+        assert_eq!(pkt.as_slice()[5..10], [0x40, 0x11, 0x2A, 0x48, 0x00]);
+
+        // Portamento On (CC#65 = 127) and Time (CC#5 = 42) on channel 0
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::PartPortamentoOn(0),
+                value: 1,
+            },
+            &mut q,
+        );
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::PartPortamentoTime(0),
+                value: 42,
+            },
+            &mut q,
+        );
+        let p_on = q.pop_ready().unwrap();
+        let p_tm = q.pop_ready().unwrap();
+        assert_eq!(p_on.as_slice(), &[0xB0, 65, 127]);
+        assert_eq!(p_tm.as_slice(), &[0xB0, 5, 42]);
     }
 }

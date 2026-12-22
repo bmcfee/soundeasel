@@ -7,6 +7,7 @@ pub mod data;
 pub mod driver;
 pub mod protocol;
 pub mod state;
+pub mod ui;
 
 pub use data::{
     catalog, DrumCatalog, DrumNoteEntry, DrumSetEntry, EfxAlgorithm, EfxCatalog, EfxControlKind,
@@ -22,3 +23,4 @@ pub use protocol::{
 pub use state::{
     ChorusState, DelayState, EfxState, EqState, PartState, ReverbState, Sc88ProState,
 };
+pub use ui::Sc88ProUi;

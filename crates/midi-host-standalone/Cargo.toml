@@ -5,4 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+eframe = { workspace = true }
+egui = { workspace = true }
 midi-host-core = { workspace = true }
+midi-host-ui = { workspace = true }
+midir = { workspace = true }
