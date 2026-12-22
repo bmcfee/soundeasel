@@ -5,13 +5,18 @@
 
 pub mod checksum;
 pub mod device;
+pub mod learn;
 pub mod packet;
 pub mod persist;
 pub mod queue;
 pub mod syx;
 
 pub use device::SynthDevice;
+pub use learn::{
+    BindingBadge, MidiAction, MidiBindingEntry, MidiBindingKey, MidiLearnEngine, MidiMappingTable,
+    TakeoverState, DEFAULT_CONTEXT_BANK_CCS, SOFT_TAKEOVER_TOLERANCE_STEPS,
+};
 pub use packet::{OutboundPacket, MAX_PACKET_LEN};
-pub use persist::{HostPersistedState, MidiLearnState};
+pub use persist::HostPersistedState;
 pub use queue::{OutboundQueue, DEFAULT_SYSEX_COOLDOWN_MS};
 pub use syx::{drain_syx_bytes, export_device_sync_syx};

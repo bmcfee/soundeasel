@@ -725,16 +725,16 @@ impl SynthDevice for Sc88Pro {
                 Some(PartReverbSend(p)),
                 Some(PartChorusSend(p)),
             ],
-            // Tab 2: Part Synth — TVF / TVA / Vibrato
+            // Tab 2: Part Synth — cutoff, resonance, attack, decay, release, reverb/chorus/delay sends
             2 => [
                 Some(PartCutoff(p)),
                 Some(PartResonance(p)),
                 Some(PartAttack(p)),
                 Some(PartDecay(p)),
                 Some(PartRelease(p)),
-                Some(PartVibratoRate(p)),
-                Some(PartVibratoDepth(p)),
-                Some(PartVibratoDelay(p)),
+                Some(PartReverbSend(p)),
+                Some(PartChorusSend(p)),
+                Some(PartDelaySend(p)),
             ],
             // Tab 3: Insertion Effect (EFX) — active algorithm's first 8 parameters
             3 => {
@@ -1224,6 +1224,22 @@ mod tests {
         dev.set_param_norm(&mut state, &Sc88ProParamId::EqLowGain, 1.0, &mut q);
         assert_eq!(state.eq.low_gain, 0x4C);
         assert!((dev.get_param_norm(&state, &Sc88ProParamId::EqLowGain).unwrap() - 1.0).abs() < 1e-6);
+
+        // Verify Tab 2 (Part Synth) context bank: cutoff, resonance, attack, decay, release, rev/cho/dly sends
+        let synth_bank = dev.context_bank(&state, 2);
+        assert_eq!(
+            synth_bank,
+            [
+                Some(Sc88ProParamId::PartCutoff(0)),
+                Some(Sc88ProParamId::PartResonance(0)),
+                Some(Sc88ProParamId::PartAttack(0)),
+                Some(Sc88ProParamId::PartDecay(0)),
+                Some(Sc88ProParamId::PartRelease(0)),
+                Some(Sc88ProParamId::PartReverbSend(0)),
+                Some(Sc88ProParamId::PartChorusSend(0)),
+                Some(Sc88ProParamId::PartDelaySend(0)),
+            ]
+        );
 
         // Select Phaser (01 20) and verify Tab 3 (EFX) context bank exposes all 8 Phaser parameters
         dev.apply_edit(

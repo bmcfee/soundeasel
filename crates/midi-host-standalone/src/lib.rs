@@ -5,6 +5,9 @@
 //! - Optional Linux ALSA virtual MIDI input port (`"<Device Name> In"`) via
 //!   `midir::os::unix::VirtualInput` so DAWs (REAPER, Renoise, etc.) can route
 //!   note/CC streams into the host for clean note + SysEx merging onto hardware
+//! - Incoming MIDI from both Hardware MIDI In and VirtualInput routed through
+//!   [`MidiLearnEngine::handle_incoming_midi`] (Vital-style CC Learn, soft
+//!   takeover, and 8-knob Context Bank) before forwarding `PassThrough` events
 //! - Low-latency unthrottled channel MIDI forwarding combined with paced,
 //!   coalescing SysEx draining honoring `sysex_cooldown_ms`
 
@@ -13,31 +16,51 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use midi_host_core::{HostPersistedState, OutboundPacket, OutboundQueue, SynthDevice, MAX_PACKET_LEN};
+use midi_host_core::{
+    HostPersistedState, MidiAction, MidiLearnEngine, OutboundPacket, OutboundQueue, SynthDevice,
+    MAX_PACKET_LEN,
+};
 use midi_host_ui::{render_host_toolbar, HostToolbarState, HostUiContext, SynthUi};
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 
 #[cfg(unix)]
 use midir::os::unix::VirtualInput;
 
-struct MidiOutShared {
+struct HostEngine<D: SynthDevice> {
+    device: D,
+    persisted: HostPersistedState<D>,
+    learn: MidiLearnEngine<D::ParamId>,
+    active_tab_id: u8,
     conn: Option<MidiOutputConnection>,
     queue: OutboundQueue,
     last_tick: Instant,
     tx_channel_count: u64,
     tx_sysex_count: u64,
+    consumed_cc_count: u64,
     last_error: Option<String>,
+    last_learn_notice: Option<String>,
+    egui_ctx: Option<egui::Context>,
 }
 
-impl MidiOutShared {
-    fn new(cooldown_ms: u32) -> Self {
+impl<D: SynthDevice> HostEngine<D> {
+    fn new(device: D) -> Self {
+        let persisted = HostPersistedState::for_device(&device, D::State::default());
+        let cooldown = persisted.sysex_cooldown_ms;
+        let learn = MidiLearnEngine::new(persisted.midi_learn.clone());
         Self {
+            device,
+            persisted,
+            learn,
+            active_tab_id: 0,
             conn: None,
-            queue: OutboundQueue::new(cooldown_ms),
+            queue: OutboundQueue::new(cooldown),
             last_tick: Instant::now(),
             tx_channel_count: 0,
             tx_sysex_count: 0,
+            consumed_cc_count: 0,
             last_error: None,
+            last_learn_notice: None,
+            egui_ctx: None,
         }
     }
 
@@ -67,9 +90,10 @@ impl MidiOutShared {
         }
     }
 
-    /// Enqueues an incoming MIDI message from a hardware or virtual input port
-    /// and immediately forwards channel MIDI without waiting for the next frame.
-    fn forward_incoming(&mut self, msg: &[u8]) {
+    /// Routes an incoming MIDI message from a hardware or virtual input port
+    /// through [`MidiLearnEngine::handle_incoming_midi`] and forwards
+    /// [`MidiAction::PassThrough`] packets to the hardware output queue.
+    fn handle_incoming(&mut self, msg: &[u8]) {
         if msg.is_empty() || msg.len() > MAX_PACKET_LEN {
             return;
         }
@@ -77,25 +101,54 @@ impl MidiOutShared {
         if msg[0] == 0xFE {
             return;
         }
-        let is_sysex = msg[0] == 0xF0;
-        let pkt = if is_sysex {
-            OutboundPacket::sysex(0, msg, None)
-        } else {
-            OutboundPacket::channel(0, msg)
-        };
-        self.queue.push(pkt);
-        self.tick_and_drain();
+
+        let was_armed = self.learn.is_armed();
+        let action = self.learn.handle_incoming_midi(
+            &self.device,
+            &mut self.persisted.device_state,
+            self.active_tab_id,
+            msg,
+            &mut self.queue,
+        );
+
+        match action {
+            MidiAction::Consumed => {
+                self.consumed_cc_count += 1;
+                if was_armed && !self.learn.is_armed() {
+                    self.persisted.midi_learn = self.learn.table.clone();
+                    if msg.len() == 3 {
+                        let ch = (msg[0] & 0x0F) + 1;
+                        let cc = msg[1] & 0x7F;
+                        self.last_learn_notice =
+                            Some(format!("MIDI Learn bound Ch {ch} CC#{cc}"));
+                    }
+                }
+                self.tick_and_drain();
+                if let Some(ctx) = &self.egui_ctx {
+                    ctx.request_repaint();
+                }
+            }
+            MidiAction::PassThrough => {
+                let is_sysex = msg[0] == 0xF0;
+                let pkt = if is_sysex {
+                    OutboundPacket::sysex(0, msg, None)
+                } else {
+                    OutboundPacket::channel(0, msg)
+                };
+                self.queue.push(pkt);
+                self.tick_and_drain();
+            }
+        }
     }
 }
 
 struct StandaloneApp<D: SynthDevice, U: SynthUi<D>> {
-    device: D,
+    device_name: &'static str,
     device_ui: U,
-    persisted: HostPersistedState<D>,
     toolbar: HostToolbarState,
     status_text: String,
 
-    midi_out_shared: Arc<Mutex<MidiOutShared>>,
+    engine: Arc<Mutex<HostEngine<D>>>,
     pacer_stop: Arc<AtomicBool>,
     pacer_thread: Option<JoinHandle<()>>,
 
@@ -121,25 +174,23 @@ impl<D: SynthDevice, U: SynthUi<D>> Drop for StandaloneApp<D, U> {
 
 impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
     fn new(device: D) -> Self {
-        let persisted = HostPersistedState::for_device(&device, D::State::default());
-        let cooldown = persisted.sysex_cooldown_ms;
-        let slug = device
-            .name()
+        let device_name = device.name();
+        let slug = device_name
             .to_lowercase()
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect::<String>();
 
-        let midi_out_shared = Arc::new(Mutex::new(MidiOutShared::new(cooldown)));
+        let engine = Arc::new(Mutex::new(HostEngine::new(device)));
         let pacer_stop = Arc::new(AtomicBool::new(false));
 
         // Background pacer keeps SysEx draining on schedule even when the window is unfocused
-        let thread_shared = Arc::clone(&midi_out_shared);
+        let thread_engine = Arc::clone(&engine);
         let thread_stop = Arc::clone(&pacer_stop);
         let pacer_thread = thread::spawn(move || {
             while !thread_stop.load(Ordering::Relaxed) {
                 let sleep_ms = {
-                    if let Ok(mut guard) = thread_shared.lock() {
+                    if let Ok(mut guard) = thread_engine.lock() {
                         guard.tick_and_drain();
                         guard.queue.next_ready_in_ms().map_or(10, |ms| ms.clamp(1, 10))
                     } else {
@@ -151,12 +202,11 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
         });
 
         let mut app = Self {
-            device,
+            device_name,
             device_ui: U::default(),
-            persisted,
             toolbar: HostToolbarState::for_device_slug(&slug),
             status_text: "Ready (select a hardware MIDI Out port to begin)".to_string(),
-            midi_out_shared,
+            engine,
             pacer_stop,
             pacer_thread: Some(pacer_thread),
             out_ports: Vec::new(),
@@ -194,7 +244,7 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
     fn connect_out_port(&mut self, target_name: Option<String>) {
         self.selected_out_port = target_name.clone();
         let Some(name) = target_name else {
-            if let Ok(mut guard) = self.midi_out_shared.lock() {
+            if let Ok(mut guard) = self.engine.lock() {
                 guard.conn = None;
             }
             self.status_text = "MIDI Out disconnected".to_string();
@@ -202,7 +252,7 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
         };
 
         let result = (|| -> Result<MidiOutputConnection, String> {
-            let midi_out = MidiOutput::new(self.device.name()).map_err(|e| e.to_string())?;
+            let midi_out = MidiOutput::new(self.device_name).map_err(|e| e.to_string())?;
             let port = midi_out
                 .ports()
                 .into_iter()
@@ -215,7 +265,7 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
 
         match result {
             Ok(conn) => {
-                if let Ok(mut guard) = self.midi_out_shared.lock() {
+                if let Ok(mut guard) = self.engine.lock() {
                     guard.conn = Some(conn);
                     guard.last_error = None;
                 }
@@ -236,9 +286,9 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
             return;
         };
 
-        let shared = Arc::clone(&self.midi_out_shared);
+        let engine = Arc::clone(&self.engine);
         let result = (|| -> Result<MidiInputConnection<()>, String> {
-            let midi_in = MidiInput::new(self.device.name()).map_err(|e| e.to_string())?;
+            let midi_in = MidiInput::new(self.device_name).map_err(|e| e.to_string())?;
             let port = midi_in
                 .ports()
                 .into_iter()
@@ -249,8 +299,8 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
                     &port,
                     "hw-in",
                     move |_ts, msg, _| {
-                        if let Ok(mut guard) = shared.lock() {
-                            guard.forward_incoming(msg);
+                        if let Ok(mut guard) = engine.lock() {
+                            guard.handle_incoming(msg);
                         }
                     },
                     (),
@@ -280,17 +330,16 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
 
         #[cfg(unix)]
         {
-            let port_name = format!("{} In", self.device.name());
-            let shared = Arc::clone(&self.midi_out_shared);
+            let port_name = format!("{} In", self.device_name);
+            let engine = Arc::clone(&self.engine);
             let result = (|| -> Result<MidiInputConnection<()>, String> {
-                let midi_in =
-                    MidiInput::new(self.device.name()).map_err(|e| e.to_string())?;
+                let midi_in = MidiInput::new(self.device_name).map_err(|e| e.to_string())?;
                 midi_in
                     .create_virtual(
                         &port_name,
                         move |_ts, msg, _| {
-                            if let Ok(mut guard) = shared.lock() {
-                                guard.forward_incoming(msg);
+                            if let Ok(mut guard) = engine.lock() {
+                                guard.handle_incoming(msg);
                             }
                         },
                         (),
@@ -315,7 +364,8 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
         #[cfg(not(unix))]
         {
             self.virtual_in_enabled = false;
-            self.status_text = "Virtual MIDI input ports are only supported on Unix/ALSA".to_string();
+            self.status_text =
+                "Virtual MIDI input ports are only supported on Unix/ALSA".to_string();
         }
     }
 }
@@ -324,9 +374,21 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
     for StandaloneApp<D, U>
 {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if let Ok(mut guard) = self.midi_out_shared.lock() {
-            guard.queue.set_cooldown_ms(self.persisted.sysex_cooldown_ms);
+        if let Ok(mut guard) = self.engine.lock() {
+            if guard.egui_ctx.is_none() {
+                guard.egui_ctx = Some(ctx.clone());
+            }
+            let tab = self.device_ui.active_tab_id();
+            if guard.active_tab_id != tab {
+                guard.active_tab_id = tab;
+                guard.learn.unlatch_context_bank();
+            }
+            let cooldown = guard.persisted.sysex_cooldown_ms;
+            guard.queue.set_cooldown_ms(cooldown);
             guard.tick_and_drain();
+            if let Some(notice) = guard.last_learn_notice.take() {
+                self.status_text = notice;
+            }
             if let Some(err) = guard.last_error.take() {
                 self.status_text = err;
             }
@@ -350,15 +412,24 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
             let selected_out = self.selected_out_port.as_deref();
             let selected_in = self.selected_in_port.as_deref();
             let mut virt = self.virtual_in_enabled;
-            let dev_name = self.device.name();
+            let dev_name = self.device_name;
+            let active_tab = self.device_ui.active_tab_id();
 
-            if let Ok(mut guard) = self.midi_out_shared.lock() {
-                let mut host_ctx = HostUiContext::new(&mut self.persisted, &mut self.status_text);
+            if let Ok(mut guard) = self.engine.lock() {
+                let HostEngine {
+                    device,
+                    persisted,
+                    learn,
+                    queue,
+                    ..
+                } = &mut *guard;
+                let mut host_ctx =
+                    HostUiContext::new(persisted, learn, active_tab, &mut self.status_text);
                 render_host_toolbar(
                     ui,
-                    &self.device,
+                    device,
                     &mut host_ctx,
-                    &mut guard.queue,
+                    queue,
                     &mut self.toolbar,
                     |ui| {
                         egui::ComboBox::from_id_salt("standalone_midi_out")
@@ -435,16 +506,24 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
         // Bottom status bar
         egui::Panel::bottom("host_status").show(ui, |ui| {
             ui.horizontal(|ui| {
-                let (queued_sysex, tx_ch, tx_sx) = self
-                    .midi_out_shared
+                let (queued_sysex, tx_ch, tx_sx, cc_consumed) = self
+                    .engine
                     .lock()
-                    .map(|g| (g.queue.sysex_len(), g.tx_channel_count, g.tx_sysex_count))
-                    .unwrap_or((0, 0, 0));
+                    .map(|g| {
+                        (
+                            g.queue.sysex_len(),
+                            g.tx_channel_count,
+                            g.tx_sysex_count,
+                            g.consumed_cc_count,
+                        )
+                    })
+                    .unwrap_or((0, 0, 0, 0));
                 ui.label(&self.status_text);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.monospace(format!(
-                        "Tab {} | TX Chan: {} | TX SysEx: {} | Queued SysEx: {}",
+                        "Tab {} | Learn CC: {} | TX Chan: {} | TX SysEx: {} | Q: {}",
                         self.device_ui.active_tab_id(),
+                        cc_consumed,
                         tx_ch,
                         tx_sx,
                         queued_sysex
@@ -454,18 +533,39 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
         });
 
         // Main device UI
+        let tab_before = self.device_ui.active_tab_id();
         egui::CentralPanel::default().show(ui, |ui| {
-            let mut host_ctx = HostUiContext::new(&mut self.persisted, &mut self.status_text);
-            self.device_ui.ui(ui, &self.device, &mut host_ctx);
-            pending_cmds.extend(host_ctx.pending_cmds);
+            if let Ok(mut guard) = self.engine.lock() {
+                let HostEngine {
+                    device,
+                    persisted,
+                    learn,
+                    ..
+                } = &mut *guard;
+                let mut host_ctx =
+                    HostUiContext::new(persisted, learn, tab_before, &mut self.status_text);
+                self.device_ui.ui(ui, device, &mut host_ctx);
+                pending_cmds.extend(host_ctx.pending_cmds);
+            }
         });
 
+        let tab_after = self.device_ui.active_tab_id();
+
         // Apply all edit commands produced this frame and drain ready packets
-        if let Ok(mut guard) = self.midi_out_shared.lock() {
-            guard.queue.set_cooldown_ms(self.persisted.sysex_cooldown_ms);
+        if let Ok(mut guard) = self.engine.lock() {
+            if tab_after != tab_before {
+                guard.active_tab_id = tab_after;
+                guard.learn.unlatch_context_bank();
+            }
+            let HostEngine {
+                device,
+                persisted,
+                queue,
+                ..
+            } = &mut *guard;
+            queue.set_cooldown_ms(persisted.sysex_cooldown_ms);
             for cmd in pending_cmds {
-                self.device
-                    .apply_edit(&mut self.persisted.device_state, cmd, &mut guard.queue);
+                device.apply_edit(&mut persisted.device_state, cmd, queue);
             }
             guard.tick_and_drain();
             if let Some(wait_ms) = guard.queue.next_ready_in_ms() {
@@ -485,8 +585,8 @@ where
     let title = format!("{} Controller", device.name());
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1180.0, 760.0])
-            .with_min_inner_size([900.0, 560.0]),
+            .with_inner_size([1220.0, 780.0])
+            .with_min_inner_size([920.0, 560.0]),
         ..Default::default()
     };
 

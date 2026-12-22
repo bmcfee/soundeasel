@@ -52,15 +52,16 @@ impl SynthUi<Sc88Pro> for Sc88ProUi {
         self.active_tab as u8
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _device: &Sc88Pro, ctx: &mut HostUiContext<'_, Sc88Pro>) {
+    fn ui(&mut self, ui: &mut egui::Ui, device: &Sc88Pro, ctx: &mut HostUiContext<'_, Sc88Pro>) {
         self.render_header(ui, ctx);
+        ctx.active_tab_id = self.active_tab as u8;
         ui.separator();
 
         match self.active_tab {
-            Sc88ProTab::Mixer => self.render_mixer_tab(ui, ctx),
+            Sc88ProTab::Mixer => self.render_mixer_tab(ui, device, ctx),
             Sc88ProTab::Browser => self.render_browser_tab(ui, ctx),
-            Sc88ProTab::PartSynth => self.render_part_synth_tab(ui, ctx),
-            Sc88ProTab::Efx => self.render_efx_tab(ui, ctx),
+            Sc88ProTab::PartSynth => self.render_part_synth_tab(ui, device, ctx),
+            Sc88ProTab::Efx => self.render_efx_tab(ui, device, ctx),
         }
     }
 }
@@ -80,8 +81,11 @@ impl Sc88ProUi {
                 (Sc88ProTab::PartSynth, "Part Synth"),
                 (Sc88ProTab::Efx, "Insertion Effect (EFX)"),
             ] {
-                if ui.selectable_label(self.active_tab == tab, label).clicked() {
+                if ui.selectable_label(self.active_tab == tab, label).clicked()
+                    && self.active_tab != tab
+                {
                     self.active_tab = tab;
+                    ctx.unlatch_context_bank();
                 }
             }
 
@@ -120,7 +124,12 @@ impl Sc88ProUi {
         });
     }
 
-    fn render_mixer_tab(&mut self, ui: &mut egui::Ui, ctx: &mut HostUiContext<'_, Sc88Pro>) {
+    fn render_mixer_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        device: &Sc88Pro,
+        ctx: &mut HostUiContext<'_, Sc88Pro>,
+    ) {
         let state = ctx.device_state().clone();
         let any_solo = state.parts.iter().any(|p| p.soloed);
 
@@ -151,8 +160,11 @@ impl Sc88ProUi {
                             } else {
                                 RichText::new(format!("P{:02}", part_idx + 1))
                             };
-                            if ui.selectable_label(is_selected, part_btn).clicked() {
+                            if ui.selectable_label(is_selected, part_btn).clicked()
+                                && state.selected_part != part_idx
+                            {
                                 ctx.push_cmd(Sc88ProCmd::SelectPart { part: part_idx });
+                                ctx.unlatch_context_bank();
                             }
 
                             // MIDI Channel selector (0..15 = Ch 1..16, 16 = OFF)
@@ -189,48 +201,61 @@ impl Sc88ProUi {
                             }
                             if ui
                                 .add(egui::Button::new(voice_text).frame(is_selected))
-                                .on_hover_text("Click to select part (switch to Browser tab to change sound)")
+                                .on_hover_text(
+                                    "Click to select part (right-click any control for MIDI Learn)",
+                                )
                                 .clicked()
+                                && state.selected_part != part_idx
                             {
                                 ctx.push_cmd(Sc88ProCmd::SelectPart { part: part_idx });
+                                ctx.unlatch_context_bank();
                             }
 
-                            // Level
+                            // Level (learnable slider)
                             let mut level = p.level;
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut level, 0..=127)
-                                        .clamping(egui::SliderClamping::Always),
-                                )
-                                .changed()
-                            {
+                            if ctx.learnable_slider::<fn(u8) -> String>(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartLevel(part_idx),
+                                &mut level,
+                                0..=127,
+                                100,
+                                None,
+                            ) {
                                 ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                     id: Sc88ProParamId::PartLevel(part_idx),
                                     value: level,
                                 });
                             }
 
-                            // Pan
+                            // Pan (learnable slider)
                             let mut pan = p.pan;
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut pan, 0..=127)
-                                        .custom_formatter(|v, _| format_pan_gs(v.round() as u8)),
-                                )
-                                .changed()
-                            {
+                            if ctx.learnable_slider(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartPan(part_idx),
+                                &mut pan,
+                                0..=127,
+                                64,
+                                Some(format_pan_gs),
+                            ) {
                                 ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                     id: Sc88ProParamId::PartPan(part_idx),
                                     value: pan,
                                 });
                             }
 
-                            // Reverb / Chorus / Delay sends
+                            // Reverb / Chorus / Delay sends (learnable drags)
                             let mut rev = p.reverb_send;
-                            if ui
-                                .add(egui::DragValue::new(&mut rev).range(0..=127).speed(0.5))
-                                .changed()
-                            {
+                            if ctx.learnable_drag(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartReverbSend(part_idx),
+                                &mut rev,
+                                0..=127,
+                                40,
+                                0.5,
+                            ) {
                                 ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                     id: Sc88ProParamId::PartReverbSend(part_idx),
                                     value: rev,
@@ -238,10 +263,15 @@ impl Sc88ProUi {
                             }
 
                             let mut cho = p.chorus_send;
-                            if ui
-                                .add(egui::DragValue::new(&mut cho).range(0..=127).speed(0.5))
-                                .changed()
-                            {
+                            if ctx.learnable_drag(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartChorusSend(part_idx),
+                                &mut cho,
+                                0..=127,
+                                0,
+                                0.5,
+                            ) {
                                 ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                     id: Sc88ProParamId::PartChorusSend(part_idx),
                                     value: cho,
@@ -249,22 +279,34 @@ impl Sc88ProUi {
                             }
 
                             let mut dly = p.delay_send;
-                            if ui
-                                .add(egui::DragValue::new(&mut dly).range(0..=127).speed(0.5))
-                                .changed()
-                            {
+                            if ctx.learnable_drag(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartDelaySend(part_idx),
+                                &mut dly,
+                                0..=127,
+                                0,
+                                0.5,
+                            ) {
                                 ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                     id: Sc88ProParamId::PartDelaySend(part_idx),
                                     value: dly,
                                 });
                             }
 
-                            // EFX assign toggle
-                            let efx_btn = egui::Button::new("EFX").selected(p.efx_enabled);
-                            if ui.add(efx_btn).clicked() {
+                            // EFX assign toggle (learnable toggle button)
+                            let mut efx_on = p.efx_enabled;
+                            if ctx.learnable_toggle_button(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartEfxEnabled(part_idx),
+                                &mut efx_on,
+                                "EFX",
+                                false,
+                            ) {
                                 ctx.push_cmd(Sc88ProCmd::SetPartEfxEnabled {
                                     part: part_idx,
-                                    enabled: !p.efx_enabled,
+                                    enabled: efx_on,
                                 });
                             }
 
@@ -312,8 +354,9 @@ impl Sc88ProUi {
                 .show_ui(ui, |ui| {
                     for i in 0u8..16u8 {
                         let lbl = format!("Part {} ({})", i + 1, current_part_voice_label(&state, i));
-                        if ui.selectable_label(part_idx == i, lbl).clicked() {
+                        if ui.selectable_label(part_idx == i, lbl).clicked() && part_idx != i {
                             ctx.push_cmd(Sc88ProCmd::SelectPart { part: i });
+                            ctx.unlatch_context_bank();
                         }
                     }
                 });
@@ -555,7 +598,12 @@ impl Sc88ProUi {
         }
     }
 
-    fn render_part_synth_tab(&mut self, ui: &mut egui::Ui, ctx: &mut HostUiContext<'_, Sc88Pro>) {
+    fn render_part_synth_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        device: &Sc88Pro,
+        ctx: &mut HostUiContext<'_, Sc88Pro>,
+    ) {
         let state = ctx.device_state().clone();
         let part_idx = state.selected_part.min(15);
         let p = &state.parts[usize::from(part_idx)];
@@ -567,8 +615,10 @@ impl Sc88ProUi {
                 if ui
                     .selectable_label(part_idx == i, format!("P{:02}", i + 1))
                     .clicked()
+                    && part_idx != i
                 {
                     ctx.push_cmd(Sc88ProCmd::SelectPart { part: i });
+                    ctx.unlatch_context_bank();
                 }
             }
             ui.separator();
@@ -590,7 +640,11 @@ impl Sc88ProUi {
                 ] {
                     ctx.push_cmd(Sc88ProCmd::SetParamRaw { id, value: val });
                 }
-                ctx.set_status(format!("Reset Part {} synth parameters to neutral", part_idx + 1));
+                ctx.unlatch_context_bank();
+                ctx.set_status(format!(
+                    "Reset Part {} synth parameters to neutral",
+                    part_idx + 1
+                ));
             }
         });
 
@@ -603,35 +657,29 @@ impl Sc88ProUi {
                     // Left column: TVF + TVA sliders + vector plots
                     cols[0].group(|ui| {
                         ui.heading("TVF (Time Variant Filter)");
-                        render_bipolar_slider(
+                        render_learnable_bipolar_slider(
                             ui,
+                            device,
+                            ctx,
                             "Cutoff Freq",
+                            Sc88ProParamId::PartCutoff(part_idx),
                             p.cutoff,
                             0,
                             127,
                             64,
                             "",
-                            |v| {
-                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
-                                    id: Sc88ProParamId::PartCutoff(part_idx),
-                                    value: v,
-                                });
-                            },
                         );
-                        render_bipolar_slider(
+                        render_learnable_bipolar_slider(
                             ui,
+                            device,
+                            ctx,
                             "Resonance",
+                            Sc88ProParamId::PartResonance(part_idx),
                             p.resonance,
                             0,
                             127,
                             64,
                             "",
-                            |v| {
-                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
-                                    id: Sc88ProParamId::PartResonance(part_idx),
-                                    value: v,
-                                });
-                            },
                         );
                         draw_tvf_plot(ui, p.cutoff, p.resonance);
                     });
@@ -640,74 +688,110 @@ impl Sc88ProUi {
 
                     cols[0].group(|ui| {
                         ui.heading("TVA / TVF Envelope Offsets");
-                        render_bipolar_slider(ui, "Attack", p.attack, 0, 127, 64, "", |v| {
-                            ctx.push_cmd(Sc88ProCmd::SetParamRaw {
-                                id: Sc88ProParamId::PartAttack(part_idx),
-                                value: v,
-                            });
-                        });
-                        render_bipolar_slider(ui, "Decay", p.decay, 0, 127, 64, "", |v| {
-                            ctx.push_cmd(Sc88ProCmd::SetParamRaw {
-                                id: Sc88ProParamId::PartDecay(part_idx),
-                                value: v,
-                            });
-                        });
-                        render_bipolar_slider(ui, "Release", p.release, 0, 127, 64, "", |v| {
-                            ctx.push_cmd(Sc88ProCmd::SetParamRaw {
-                                id: Sc88ProParamId::PartRelease(part_idx),
-                                value: v,
-                            });
-                        });
+                        render_learnable_bipolar_slider(
+                            ui,
+                            device,
+                            ctx,
+                            "Attack",
+                            Sc88ProParamId::PartAttack(part_idx),
+                            p.attack,
+                            0,
+                            127,
+                            64,
+                            "",
+                        );
+                        render_learnable_bipolar_slider(
+                            ui,
+                            device,
+                            ctx,
+                            "Decay",
+                            Sc88ProParamId::PartDecay(part_idx),
+                            p.decay,
+                            0,
+                            127,
+                            64,
+                            "",
+                        );
+                        render_learnable_bipolar_slider(
+                            ui,
+                            device,
+                            ctx,
+                            "Release",
+                            Sc88ProParamId::PartRelease(part_idx),
+                            p.release,
+                            0,
+                            127,
+                            64,
+                            "",
+                        );
                         draw_tva_envelope_plot(ui, p.attack, p.decay, p.release);
                     });
 
-                    // Right column: Vibrato + Pitch/Tuning + Portamento
+                    // Right column: Part FX Sends (Bank B6-B8) + Vibrato + Pitch/Tuning + Portamento
+                    cols[1].group(|ui| {
+                        ui.heading("Part System FX Sends");
+                        for (label, cur, def, id) in [
+                            ("Reverb Send:", p.reverb_send, 40, Sc88ProParamId::PartReverbSend(part_idx)),
+                            ("Chorus Send:", p.chorus_send, 0, Sc88ProParamId::PartChorusSend(part_idx)),
+                            ("Delay Send:", p.delay_send, 0, Sc88ProParamId::PartDelaySend(part_idx)),
+                        ] {
+                            let mut val = cur;
+                            ui.horizontal(|ui| {
+                                ui.label(label);
+                                if ctx.learnable_slider::<fn(u8) -> String>(
+                                    ui,
+                                    device,
+                                    id,
+                                    &mut val,
+                                    0..=127,
+                                    def,
+                                    None,
+                                ) {
+                                    ctx.push_cmd(Sc88ProCmd::SetParamRaw { id, value: val });
+                                }
+                            });
+                        }
+                    });
+
+                    cols[1].add_space(6.0);
+
                     cols[1].group(|ui| {
                         ui.heading("Vibrato");
-                        render_bipolar_slider(
+                        render_learnable_bipolar_slider(
                             ui,
+                            device,
+                            ctx,
                             "Vibrato Rate",
+                            Sc88ProParamId::PartVibratoRate(part_idx),
                             p.vibrato_rate,
                             0,
                             127,
                             64,
                             "",
-                            |v| {
-                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
-                                    id: Sc88ProParamId::PartVibratoRate(part_idx),
-                                    value: v,
-                                });
-                            },
                         );
-                        render_bipolar_slider(
+                        render_learnable_bipolar_slider(
                             ui,
+                            device,
+                            ctx,
                             "Vibrato Depth",
+                            Sc88ProParamId::PartVibratoDepth(part_idx),
                             p.vibrato_depth,
                             0,
                             127,
                             64,
                             "",
-                            |v| {
-                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
-                                    id: Sc88ProParamId::PartVibratoDepth(part_idx),
-                                    value: v,
-                                });
-                            },
                         );
-                        render_bipolar_slider(
+                        render_learnable_bipolar_slider(
                             ui,
+                            device,
+                            ctx,
                             "Vibrato Delay",
+                            Sc88ProParamId::PartVibratoDelay(part_idx),
                             p.vibrato_delay,
                             0,
                             127,
                             64,
                             "",
-                            |v| {
-                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
-                                    id: Sc88ProParamId::PartVibratoDelay(part_idx),
-                                    value: v,
-                                });
-                            },
                         );
                     });
 
@@ -720,17 +804,15 @@ impl Sc88ProUi {
                         let mut pb = p.pitch_bend_range;
                         ui.horizontal(|ui| {
                             ui.label("Pitch Bend Range:");
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut pb, 0x40..=0x58).custom_formatter(
-                                        |v, _| {
-                                            let st = (v.round() as i32) - 64;
-                                            format!("{st} st")
-                                        },
-                                    ),
-                                )
-                                .changed()
-                            {
+                            if ctx.learnable_slider(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartPitchBendRange(part_idx),
+                                &mut pb,
+                                0x40..=0x58,
+                                0x42,
+                                Some(|v: u8| format!("{} st", i32::from(v) - 64)),
+                            ) {
                                 ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                     id: Sc88ProParamId::PartPitchBendRange(part_idx),
                                     value: pb,
@@ -739,35 +821,36 @@ impl Sc88ProUi {
                         });
 
                         // Coarse Tune / Key Shift (40 1x 16: 0x28..=0x58 -> -24..=+24 semitones)
-                        render_bipolar_slider(
+                        render_learnable_bipolar_slider(
                             ui,
+                            device,
+                            ctx,
                             "Coarse Tune",
+                            Sc88ProParamId::PartKeyShift(part_idx),
                             p.key_shift,
                             0x28,
                             0x58,
                             64,
                             " st",
-                            |v| {
-                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
-                                    id: Sc88ProParamId::PartKeyShift(part_idx),
-                                    value: v,
-                                });
-                            },
                         );
 
                         // Fine Tune (40 1x 2A: 0..=127 -> -100..=+100 cents)
                         let mut ft = p.fine_tune;
                         ui.horizontal(|ui| {
                             ui.label("Fine Tune:");
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut ft, 0..=127).custom_formatter(|v, _| {
-                                        let cents = ((v - 64.0) * (100.0 / 64.0)).round() as i32;
-                                        format!("{cents:+} ct")
-                                    }),
-                                )
-                                .changed()
-                            {
+                            if ctx.learnable_slider(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartFineTune(part_idx),
+                                &mut ft,
+                                0..=127,
+                                64,
+                                Some(|v: u8| {
+                                    let cents =
+                                        ((f32::from(v) - 64.0) * (100.0 / 64.0)).round() as i32;
+                                    format!("{cents:+} ct")
+                                }),
+                            ) {
                                 ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                     id: Sc88ProParamId::PartFineTune(part_idx),
                                     value: ft,
@@ -781,7 +864,14 @@ impl Sc88ProUi {
                     cols[1].group(|ui| {
                         ui.heading("Portamento");
                         let mut porta_on = p.portamento_on;
-                        if ui.checkbox(&mut porta_on, "Portamento Switch (CC#65)").changed() {
+                        if ctx.learnable_checkbox(
+                            ui,
+                            device,
+                            Sc88ProParamId::PartPortamentoOn(part_idx),
+                            &mut porta_on,
+                            "Portamento Switch (CC#65)",
+                            false,
+                        ) {
                             ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                 id: Sc88ProParamId::PartPortamentoOn(part_idx),
                                 value: u8::from(porta_on),
@@ -790,10 +880,15 @@ impl Sc88ProUi {
                         let mut porta_time = p.portamento_time;
                         ui.horizontal(|ui| {
                             ui.label("Portamento Time (CC#5):");
-                            if ui
-                                .add(egui::Slider::new(&mut porta_time, 0..=127))
-                                .changed()
-                            {
+                            if ctx.learnable_slider::<fn(u8) -> String>(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartPortamentoTime(part_idx),
+                                &mut porta_time,
+                                0..=127,
+                                0,
+                                None,
+                            ) {
                                 ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                     id: Sc88ProParamId::PartPortamentoTime(part_idx),
                                     value: porta_time,
@@ -805,7 +900,12 @@ impl Sc88ProUi {
             });
     }
 
-    fn render_efx_tab(&mut self, ui: &mut egui::Ui, ctx: &mut HostUiContext<'_, Sc88Pro>) {
+    fn render_efx_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        device: &Sc88Pro,
+        ctx: &mut HostUiContext<'_, Sc88Pro>,
+    ) {
         let state = ctx.device_state().clone();
         let cat = catalog();
         let active_algo = cat.find_efx_by_type(state.efx.type_msb, state.efx.type_lsb);
@@ -842,6 +942,7 @@ impl Sc88ProUi {
                             type_msb: 0x00,
                             type_lsb: 0x00,
                         });
+                        ctx.unlatch_context_bank();
                         ctx.set_status("EFX set to 00: Thru");
                     }
 
@@ -861,6 +962,7 @@ impl Sc88ProUi {
                                 type_msb: algo.type_msb,
                                 type_lsb: algo.type_lsb,
                             });
+                            ctx.unlatch_context_bank();
                             ctx.set_status(format!(
                                 "EFX set to {:02}: {} ({:02X} {:02X})",
                                 algo.index, algo.name, algo.type_msb, algo.type_lsb
@@ -874,18 +976,22 @@ impl Sc88ProUi {
             }
         });
 
-        // 2. 16-Part EFX Assign toggle strip
+        // 2. 16-Part EFX Assign toggle strip (learnable toggle buttons)
         ui.horizontal_wrapped(|ui| {
             ui.label("Part EFX Assign:");
             for p_idx in 0u8..16u8 {
-                let enabled = state.parts[usize::from(p_idx)].efx_enabled;
-                if ui
-                    .add(egui::Button::new(format!("P{:02}", p_idx + 1)).selected(enabled))
-                    .clicked()
-                {
+                let mut enabled = state.parts[usize::from(p_idx)].efx_enabled;
+                if ctx.learnable_toggle_button(
+                    ui,
+                    device,
+                    Sc88ProParamId::PartEfxEnabled(p_idx),
+                    &mut enabled,
+                    &format!("P{:02}", p_idx + 1),
+                    false,
+                ) {
                     ctx.push_cmd(Sc88ProCmd::SetPartEfxEnabled {
                         part: p_idx,
-                        enabled: !enabled,
+                        enabled,
                     });
                 }
             }
@@ -907,9 +1013,10 @@ impl Sc88ProUi {
                             .show(ui, |ui| {
                                 for param in &algo.parameters {
                                     let slot = param.param_index;
+                                    let param_id = Sc88ProParamId::EfxParam(slot);
                                     let cur_val = state.efx.params[usize::from(slot - 1)];
 
-                                    // Column 1: Parameter name + address + [C1]/[C2] badge
+                                    // Column 1: Parameter name + [C1]/[C2] badge
                                     ui.horizontal(|ui| {
                                         ui.label(&param.name);
                                         if let Some(ctrl) = param.efx_control {
@@ -920,61 +1027,57 @@ impl Sc88ProUi {
                                         }
                                     });
 
-                                    // Column 2: Control widget driven strictly by control_kind
+                                    // Column 2: Learnable control widget driven strictly by control_kind
                                     let mut next_val: Option<u8> = None;
                                     match param.control_kind {
                                         EfxControlKind::Range => {
                                             let mut v = cur_val.clamp(param.min, param.max);
-                                            let formatted = format_efx_value(param, v);
-                                            if ui
-                                                .add(
-                                                    egui::Slider::new(&mut v, param.min..=param.max)
-                                                        .custom_formatter(|x, _| {
-                                                            format_efx_value(param, x.round() as u8)
-                                                        }),
-                                                )
-                                                .on_hover_text(format!(
-                                                    "40 03 {:02X} | raw={v} (0x{v:02X}) | {formatted}",
-                                                    param.roland_address_lsb
-                                                ))
-                                                .changed()
-                                            {
+                                            let param_clone = param.clone();
+                                            if ctx.learnable_slider(
+                                                ui,
+                                                device,
+                                                param_id,
+                                                &mut v,
+                                                param.min..=param.max,
+                                                param.default,
+                                                Some(move |x: u8| format_efx_value(&param_clone, x)),
+                                            ) {
                                                 next_val = Some(v);
                                             }
                                         }
                                         EfxControlKind::Enum => {
-                                            let selected_label = param
+                                            let mut v = cur_val;
+                                            let mut options: Vec<(u8, &str)> = param
                                                 .enum_labels
                                                 .as_ref()
-                                                .and_then(|m| m.get(&cur_val.to_string()))
-                                                .cloned()
-                                                .unwrap_or_else(|| format!("{cur_val}"));
-                                            egui::ComboBox::from_id_salt((
-                                                "efx_enum",
-                                                algo.index,
-                                                param.param_index,
-                                            ))
-                                            .selected_text(selected_label)
-                                            .width(150.0)
-                                            .show_ui(ui, |ui| {
-                                                if let Some(labels) = &param.enum_labels {
-                                                    let mut entries: Vec<(u8, &str)> = labels
+                                                .map(|labels| {
+                                                    let mut list: Vec<(u8, &str)> = labels
                                                         .iter()
-                                                        .filter_map(|(k, v)| {
-                                                            k.parse::<u8>().ok().map(|b| (b, v.as_str()))
+                                                        .filter_map(|(k, lbl)| {
+                                                            k.parse::<u8>()
+                                                                .ok()
+                                                                .map(|b| (b, lbl.as_str()))
                                                         })
                                                         .collect();
-                                                    entries.sort_by_key(|(b, _)| *b);
-                                                    for (byte_val, lbl) in entries {
-                                                        if ui
-                                                            .selectable_label(cur_val == byte_val, lbl)
-                                                            .clicked()
-                                                        {
-                                                            next_val = Some(byte_val);
-                                                        }
-                                                    }
-                                                }
-                                            });
+                                                    list.sort_by_key(|(b, _)| *b);
+                                                    list
+                                                })
+                                                .unwrap_or_default();
+                                            if options.is_empty() {
+                                                options.push((cur_val, "Value"));
+                                            }
+                                            if ctx.learnable_combo(
+                                                ui,
+                                                device,
+                                                ("efx_enum", algo.index, param.param_index),
+                                                param_id,
+                                                &mut v,
+                                                &options,
+                                                param.default,
+                                                150.0,
+                                            ) {
+                                                next_val = Some(v);
+                                            }
                                         }
                                         EfxControlKind::Toggle => {
                                             let mut entries: Vec<(u8, &str)> = param
@@ -999,8 +1102,11 @@ impl Sc88ProUi {
                                             let (off_byte, off_lbl) = entries[0];
                                             let (on_byte, on_lbl) = entries[1];
                                             let mut is_on = cur_val == on_byte;
+                                            let def_on = param.default == on_byte;
                                             let label = if is_on { on_lbl } else { off_lbl };
-                                            if ui.checkbox(&mut is_on, label).changed() {
+                                            if ctx.learnable_checkbox(
+                                                ui, device, param_id, &mut is_on, label, def_on,
+                                            ) {
                                                 next_val = Some(if is_on { on_byte } else { off_byte });
                                             }
                                         }
@@ -1009,8 +1115,11 @@ impl Sc88ProUi {
                                     // Column 3: Roland address & default reset button
                                     ui.horizontal(|ui| {
                                         ui.monospace(
-                                            RichText::new(format!("40 03 {:02X}", param.roland_address_lsb))
-                                                .weak(),
+                                            RichText::new(format!(
+                                                "40 03 {:02X}",
+                                                param.roland_address_lsb
+                                            ))
+                                            .weak(),
                                         );
                                         if cur_val != param.default
                                             && ui
@@ -1056,13 +1165,15 @@ impl Sc88ProUi {
                                     .clamp(level_param.min, level_param.max);
                                 ui.horizontal(|ui| {
                                     ui.label("EFX Level (40 03 16):");
-                                    if ui
-                                        .add(egui::Slider::new(
-                                            &mut lvl,
-                                            level_param.min..=level_param.max,
-                                        ))
-                                        .changed()
-                                    {
+                                    if ctx.learnable_slider::<fn(u8) -> String>(
+                                        ui,
+                                        device,
+                                        Sc88ProParamId::EfxParam(20),
+                                        &mut lvl,
+                                        level_param.min..=level_param.max,
+                                        level_param.default,
+                                        None,
+                                    ) {
                                         ctx.push_cmd(Sc88ProCmd::SetEfxParam {
                                             param_index: 20,
                                             value: lvl,
@@ -1072,25 +1183,46 @@ impl Sc88ProUi {
                             }
                         }
 
-                        for (label, cur, id) in [
-                            ("Send to Reverb (40 03 17):", state.efx.send_to_reverb, Sc88ProParamId::EfxSendToReverb),
-                            ("Send to Chorus (40 03 18):", state.efx.send_to_chorus, Sc88ProParamId::EfxSendToChorus),
-                            ("Send to Delay  (40 03 19):", state.efx.send_to_delay, Sc88ProParamId::EfxSendToDelay),
+                        for (label, cur, def, id) in [
+                            (
+                                "Send to Reverb (40 03 17):",
+                                state.efx.send_to_reverb,
+                                40,
+                                Sc88ProParamId::EfxSendToReverb,
+                            ),
+                            (
+                                "Send to Chorus (40 03 18):",
+                                state.efx.send_to_chorus,
+                                0,
+                                Sc88ProParamId::EfxSendToChorus,
+                            ),
+                            (
+                                "Send to Delay  (40 03 19):",
+                                state.efx.send_to_delay,
+                                0,
+                                Sc88ProParamId::EfxSendToDelay,
+                            ),
                         ] {
                             let mut v = cur;
                             ui.horizontal(|ui| {
                                 ui.label(label);
-                                if ui.add(egui::Slider::new(&mut v, 0..=127)).changed() {
+                                if ctx.learnable_slider::<fn(u8) -> String>(
+                                    ui, device, id, &mut v, 0..=127, def, None,
+                                ) {
                                     ctx.push_cmd(Sc88ProCmd::SetParamRaw { id, value: v });
                                 }
                             });
                         }
 
                         let mut eq_sw = state.efx.send_eq_switch;
-                        if ui
-                            .checkbox(&mut eq_sw, "EFX Send EQ Switch (40 03 1F)")
-                            .changed()
-                        {
+                        if ctx.learnable_checkbox(
+                            ui,
+                            device,
+                            Sc88ProParamId::EfxSendEqSwitch,
+                            &mut eq_sw,
+                            "EFX Send EQ Switch (40 03 1F)",
+                            true,
+                        ) {
                             ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                 id: Sc88ProParamId::EfxSendEqSwitch,
                                 value: u8::from(eq_sw),
@@ -1103,6 +1235,7 @@ impl Sc88ProUi {
 
                         render_efx_control_slot(
                             ui,
+                            device,
                             "Control 1 [C1]",
                             state.efx.control_source_1,
                             state.efx.control_depth_1,
@@ -1113,6 +1246,7 @@ impl Sc88ProUi {
                         ui.separator();
                         render_efx_control_slot(
                             ui,
+                            device,
                             "Control 2 [C2]",
                             state.efx.control_source_2,
                             state.efx.control_depth_2,
@@ -1138,8 +1272,10 @@ impl Sc88ProUi {
 // Formatting, fuzzy search, and vector plot helpers
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 fn render_efx_control_slot(
     ui: &mut egui::Ui,
+    device: &Sc88Pro,
     title: &str,
     src_val: u8,
     depth_val: u8,
@@ -1150,35 +1286,45 @@ fn render_efx_control_slot(
     ui.strong(title);
     ui.horizontal(|ui| {
         ui.label("Source:");
-        egui::ComboBox::from_id_salt(("efx_ctrl_src", title))
-            .selected_text(format_efx_control_source(src_val))
-            .width(150.0)
-            .show_ui(ui, |ui| {
-                // Off (0), CC1..CC95 (1..=95), CAf (96), Bend (97)
-                for code in 0u8..=97u8 {
-                    let lbl = format_efx_control_source(code);
-                    if ui.selectable_label(src_val == code, lbl).clicked() {
-                        ctx.push_cmd(Sc88ProCmd::SetParamRaw {
-                            id: src_id,
-                            value: code,
-                        });
-                    }
-                }
+        let labels: Vec<(u8, String)> = (0u8..=97u8)
+            .map(|c| (c, format_efx_control_source(c)))
+            .collect();
+        let options: Vec<(u8, &str)> = labels.iter().map(|(c, s)| (*c, s.as_str())).collect();
+        let mut src = src_val;
+        if ctx.learnable_combo(
+            ui,
+            device,
+            ("efx_ctrl_src", title),
+            src_id,
+            &mut src,
+            &options,
+            0,
+            165.0,
+        ) {
+            ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                id: src_id,
+                value: src,
             });
+        }
     });
 
     let mut depth = depth_val;
     ui.horizontal(|ui| {
         ui.label("Depth:");
-        if ui
-            .add(
-                egui::Slider::new(&mut depth, 0..=127).custom_formatter(|v, _| {
-                    let pct = ((v - 64.0) * (100.0 / 63.0)).round().clamp(-100.0, 100.0) as i32;
-                    format!("{pct:+}%")
-                }),
-            )
-            .changed()
-        {
+        if ctx.learnable_slider(
+            ui,
+            device,
+            depth_id,
+            &mut depth,
+            0..=127,
+            64,
+            Some(|v: u8| {
+                let pct = ((f32::from(v) - 64.0) * (100.0 / 63.0))
+                    .round()
+                    .clamp(-100.0, 100.0) as i32;
+                format!("{pct:+}%")
+            }),
+        ) {
             ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                 id: depth_id,
                 value: depth,
@@ -1197,30 +1343,39 @@ fn format_efx_control_source(code: u8) -> String {
     }
 }
 
-fn render_bipolar_slider(
+#[allow(clippy::too_many_arguments)]
+fn render_learnable_bipolar_slider(
     ui: &mut egui::Ui,
+    device: &Sc88Pro,
+    ctx: &mut HostUiContext<'_, Sc88Pro>,
     label: &str,
+    param_id: Sc88ProParamId,
     current: u8,
     min_val: u8,
     max_val: u8,
     center: u8,
     unit_suffix: &str,
-    mut on_change: impl FnMut(u8),
 ) {
     let mut val = current.clamp(min_val, max_val);
     let suffix = unit_suffix.to_string();
     ui.horizontal(|ui| {
         ui.label(format!("{label}:"));
-        if ui
-            .add(
-                egui::Slider::new(&mut val, min_val..=max_val).custom_formatter(move |v, _| {
-                    let signed = (v.round() as i32) - i32::from(center);
-                    format!("{signed:+}{suffix}")
-                }),
-            )
-            .changed()
-        {
-            on_change(val);
+        if ctx.learnable_slider(
+            ui,
+            device,
+            param_id,
+            &mut val,
+            min_val..=max_val,
+            center,
+            Some(move |v: u8| {
+                let signed = i32::from(v) - i32::from(center);
+                format!("{signed:+}{suffix}")
+            }),
+        ) {
+            ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                id: param_id,
+                value: val,
+            });
         }
     });
 }
@@ -1242,14 +1397,12 @@ fn draw_tvf_plot(ui: &mut egui::Ui, cutoff: u8, resonance: u8) {
     let pad = 10.0;
     let inner = rect.shrink(pad);
 
-    // Draw baseline (cutoff=64, resonance=64) and active curve
     let sample_curve = |cut: u8, res: u8, steps: usize| -> Vec<Pos2> {
         let fc = 0.15 + (f32::from(cut) / 127.0) * 0.72;
         let q_boost = ((f32::from(res) - 64.0) / 63.0).clamp(-1.0, 1.0);
         let mut pts = Vec::with_capacity(steps + 1);
         for i in 0..=steps {
             let x_norm = (i as f32) / (steps as f32);
-            // Smooth 2-pole lowpass magnitude approximation
             let ratio = x_norm / fc.max(0.05);
             let rolloff = 1.0 / (1.0 + ratio.powi(4)).sqrt();
             let peak_dist = (x_norm - fc) / 0.085;
@@ -1262,15 +1415,12 @@ fn draw_tvf_plot(ui: &mut egui::Ui, cutoff: u8, resonance: u8) {
         pts
     };
 
-    let base_pts = sample_curve(64, 64, 64);
     painter.add(egui::Shape::line(
-        base_pts,
+        sample_curve(64, 64, 64),
         Stroke::new(1.2, Color32::from_gray(90)),
     ));
-
-    let active_pts = sample_curve(cutoff, resonance, 64);
     painter.add(egui::Shape::line(
-        active_pts,
+        sample_curve(cutoff, resonance, 64),
         Stroke::new(2.0, Color32::from_rgb(80, 195, 255)),
     ));
 
@@ -1466,11 +1616,9 @@ fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
 
     for token in q.split_whitespace() {
         if let Some(pos) = hay.find(token) {
-            // Exact substring match scores highest (especially at start of string)
             total_score += 100 - (pos.min(80) as i32);
             continue;
         }
-        // Fallback: ordered character subsequence match
         let mut hay_chars = hay.char_indices();
         let mut last_idx: Option<usize> = None;
         let mut gaps = 0i32;
@@ -1504,11 +1652,9 @@ mod tests {
     fn efx_value_formatter_uses_tables_and_formulas() {
         let cat = catalog();
         let phaser = cat.find_efx_by_type(0x01, 0x20).unwrap();
-        // Manual (table *12): default 36 -> 620 Hz
         let manual = &phaser.parameters[0];
         assert_eq!(format_efx_value(manual, manual.default), "620 Hz");
 
-        // Stereo-EQ Low Gain: default 69 -> +5 dB
         let eq = cat.find_efx_by_type(0x01, 0x00).unwrap();
         let low_gain = &eq.parameters[1];
         assert_eq!(format_efx_value(low_gain, low_gain.default), "+5 dB");

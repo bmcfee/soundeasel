@@ -5,28 +5,20 @@ use std::fmt;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::SynthDevice;
-
-/// Placeholder MIDI Learn mapping container (expanded in Prompt 4).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MidiLearnState {
-    /// Reserved for future CC-to-parameter bindings.
-    #[serde(default)]
-    pub entries: Vec<()>,
-}
+use crate::{MidiMappingTable, SynthDevice};
 
 /// Top-level persisted host state combining device state, pacing configuration,
-/// and MIDI Learn mappings.
+/// and MIDI Learn / Context Bank mappings.
 #[derive(Serialize, Deserialize)]
 #[serde(bound(
-    serialize = "D::State: Serialize",
-    deserialize = "D::State: DeserializeOwned"
+    serialize = "D::State: Serialize, D::ParamId: Serialize",
+    deserialize = "D::State: DeserializeOwned, D::ParamId: DeserializeOwned"
 ))]
 pub struct HostPersistedState<D: SynthDevice> {
     pub device_state: D::State,
     pub sysex_cooldown_ms: u32,
     #[serde(default)]
-    pub midi_learn: MidiLearnState,
+    pub midi_learn: MidiMappingTable<D::ParamId>,
 }
 
 impl<D: SynthDevice> Clone for HostPersistedState<D> {
@@ -69,7 +61,7 @@ impl<D: SynthDevice> HostPersistedState<D> {
         Self {
             device_state,
             sysex_cooldown_ms: device.default_sysex_cooldown_ms(),
-            midi_learn: MidiLearnState::default(),
+            midi_learn: MidiMappingTable::default(),
         }
     }
 }
@@ -77,7 +69,7 @@ impl<D: SynthDevice> HostPersistedState<D> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::OutboundQueue;
+    use crate::{MidiBindingKey, OutboundQueue};
 
     struct DummyDevice;
 
@@ -112,7 +104,13 @@ mod tests {
         fn get_param_norm(&self, state: &Self::State, _: &Self::ParamId) -> Option<f32> {
             Some(f32::from(state.level) / 127.0)
         }
-        fn set_param_norm(&self, state: &mut Self::State, _: &Self::ParamId, norm: f32, _: &mut OutboundQueue) {
+        fn set_param_norm(
+            &self,
+            state: &mut Self::State,
+            _: &Self::ParamId,
+            norm: f32,
+            _: &mut OutboundQueue,
+        ) {
             state.level = (norm.clamp(0.0, 1.0) * 127.0).round() as u8;
         }
         fn context_bank(&self, _: &Self::State, _: u8) -> [Option<Self::ParamId>; 8] {
@@ -124,13 +122,20 @@ mod tests {
 
     #[test]
     fn persisted_state_serde_roundtrip() {
-        let state = HostPersistedState::<DummyDevice>::for_device(
+        let mut state = HostPersistedState::<DummyDevice>::for_device(
             &DummyDevice,
             DummyState { level: 96 },
         );
+        state
+            .midi_learn
+            .bind(MidiBindingKey::channel_cc(0, 74), DummyParam::Level);
         let json = serde_json::to_string(&state).unwrap();
         let decoded: HostPersistedState<DummyDevice> = serde_json::from_str(&json).unwrap();
         assert_eq!(state, decoded);
         assert_eq!(decoded.sysex_cooldown_ms, 30);
+        assert_eq!(
+            decoded.midi_learn.find_by_param(&DummyParam::Level),
+            Some(MidiBindingKey::channel_cc(0, 74))
+        );
     }
 }
