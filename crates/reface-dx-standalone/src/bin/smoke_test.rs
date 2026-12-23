@@ -4,9 +4,9 @@
 //! nudges Op 2 Output Level via Parameter Change (`31 01 12`), and restores the captured voice.
 //!
 //! Usage:
-//!   cargo run -p reface-dx-standalone --bin smoke_test -- --list
-//!   cargo run -p reface-dx-standalone --bin smoke_test -- --dry-run
-//!   cargo run -p reface-dx-standalone --bin smoke_test -- --port "reface DX"
+//!   cargo run -p reface-dx-standalone --bin reface-dx-smoke-test -- --list
+//!   cargo run -p reface-dx-standalone --bin reface-dx-smoke-test -- --dry-run
+//!   cargo run -p reface-dx-standalone --bin reface-dx-smoke-test -- --port "reface DX"
 
 use std::env;
 use std::error::Error;

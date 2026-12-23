@@ -4,9 +4,9 @@
 //! nudges Filter Cutoff via Parameter Change (`30 00 09`), and restores the captured patch.
 //!
 //! Usage:
-//!   cargo run -p reface-cs-standalone --bin smoke_test -- --list
-//!   cargo run -p reface-cs-standalone --bin smoke_test -- --dry-run
-//!   cargo run -p reface-cs-standalone --bin smoke_test -- --port "reface CS"
+//!   cargo run -p reface-cs-standalone --bin reface-cs-smoke-test -- --list
+//!   cargo run -p reface-cs-standalone --bin reface-cs-smoke-test -- --dry-run
+//!   cargo run -p reface-cs-standalone --bin reface-cs-smoke-test -- --port "reface CS"
 
 use std::env;
 use std::error::Error;

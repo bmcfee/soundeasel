@@ -48,6 +48,7 @@ struct HostEngine<D: SynthDevice> {
     tx_sysex_count: u64,
     consumed_cc_count: u64,
     rx_hw_count: u64,
+    pending_hw_undo_prev: Option<D::State>,
     last_error: Option<String>,
     last_learn_notice: Option<String>,
     egui_ctx: Option<egui::Context>,
@@ -81,6 +82,7 @@ impl<D: SynthDevice> HostEngine<D> {
             tx_sysex_count: 0,
             consumed_cc_count: 0,
             rx_hw_count: 0,
+            pending_hw_undo_prev: None,
             last_error: None,
             last_learn_notice: None,
             egui_ctx: None,
@@ -156,11 +158,19 @@ impl<D: SynthDevice> HostEngine<D> {
         if msg.is_empty() || msg[0] >= 0xF8 {
             return;
         }
+        let pre_snapshot = if self.pending_hw_undo_prev.is_none() {
+            Some(self.persisted.device_state.clone())
+        } else {
+            None
+        };
         match self
             .device
             .ingest_hardware_midi(&mut self.persisted.device_state, 0, msg)
         {
             IngestResult::StateChanged => {
+                if let Some(prev) = pre_snapshot {
+                    self.pending_hw_undo_prev = Some(prev);
+                }
                 self.rx_hw_count += 1;
                 self.persisted.active_scene = None;
                 self.learn.unlatch_all();
@@ -549,6 +559,11 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
             let cooldown = guard.persisted.sysex_cooldown_ms;
             guard.queue.set_cooldown_ms(cooldown);
             guard.tick_and_drain();
+            if let Some(prev_hw_state) = guard.pending_hw_undo_prev.take() {
+                self.session
+                    .history
+                    .push_undo_checkpoint_forced(prev_hw_state);
+            }
             if let Some(notice) = guard.last_learn_notice.take() {
                 self.status_text = notice;
             }

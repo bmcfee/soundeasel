@@ -17,7 +17,7 @@ use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle, Thread};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::RichText;
 use midi_host_core::{
@@ -574,6 +574,7 @@ struct SceneWorkerParts<D: SynthDevice> {
     /// GUI `sync_shared_scenes()` calls can never clobber an in-flight `bulk_buffer`.
     hw_ingest_state: D::State,
     in_hw_bulk: bool,
+    bulk_started_at: Option<Instant>,
 }
 
 impl<D: SynthDevice> SceneWorkerParts<D> {
@@ -627,11 +628,21 @@ impl<D: SynthDevice> SceneWorkerParts<D> {
 
         // Process incoming hardware SysEx / front-panel CCs on the control worker
         // WITHOUT echoing any Parameter Change / Bulk Dump back to hardware.
-        // Uses `hw_ingest_state` + `in_hw_bulk` so concurrent GUI edits never clobber
-        // an in-flight multi-frame Bulk Dump buffer.
+        // Uses `hw_ingest_state` + `in_hw_bulk` (with 2 s timeout) so concurrent GUI edits
+        // never clobber an in-flight multi-frame Bulk Dump buffer, while a dropped Footer
+        // cannot wedge ingestion permanently.
+        const HW_BULK_TIMEOUT: Duration = Duration::from_secs(2);
         let mut hw_ingested_state: Option<(D::State, Vec<Option<SceneSlot<D::State>>>)> = None;
         while let Ok(pkt) = self.hw_ingest_rx.pop() {
             handled_any = true;
+            if self.in_hw_bulk
+                && self
+                    .bulk_started_at
+                    .is_some_and(|t| t.elapsed() > HW_BULK_TIMEOUT)
+            {
+                self.in_hw_bulk = false;
+                self.bulk_started_at = None;
+            }
             if !self.in_hw_bulk {
                 if let Ok(guard) = self.shared_scenes.lock() {
                     self.hw_ingest_state = guard.live_state.clone();
@@ -642,10 +653,14 @@ impl<D: SynthDevice> SceneWorkerParts<D> {
                 .ingest_hardware_midi(&mut self.hw_ingest_state, 0, pkt.as_slice())
             {
                 IngestResult::Partial => {
+                    if !self.in_hw_bulk {
+                        self.bulk_started_at = Some(Instant::now());
+                    }
                     self.in_hw_bulk = true;
                 }
                 IngestResult::StateChanged => {
                     self.in_hw_bulk = false;
+                    self.bulk_started_at = None;
                     if let Ok(mut guard) = self.shared_scenes.lock() {
                         guard.live_state = self.hw_ingest_state.clone();
                         guard.active_scene = None;
@@ -1028,6 +1043,7 @@ where
             worker_to_audio_tx,
             hw_ingest_state: default_persisted.device_state.clone(),
             in_hw_bulk: false,
+            bulk_started_at: None,
         };
 
         let mut audio_learn = MidiLearnEngine::new(default_persisted.midi_learn.clone());

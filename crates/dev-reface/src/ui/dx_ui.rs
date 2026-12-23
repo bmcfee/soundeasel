@@ -112,11 +112,12 @@ impl RefaceDxUi {
                             for slot in 0u8..32u8 {
                                 let bank = (slot / 8) + 1;
                                 let num = (slot % 8) + 1;
-                                let lbl = format!("Bank {bank}-{num} (PC {})", slot + 1);
+                                let lbl = format!("Bank {bank}-{num} (PC #{})", slot + 1);
                                 if ui.selectable_label(preset_slot == Some(slot), lbl).clicked() {
                                     ctx.push_cmd(RefaceDxCmd::LoadPresetSlot(slot));
                                     ctx.set_status(format!(
-                                        "Sent Program Change {slot} (Bank {bank}-{num})"
+                                        "Sent Program Change #{} (Bank {bank}-{num})",
+                                        slot + 1
                                     ));
                                 }
                             }
@@ -1480,9 +1481,7 @@ fn format_op_freq(mode: u8, coarse: u8, fine: u8) -> String {
             format!("{coarse}.{fine:02}x")
         }
     } else {
-        // Fixed frequency display approximation for Yamaha 4-op fixed mode
-        let hz = 10.0f32.powf((f32::from(coarse) / 31.0) * 3.0 + (f32::from(fine) / 100.0) * 0.1);
-        format!("{hz:.1} Hz")
+        format!("Fixed {coarse}.{fine:02}")
     }
 }
 
