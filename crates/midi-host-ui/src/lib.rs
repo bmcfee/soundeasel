@@ -12,12 +12,13 @@ use std::path::{Path, PathBuf};
 
 use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
 use midi_host_core::{
-    export_device_setup_smf, export_device_sync_syx, BindingBadge, HostPersistedState,
-    MidiLearnEngine, OutboundQueue, SyncScope, SynthDevice, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN,
+    export_device_setup_smf, export_device_sync_syx, AbBuffer, BindingBadge, HostPersistedState,
+    MidiLearnEngine, OutboundQueue, SceneTriggerConfig, SceneTriggerKind, StateHistory, SyncScope,
+    SynthDevice, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN, NUM_SCENE_SLOTS,
 };
 
 /// High-level host actions emitted by [`render_host_toolbar`].
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum HostUiAction {
     /// Synchronize hardware for the requested [`SyncScope`].
     SyncScope(SyncScope),
@@ -25,6 +26,47 @@ pub enum HostUiAction {
     SetAutoSyncOnLoad(bool),
     /// Export a paced Standard MIDI File (`.mid`) setup bar at the given tempo and PPQN.
     ExportSetupMid { bpm: f64, ppqn: u16 },
+    /// Undo the last state edit via `device.diff_states()`.
+    Undo,
+    /// Redo the last undone state edit via `device.diff_states()`.
+    Redo,
+    /// Toggle between A and B comparison slots via `device.diff_states()`.
+    ToggleAb,
+    /// Copy slot A state into slot B.
+    CopyAToB,
+    /// Capture current device state into scene slot `0..16`.
+    CaptureScene(u8),
+    /// Recall scene slot `0..16` via `device.diff_states()`.
+    RecallScene(u8),
+    /// Rename scene slot `0..16`.
+    RenameScene(u8, String),
+    /// Clear scene slot `0..16`.
+    ClearScene(u8),
+    /// Update MIDI scene trigger configuration.
+    SetSceneTrigger(SceneTriggerConfig),
+}
+
+/// Non-persisted per-session Undo/Redo history and A/B comparison buffers.
+#[derive(Clone, Debug)]
+pub struct HostSessionState<S> {
+    pub history: StateHistory<S>,
+    pub ab: AbBuffer<S>,
+}
+
+impl<S> Default for HostSessionState<S> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<S> HostSessionState<S> {
+    /// Creates an empty session state with default 64-entry undo history and empty A/B buffer.
+    pub fn new() -> Self {
+        Self {
+            history: StateHistory::new(),
+            ab: AbBuffer::new(),
+        }
+    }
 }
 
 /// Applies a cohesive dark hardware-studio visual theme for `midi-host-ui`.
@@ -71,6 +113,11 @@ pub struct HostUiContext<'a, D: SynthDevice> {
     pub pending_cmds: Vec<D::EditCmd>,
     /// Host-level toolbar actions triggered during the current frame.
     pub pending_actions: Vec<HostUiAction>,
+    /// Optional session history + A/B buffer wired by the host shell.
+    pub session: Option<&'a mut HostSessionState<D::State>>,
+    /// Set to `true` when a toolbar action directly mutated persisted state
+    /// (Undo/Redo, A/B, Scene capture/recall/rename/clear, Trigger config, Load/Reset).
+    pub state_replaced: bool,
     /// Specific parameters whose soft-takeover state was unlatched by manual UI edits.
     pub unlatched_params: Vec<D::ParamId>,
     /// Whether the 8-knob Context Bank soft-takeover state was unlatched this frame.
@@ -95,11 +142,20 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             active_tab_id,
             pending_cmds: Vec::new(),
             pending_actions: Vec::new(),
+            session: None,
+            state_replaced: false,
             unlatched_params: Vec::new(),
             unlatched_context_bank: false,
             unlatched_all: false,
             status_text,
         }
+    }
+
+    /// Attaches per-session Undo/Redo history and A/B buffers to this frame's context.
+    #[inline]
+    pub fn with_session(mut self, session: &'a mut HostSessionState<D::State>) -> Self {
+        self.session = Some(session);
+        self
     }
 
     /// Enqueues a device edit command to be applied by the host after UI rendering.
@@ -172,6 +228,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             self.active_tab_id,
             &param_id,
         );
+        let is_dirty = device.is_param_dirty(&self.persisted.device_state, &param_id);
         let mut changed = false;
         let mut reset_clicked = false;
         let mut learn_clicked = false;
@@ -187,24 +244,16 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             if resp.changed() {
                 changed = true;
             }
-            attach_param_context_menu(
+            attach_learn_chrome(
+                ui,
                 &resp,
+                badge,
+                is_dirty,
                 has_explicit,
                 &mut learn_clicked,
                 &mut clear_clicked,
                 &mut reset_clicked,
             );
-
-            if let Some(b) = badge {
-                let badge_resp = render_binding_badge(ui, b);
-                attach_param_context_menu(
-                    &badge_resp,
-                    has_explicit,
-                    &mut learn_clicked,
-                    &mut clear_clicked,
-                    &mut reset_clicked,
-                );
-            }
         });
 
         self.apply_widget_actions(
@@ -238,6 +287,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             self.active_tab_id,
             &param_id,
         );
+        let is_dirty = device.is_param_dirty(&self.persisted.device_state, &param_id);
         let mut changed = false;
         let mut reset_clicked = false;
         let mut learn_clicked = false;
@@ -249,23 +299,16 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             if resp.changed() {
                 changed = true;
             }
-            attach_param_context_menu(
+            attach_learn_chrome(
+                ui,
                 &resp,
+                badge,
+                is_dirty,
                 has_explicit,
                 &mut learn_clicked,
                 &mut clear_clicked,
                 &mut reset_clicked,
             );
-            if let Some(b) = badge {
-                let badge_resp = render_binding_badge(ui, b);
-                attach_param_context_menu(
-                    &badge_resp,
-                    has_explicit,
-                    &mut learn_clicked,
-                    &mut clear_clicked,
-                    &mut reset_clicked,
-                );
-            }
         });
 
         self.apply_widget_actions(
@@ -300,6 +343,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             self.active_tab_id,
             &param_id,
         );
+        let is_dirty = device.is_param_dirty(&self.persisted.device_state, &param_id);
         let mut changed = false;
         let mut reset_clicked = false;
         let mut learn_clicked = false;
@@ -326,24 +370,16 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
                         }
                     }
                 });
-            attach_param_context_menu(
+            attach_learn_chrome(
+                ui,
                 &combo_resp.response,
+                badge,
+                is_dirty,
                 has_explicit,
                 &mut learn_clicked,
                 &mut clear_clicked,
                 &mut reset_clicked,
             );
-
-            if let Some(b) = badge {
-                let badge_resp = render_binding_badge(ui, b);
-                attach_param_context_menu(
-                    &badge_resp,
-                    has_explicit,
-                    &mut learn_clicked,
-                    &mut clear_clicked,
-                    &mut reset_clicked,
-                );
-            }
         });
 
         self.apply_widget_actions(
@@ -375,6 +411,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             self.active_tab_id,
             &param_id,
         );
+        let is_dirty = device.is_param_dirty(&self.persisted.device_state, &param_id);
         let mut changed = false;
         let mut reset_clicked = false;
         let mut learn_clicked = false;
@@ -386,23 +423,16 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             if resp.changed() {
                 changed = true;
             }
-            attach_param_context_menu(
+            attach_learn_chrome(
+                ui,
                 &resp,
+                badge,
+                is_dirty,
                 has_explicit,
                 &mut learn_clicked,
                 &mut clear_clicked,
                 &mut reset_clicked,
             );
-            if let Some(b) = badge {
-                let badge_resp = render_binding_badge(ui, b);
-                attach_param_context_menu(
-                    &badge_resp,
-                    has_explicit,
-                    &mut learn_clicked,
-                    &mut clear_clicked,
-                    &mut reset_clicked,
-                );
-            }
         });
 
         self.apply_widget_actions(
@@ -417,8 +447,21 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         changed
     }
 
+    /// Alias for [`Self::learnable_toggle_button`] with MIDI Learn chrome and dirty marker.
+    pub fn learnable_toggle(
+        &mut self,
+        ui: &mut egui::Ui,
+        device: &D,
+        param_id: D::ParamId,
+        active: &mut bool,
+        label: &str,
+        default_active: bool,
+    ) -> bool {
+        self.learnable_toggle_button(ui, device, param_id, active, label, default_active)
+    }
+
     /// Renders a learnable toggle button (compact alternative to checkbox for
-    /// mixer/assign strips) with right-click MIDI Learn menu and badge.
+    /// mixer/assign strips) with right-click MIDI Learn menu, dirty marker, and badge.
     pub fn learnable_toggle_button(
         &mut self,
         ui: &mut egui::Ui,
@@ -434,6 +477,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             self.active_tab_id,
             &param_id,
         );
+        let is_dirty = device.is_param_dirty(&self.persisted.device_state, &param_id);
         let mut changed = false;
         let mut reset_clicked = false;
         let mut learn_clicked = false;
@@ -446,23 +490,16 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
                 *active = !*active;
                 changed = true;
             }
-            attach_param_context_menu(
+            attach_learn_chrome(
+                ui,
                 &resp,
+                badge,
+                is_dirty,
                 has_explicit,
                 &mut learn_clicked,
                 &mut clear_clicked,
                 &mut reset_clicked,
             );
-            if let Some(b) = badge {
-                let badge_resp = render_binding_badge(ui, b);
-                attach_param_context_menu(
-                    &badge_resp,
-                    has_explicit,
-                    &mut learn_clicked,
-                    &mut clear_clicked,
-                    &mut reset_clicked,
-                );
-            }
         });
 
         self.apply_widget_actions(
@@ -502,6 +539,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             self.active_tab_id,
             &param_id,
         );
+        let is_dirty = device.is_param_dirty(&self.persisted.device_state, &param_id);
         let has_explicit = self.learn.table.find_by_param(&param_id).is_some();
         let mut changed = false;
         let mut reset_clicked = false;
@@ -519,7 +557,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             Vec2::new(col_w, diameter + 50.0),
             egui::Layout::top_down(egui::Align::Center),
             |ui| {
-                // Top label + optional [C1]/[C2] tag
+                // Top label + optional dirty dot + optional [C1]/[C2] tag
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(label)
@@ -527,6 +565,9 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
                             .strong()
                             .color(Color32::from_gray(240)),
                     );
+                    if is_dirty {
+                        render_dirty_dot(ui);
+                    }
                     if let Some(tag) = control_tag {
                         ui.label(
                             RichText::new(tag)
@@ -741,6 +782,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             self.active_tab_id,
             &param_id,
         );
+        let is_dirty = device.is_param_dirty(&self.persisted.device_state, &param_id);
         let has_explicit = self.learn.table.find_by_param(&param_id).is_some();
         let mut changed = false;
         let mut reset_clicked = false;
@@ -755,12 +797,17 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             Vec2::new(50.0, height + 50.0),
             egui::Layout::top_down(egui::Align::Center),
             |ui| {
-                ui.label(
-                    RichText::new(label)
-                        .size(10.5)
-                        .strong()
-                        .color(Color32::from_gray(235)),
-                );
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(label)
+                            .size(10.5)
+                            .strong()
+                            .color(Color32::from_gray(235)),
+                    );
+                    if is_dirty {
+                        render_dirty_dot(ui);
+                    }
+                });
 
                 let (rect, resp) =
                     ui.allocate_exact_size(Vec2::new(28.0, height), Sense::click_and_drag());
@@ -989,6 +1036,52 @@ fn sample_arc_points(
         .collect()
 }
 
+/// Renders a subtle amber dot indicating a parameter differs from its factory default.
+pub fn render_dirty_dot(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(8.0, 12.0), Sense::hover());
+    ui.painter().circle_filled(
+        rect.center(),
+        2.6,
+        Color32::from_rgb(250, 195, 75),
+    );
+    resp.on_hover_text("Modified from factory default (double-click or right-click to reset)")
+}
+
+/// Attaches the standard MIDI Learn right-click context menu, optional dirty
+/// parameter indicator dot, and CC / Context Bank binding badge to a control.
+#[allow(clippy::too_many_arguments)]
+pub fn attach_learn_chrome(
+    ui: &mut egui::Ui,
+    resp: &egui::Response,
+    badge: Option<BindingBadge>,
+    is_dirty: bool,
+    has_explicit_mapping: bool,
+    learn_clicked: &mut bool,
+    clear_clicked: &mut bool,
+    reset_clicked: &mut bool,
+) {
+    attach_param_context_menu(
+        resp,
+        has_explicit_mapping,
+        learn_clicked,
+        clear_clicked,
+        reset_clicked,
+    );
+    if is_dirty {
+        render_dirty_dot(ui);
+    }
+    if let Some(b) = badge {
+        let badge_resp = render_binding_badge(ui, b);
+        attach_param_context_menu(
+            &badge_resp,
+            has_explicit_mapping,
+            learn_clicked,
+            clear_clicked,
+            reset_clicked,
+        );
+    }
+}
+
 fn attach_param_context_menu(
     resp: &egui::Response,
     has_explicit_mapping: bool,
@@ -1142,6 +1235,9 @@ pub struct HostToolbarState {
     include_reset_in_mid: bool,
     smf_bpm: f64,
     smf_ppqn: u16,
+    scenes_expanded: bool,
+    renaming_scene: Option<(u8, String)>,
+    show_trigger_popover: bool,
     discovered_patches: Vec<PathBuf>,
 }
 
@@ -1165,6 +1261,9 @@ impl HostToolbarState {
             include_reset_in_mid: true,
             smf_bpm: DEFAULT_SMF_BPM,
             smf_ppqn: DEFAULT_SMF_PPQN,
+            scenes_expanded: false,
+            renaming_scene: None,
+            show_trigger_popover: false,
             discovered_patches: Vec::new(),
         }
     }
@@ -1204,34 +1303,115 @@ pub fn render_host_toolbar<D: SynthDevice>(
     toolbar: &mut HostToolbarState,
     port_controls: impl FnOnce(&mut egui::Ui),
 ) {
+    // Keyboard shortcuts for Undo / Redo when no text input owns keyboard focus
+    let mut shortcut_undo = false;
+    let mut shortcut_redo = false;
+    if !ui.ctx().egui_wants_keyboard_input() {
+        ui.input(|i| {
+            let cmd = i.modifiers.command || i.modifiers.ctrl;
+            if cmd && i.key_pressed(egui::Key::Z) {
+                if i.modifiers.shift {
+                    shortcut_redo = true;
+                } else {
+                    shortcut_undo = true;
+                }
+            } else if cmd && i.key_pressed(egui::Key::Y) {
+                shortcut_redo = true;
+            }
+        });
+    }
+
     // Row 1: Device brand + Host MIDI I/O routing
+    ui.spacing_mut().item_spacing = Vec2::new(5.0, 3.0);
+    ui.spacing_mut().button_padding = Vec2::new(5.0, 2.5);
     ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new(device.name())
                 .strong()
-                .size(14.0)
+                .size(13.5)
                 .color(Color32::from_rgb(130, 195, 255)),
         );
         ui.separator();
         port_controls(ui);
     });
 
-    ui.add_space(2.0);
+    ui.add_space(1.0);
 
-    // Row 2: Hardware sync actions, Patch/SysEx/SMF I/O, Context Bank, SysEx Pace
+    let (can_undo, can_redo, ab_is_b) = match ctx.session.as_deref() {
+        Some(s) => (s.history.can_undo(), s.history.can_redo(), s.ab.active_is_b),
+        None => (true, true, false),
+    };
+    let mut do_undo = shortcut_undo;
+    let mut do_redo = shortcut_redo;
+    let mut do_toggle_ab = false;
+    let mut do_copy_a_to_b = false;
+
+    // Row 2: Hardware sync actions, Undo/Redo, A/B, Scenes, Patch/SysEx/SMF I/O, Context Bank, SysEx Pace
     ui.horizontal_wrapped(|ui| {
         if ui
             .button("Reset")
             .on_hover_text("Send device reset SysEx (e.g. GS Reset) and reset editor state to defaults")
             .clicked()
         {
+            if let Some(session) = ctx.session.as_deref_mut() {
+                session
+                    .history
+                    .push_undo_checkpoint_forced(ctx.persisted.device_state.clone());
+            }
             out.clear();
             device.reset_state(&mut ctx.persisted.device_state);
             device.reset_messages(&ctx.persisted.device_state, out);
+            ctx.persisted.active_scene = None;
+            ctx.state_replaced = true;
             ctx.unlatch_all();
             let added = out.sysex_len() + out.channel_len();
             ctx.set_status(format!("Reset state and queued hardware reset ({added} packet(s))"));
         }
+
+        if ui
+            .add_enabled(can_undo, egui::Button::new("Undo"))
+            .on_hover_text("Undo last change via diff (Ctrl+Z)")
+            .clicked()
+        {
+            do_undo = true;
+        }
+        if ui
+            .add_enabled(can_redo, egui::Button::new("Redo"))
+            .on_hover_text("Redo last undone change via diff (Ctrl+Shift+Z)")
+            .clicked()
+        {
+            do_redo = true;
+        }
+
+        let ab_label = if ab_is_b { "A/B [B]" } else { "A/B [A]" };
+        if ui
+            .add(egui::Button::new(ab_label).selected(ab_is_b))
+            .on_hover_text("Toggle A/B comparison state via diff")
+            .clicked()
+        {
+            do_toggle_ab = true;
+        }
+        if ui
+            .button("A->B")
+            .on_hover_text("Copy slot A state into slot B")
+            .clicked()
+        {
+            do_copy_a_to_b = true;
+        }
+
+        let scenes_label = match ctx.persisted.active_scene {
+            Some(idx) => format!("Scenes [{}]", idx + 1),
+            None => "Scenes".to_string(),
+        };
+        if ui
+            .add(egui::Button::new(scenes_label).selected(toolbar.scenes_expanded))
+            .on_hover_text("Toggle 16-slot diff-based Scene/Snapshot strip")
+            .clicked()
+        {
+            toolbar.scenes_expanded = !toolbar.scenes_expanded;
+        }
+
+        ui.separator();
 
         if ui
             .button("Sync Full")
@@ -1340,8 +1520,8 @@ pub fn render_host_toolbar<D: SynthDevice>(
 
         let mut bank_enabled = ctx.learn.table.context_bank_enabled;
         if ui
-            .checkbox(&mut bank_enabled, "Launchkey CC 21-28 Bank")
-            .on_hover_text("Dynamically map CCs 21..=28 to the active tab's 8-knob Context Bank")
+            .checkbox(&mut bank_enabled, "CC 21-28 Bank")
+            .on_hover_text("Dynamically map Launchkey CCs 21..=28 to the active tab's 8-knob Context Bank")
             .changed()
         {
             ctx.learn.table.context_bank_enabled = bank_enabled;
@@ -1371,6 +1551,84 @@ pub fn render_host_toolbar<D: SynthDevice>(
             ctx.set_status(format!("SysEx cooldown set to {cooldown} ms"));
         }
     });
+
+    if do_undo {
+        ctx.push_action(HostUiAction::Undo);
+        let pair = ctx
+            .session
+            .as_deref_mut()
+            .and_then(|s| s.history.undo(&ctx.persisted.device_state));
+        if let Some((old_state, new_state)) = pair {
+            let before = out.sysex_len() + out.channel_len();
+            device.diff_states(&old_state, &new_state, out);
+            ctx.persisted.device_state = new_state;
+            ctx.persisted.active_scene = None;
+            ctx.state_replaced = true;
+            ctx.unlatch_all();
+            let added = (out.sysex_len() + out.channel_len()).saturating_sub(before);
+            ctx.set_status(format!("Undo ({added} diff packet(s))"));
+        }
+    }
+
+    if do_redo {
+        ctx.push_action(HostUiAction::Redo);
+        let pair = ctx
+            .session
+            .as_deref_mut()
+            .and_then(|s| s.history.redo(&ctx.persisted.device_state));
+        if let Some((old_state, new_state)) = pair {
+            let before = out.sysex_len() + out.channel_len();
+            device.diff_states(&old_state, &new_state, out);
+            ctx.persisted.device_state = new_state;
+            ctx.persisted.active_scene = None;
+            ctx.state_replaced = true;
+            ctx.unlatch_all();
+            let added = (out.sysex_len() + out.channel_len()).saturating_sub(before);
+            ctx.set_status(format!("Redo ({added} diff packet(s))"));
+        }
+    }
+
+    if do_toggle_ab {
+        ctx.push_action(HostUiAction::ToggleAb);
+        let toggled = ctx.session.as_deref_mut().map(|s| {
+            let pair = s.ab.toggle_ab(&ctx.persisted.device_state);
+            (pair, s.ab.active_is_b)
+        });
+        if let Some(((old_state, new_state), now_b)) = toggled {
+            let before = out.sysex_len() + out.channel_len();
+            device.diff_states(&old_state, &new_state, out);
+            ctx.persisted.device_state = new_state;
+            ctx.persisted.active_scene = None;
+            ctx.state_replaced = true;
+            ctx.unlatch_all();
+            let added = (out.sysex_len() + out.channel_len()).saturating_sub(before);
+            let slot_lbl = if now_b { "B" } else { "A" };
+            ctx.set_status(format!("Switched to A/B slot {slot_lbl} ({added} diff packet(s))"));
+        }
+    }
+
+    if do_copy_a_to_b {
+        ctx.push_action(HostUiAction::CopyAToB);
+        let copied = ctx
+            .session
+            .as_deref_mut()
+            .and_then(|s| s.ab.copy_a_to_b(&ctx.persisted.device_state));
+        if let Some((old_state, new_state)) = copied {
+            let before = out.sysex_len() + out.channel_len();
+            device.diff_states(&old_state, &new_state, out);
+            ctx.persisted.device_state = new_state;
+            ctx.state_replaced = true;
+            ctx.unlatch_all();
+            let added = (out.sysex_len() + out.channel_len()).saturating_sub(before);
+            ctx.set_status(format!("Copied A -> B ({added} diff packet(s))"));
+        } else {
+            ctx.set_status("Copied slot A into slot B");
+        }
+    }
+
+    if toolbar.scenes_expanded {
+        render_scene_strip(ui, device, ctx, out, toolbar);
+    }
 
     // Active MIDI Learn banner + Esc cancel handling
     if ctx.learn.is_armed() {
@@ -1407,6 +1665,329 @@ pub fn render_host_toolbar<D: SynthDevice>(
     }
 
     render_file_modal(ui, device, ctx, out, toolbar);
+    render_scene_modals(ui, ctx, toolbar);
+}
+
+fn render_scene_strip<D: SynthDevice>(
+    ui: &mut egui::Ui,
+    device: &D,
+    ctx: &mut HostUiContext<'_, D>,
+    out: &mut OutboundQueue,
+    toolbar: &mut HostToolbarState,
+) {
+    ui.add_space(2.0);
+    let mut capture_slot: Option<u8> = None;
+    let mut recall_slot: Option<u8> = None;
+    let mut clear_slot: Option<u8> = None;
+    let mut start_rename: Option<(u8, String)> = None;
+
+    Frame::new()
+        .fill(Color32::from_rgb(24, 27, 34))
+        .stroke(Stroke::new(1.0, Color32::from_rgb(52, 58, 72)))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::symmetric(6, 4))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new("Scenes:")
+                        .size(11.0)
+                        .strong()
+                        .color(Color32::from_gray(200)),
+                );
+                let shift_held = ui.input(|i| i.modifiers.shift);
+                for idx in 0..NUM_SCENE_SLOTS {
+                    let slot_u8 = idx as u8;
+                    let slot_meta = ctx
+                        .persisted
+                        .scenes
+                        .get(idx)
+                        .and_then(|s| s.as_ref())
+                        .map(|s| s.name.clone());
+                    let is_populated = slot_meta.is_some();
+                    let is_active = ctx.persisted.active_scene == Some(slot_u8);
+
+                    let btn_text = match &slot_meta {
+                        Some(name) => {
+                            let short: String = name.chars().take(8).collect();
+                            format!("{}:{short}", idx + 1)
+                        }
+                        None => format!("{}", idx + 1),
+                    };
+
+                    let mut btn = egui::Button::new(
+                        RichText::new(btn_text)
+                            .size(10.5)
+                            .color(if is_active {
+                                Color32::WHITE
+                            } else if is_populated {
+                                Color32::from_rgb(190, 220, 255)
+                            } else {
+                                Color32::from_gray(120)
+                            }),
+                    )
+                    .selected(is_active);
+                    if is_populated && !is_active {
+                        btn = btn.fill(Color32::from_rgb(34, 42, 56));
+                    }
+
+                    let tip = match &slot_meta {
+                        Some(name) => format!(
+                            "Scene {} ({name})\nClick=Recall via diff • Shift+Click=Overwrite • Right-click=Menu",
+                            idx + 1
+                        ),
+                        None => format!(
+                            "Scene {} (Empty)\nShift+Click or Right-click to capture current state",
+                            idx + 1
+                        ),
+                    };
+                    let resp = ui.add(btn).on_hover_text(tip);
+                    if resp.clicked() {
+                        if shift_held {
+                            capture_slot = Some(slot_u8);
+                        } else if is_populated {
+                            recall_slot = Some(slot_u8);
+                        } else {
+                            ctx.set_status(format!(
+                                "Scene {} is empty (Shift-click or right-click to capture)",
+                                idx + 1
+                            ));
+                        }
+                    }
+                    egui::Popup::context_menu(&resp)
+                        .id(resp.id.with("scene_slot_ctx_menu"))
+                        .show(|ui| {
+                            if ui.button("Capture Current").clicked() {
+                                capture_slot = Some(slot_u8);
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(is_populated, egui::Button::new("Recall (Diff)"))
+                                .clicked()
+                            {
+                                recall_slot = Some(slot_u8);
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(is_populated, egui::Button::new("Rename..."))
+                                .clicked()
+                            {
+                                let current_name = slot_meta
+                                    .clone()
+                                    .unwrap_or_else(|| format!("Scene {}", idx + 1));
+                                start_rename = Some((slot_u8, current_name));
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui
+                                .add_enabled(is_populated, egui::Button::new("Clear Slot"))
+                                .clicked()
+                            {
+                                clear_slot = Some(slot_u8);
+                                ui.close();
+                            }
+                        });
+                }
+
+                ui.separator();
+                let trig_lbl = if ctx.persisted.scene_trigger.enabled {
+                    match ctx.persisted.scene_trigger.trigger_kind {
+                        SceneTriggerKind::ProgramChange => "MIDI Trig: PC".to_string(),
+                        SceneTriggerKind::ControlChange(cc) => format!("MIDI Trig: CC{cc}"),
+                    }
+                } else {
+                    "MIDI Trig: Off".to_string()
+                };
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new(trig_lbl).size(10.5))
+                            .selected(ctx.persisted.scene_trigger.enabled),
+                    )
+                    .on_hover_text("Configure incoming MIDI Program Change / CC scene triggering")
+                    .clicked()
+                {
+                    toolbar.show_trigger_popover = !toolbar.show_trigger_popover;
+                }
+            });
+        });
+
+    if let Some(slot) = capture_slot {
+        ctx.persisted.capture_scene(slot, None);
+        ctx.state_replaced = true;
+        ctx.push_action(HostUiAction::CaptureScene(slot));
+        ctx.set_status(format!("Captured Scene {}", slot + 1));
+    }
+    if let Some(slot) = recall_slot {
+        let before = out.sysex_len() + out.channel_len();
+        if let Some(old_state) = ctx.persisted.recall_scene(device, slot, out) {
+            if let Some(session) = ctx.session.as_deref_mut() {
+                session.history.push_undo_checkpoint_forced(old_state);
+            }
+            ctx.state_replaced = true;
+            ctx.unlatch_all();
+            ctx.push_action(HostUiAction::RecallScene(slot));
+            let added = (out.sysex_len() + out.channel_len()).saturating_sub(before);
+            ctx.set_status(format!(
+                "Recalled Scene {} ({added} diff packet(s))",
+                slot + 1
+            ));
+        }
+    }
+    if let Some(slot) = clear_slot {
+        if ctx.persisted.clear_scene(slot) {
+            ctx.state_replaced = true;
+            ctx.push_action(HostUiAction::ClearScene(slot));
+            ctx.set_status(format!("Cleared Scene {}", slot + 1));
+        }
+    }
+    if let Some(rename_req) = start_rename {
+        toolbar.renaming_scene = Some(rename_req);
+    }
+}
+
+fn render_scene_modals<D: SynthDevice>(
+    ui: &mut egui::Ui,
+    ctx: &mut HostUiContext<'_, D>,
+    toolbar: &mut HostToolbarState,
+) {
+    if let Some((slot, mut draft)) = toolbar.renaming_scene.take() {
+        let mut open = true;
+        let mut committed: Option<String> = None;
+        let mut canceled = false;
+
+        egui::Window::new(format!("Rename Scene {}", slot + 1))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ui.ctx(), |ui| {
+                ui.label("Scene name:");
+                let resp = ui.text_edit_singleline(&mut draft);
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    committed = Some(draft.clone());
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Save").clicked() {
+                        committed = Some(draft.clone());
+                    }
+                    if ui.button("Cancel").clicked() {
+                        canceled = true;
+                    }
+                });
+            });
+
+        if let Some(new_name) = committed {
+            if ctx.persisted.rename_scene(slot, new_name.clone()) {
+                ctx.state_replaced = true;
+                ctx.push_action(HostUiAction::RenameScene(slot, new_name.clone()));
+                ctx.set_status(format!("Renamed Scene {} to \"{new_name}\"", slot + 1));
+            }
+        } else if open && !canceled {
+            toolbar.renaming_scene = Some((slot, draft));
+        }
+    }
+
+    if toolbar.show_trigger_popover {
+        let mut open = true;
+        let mut cfg = ctx.persisted.scene_trigger;
+        let mut changed = false;
+
+        egui::Window::new("MIDI Scene Trigger")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ui.ctx(), |ui| {
+                if ui
+                    .checkbox(&mut cfg.enabled, "Enable MIDI Scene Trigger (Slots 1-16)")
+                    .changed()
+                {
+                    changed = true;
+                }
+
+                ui.horizontal(|ui| {
+                    ui.label("Channel:");
+                    let ch_label = match cfg.channel {
+                        None => "Omni".to_string(),
+                        Some(ch) => format!("Ch {}", ch + 1),
+                    };
+                    egui::ComboBox::from_id_salt("scene_trigger_channel")
+                        .selected_text(ch_label)
+                        .width(90.0)
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(cfg.channel.is_none(), "Omni").clicked()
+                                && cfg.channel.is_some()
+                            {
+                                cfg.channel = None;
+                                changed = true;
+                            }
+                            for ch in 0u8..16u8 {
+                                if ui
+                                    .selectable_label(cfg.channel == Some(ch), format!("Ch {}", ch + 1))
+                                    .clicked()
+                                    && cfg.channel != Some(ch)
+                                {
+                                    cfg.channel = Some(ch);
+                                    changed = true;
+                                }
+                            }
+                        });
+                });
+
+                ui.horizontal(|ui| {
+                    ui.label("Message:");
+                    let is_cc = matches!(cfg.trigger_kind, SceneTriggerKind::ControlChange(_));
+                    let kind_lbl = if is_cc {
+                        "Control Change (val 0-15)"
+                    } else {
+                        "Program Change (0-15)"
+                    };
+                    egui::ComboBox::from_id_salt("scene_trigger_kind")
+                        .selected_text(kind_lbl)
+                        .width(175.0)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(!is_cc, "Program Change (0-15)")
+                                .clicked()
+                                && is_cc
+                            {
+                                cfg.trigger_kind = SceneTriggerKind::ProgramChange;
+                                changed = true;
+                            }
+                            if ui
+                                .selectable_label(is_cc, "Control Change (val 0-15)")
+                                .clicked()
+                                && !is_cc
+                            {
+                                cfg.trigger_kind = SceneTriggerKind::ControlChange(102);
+                                changed = true;
+                            }
+                        });
+                });
+
+                if let SceneTriggerKind::ControlChange(ref mut cc) = cfg.trigger_kind {
+                    ui.horizontal(|ui| {
+                        ui.label("CC Number:");
+                        if ui
+                            .add(egui::DragValue::new(cc).range(0..=119).prefix("CC "))
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                    });
+                }
+            });
+
+        if changed {
+            cfg.sanitize();
+            ctx.persisted.scene_trigger = cfg;
+            ctx.state_replaced = true;
+            ctx.push_action(HostUiAction::SetSceneTrigger(cfg));
+            ctx.set_status(if cfg.enabled {
+                "Updated MIDI Scene Trigger configuration"
+            } else {
+                "Disabled MIDI Scene Trigger"
+            });
+        }
+        toolbar.show_trigger_popover = open;
+    }
 }
 
 fn export_setup_mid_now<D: SynthDevice>(
@@ -1514,8 +2095,14 @@ fn render_file_modal<D: SynthDevice>(
                             Ok(mut loaded) => {
                                 loaded.sanitize();
                                 let auto_sync = loaded.auto_sync_on_load;
+                                if let Some(session) = ctx.session.as_deref_mut() {
+                                    session
+                                        .history
+                                        .push_undo_checkpoint_forced(ctx.persisted.device_state.clone());
+                                }
                                 *ctx.persisted = loaded;
                                 ctx.learn.replace_table(ctx.persisted.midi_learn.clone());
+                                ctx.state_replaced = true;
                                 ctx.unlatch_all();
                                 out.clear();
                                 out.set_cooldown_ms(ctx.persisted.sysex_cooldown_ms);
@@ -1849,17 +2436,38 @@ mod tests {
         assert!(written.starts_with(b"MThd"), "exported file must be a valid SMF");
         let _ = fs::remove_file(&tmp_path);
 
-        // Verify toolbar renders cleanly with all new controls
+        // Verify toolbar + expanded Scene strip + MIDI Trigger popover + session state render cleanly
         let egui_ctx = egui::Context::default();
         let mut queue = OutboundQueue::default();
+        let mut session = HostSessionState::new();
+        persisted.capture_scene(0, Some("Lead".to_string()));
+        toolbar.scenes_expanded = true;
+        toolbar.show_trigger_popover = true;
         let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 200.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 400.0))),
             ..Default::default()
         };
         let mut out = egui_ctx.run_ui(input, |ui| {
             egui::Panel::top("test_toolbar").show(ui, |ui| {
-                let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status)
+                    .with_session(&mut session);
                 render_host_toolbar(ui, &device, &mut hctx, &mut queue, &mut toolbar, |_| {});
+            });
+            egui::CentralPanel::default().show(ui, |ui| {
+                let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status)
+                    .with_session(&mut session);
+                let mut v = 64u8;
+                hctx.learnable_slider::<fn(u8) -> String>(
+                    ui,
+                    &device,
+                    DummyParam::AmpType,
+                    &mut v,
+                    0..=127,
+                    0,
+                    None,
+                );
+                let mut on = true;
+                hctx.learnable_toggle(ui, &device, DummyParam::AmpType, &mut on, "EFX", false);
             });
         });
         out.textures_delta.clear();

@@ -5,7 +5,10 @@ use std::fmt;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{MidiMappingTable, SynthDevice, DEFAULT_SYSEX_COOLDOWN_MS};
+use crate::{
+    MidiMappingTable, OutboundQueue, SceneSlot, SceneTriggerConfig, SynthDevice,
+    DEFAULT_SYSEX_COOLDOWN_MS, NUM_SCENE_SLOTS,
+};
 
 fn default_sysex_cooldown_ms() -> u32 {
     DEFAULT_SYSEX_COOLDOWN_MS
@@ -15,8 +18,12 @@ fn default_true() -> bool {
     true
 }
 
+fn default_scenes<S>() -> Vec<Option<SceneSlot<S>>> {
+    (0..NUM_SCENE_SLOTS).map(|_| None).collect()
+}
+
 /// Top-level persisted host state combining device state, pacing configuration,
-/// and MIDI Learn / Context Bank mappings.
+/// MIDI Learn / Context Bank mappings, and 16 diff-recallable scene slots.
 #[derive(Serialize, Deserialize)]
 #[serde(bound(
     serialize = "D::State: Serialize, D::ParamId: Serialize",
@@ -30,6 +37,12 @@ pub struct HostPersistedState<D: SynthDevice> {
     pub midi_learn: MidiMappingTable<D::ParamId>,
     #[serde(default = "default_true")]
     pub auto_sync_on_load: bool,
+    #[serde(default = "default_scenes")]
+    pub scenes: Vec<Option<SceneSlot<D::State>>>,
+    #[serde(default)]
+    pub active_scene: Option<u8>,
+    #[serde(default)]
+    pub scene_trigger: SceneTriggerConfig,
 }
 
 impl<D: SynthDevice> Clone for HostPersistedState<D> {
@@ -39,6 +52,9 @@ impl<D: SynthDevice> Clone for HostPersistedState<D> {
             sysex_cooldown_ms: self.sysex_cooldown_ms,
             midi_learn: self.midi_learn.clone(),
             auto_sync_on_load: self.auto_sync_on_load,
+            scenes: self.scenes.clone(),
+            active_scene: self.active_scene,
+            scene_trigger: self.scene_trigger,
         }
     }
 }
@@ -53,6 +69,9 @@ where
             .field("sysex_cooldown_ms", &self.sysex_cooldown_ms)
             .field("midi_learn", &self.midi_learn)
             .field("auto_sync_on_load", &self.auto_sync_on_load)
+            .field("scenes", &self.scenes)
+            .field("active_scene", &self.active_scene)
+            .field("scene_trigger", &self.scene_trigger)
             .finish()
     }
 }
@@ -66,6 +85,9 @@ where
             && self.sysex_cooldown_ms == other.sysex_cooldown_ms
             && self.midi_learn == other.midi_learn
             && self.auto_sync_on_load == other.auto_sync_on_load
+            && self.scenes == other.scenes
+            && self.active_scene == other.active_scene
+            && self.scene_trigger == other.scene_trigger
     }
 }
 
@@ -77,6 +99,9 @@ impl<D: SynthDevice> HostPersistedState<D> {
             sysex_cooldown_ms: device.default_sysex_cooldown_ms(),
             midi_learn: MidiMappingTable::default(),
             auto_sync_on_load: true,
+            scenes: default_scenes(),
+            active_scene: None,
+            scene_trigger: SceneTriggerConfig::default(),
         }
     }
 
@@ -89,6 +114,91 @@ impl<D: SynthDevice> HostPersistedState<D> {
         if let Some(ch) = &mut self.midi_learn.context_bank_channel {
             *ch &= 0x0F;
         }
+        self.scenes.resize(NUM_SCENE_SLOTS, None);
+        self.scene_trigger.sanitize();
+        if let Some(idx) = self.active_scene {
+            let valid = usize::from(idx) < NUM_SCENE_SLOTS
+                && self.scenes[usize::from(idx)].is_some();
+            if !valid {
+                self.active_scene = None;
+            }
+        }
+    }
+
+    /// Returns a 16-element occupancy bitmask indicating which scene slots are populated.
+    pub fn scene_populated_flags(&self) -> [bool; NUM_SCENE_SLOTS] {
+        std::array::from_fn(|i| self.scenes.get(i).is_some_and(Option::is_some))
+    }
+
+    /// Captures the current `device_state` into scene `slot` (`0..16`).
+    pub fn capture_scene(&mut self, slot: u8, name: Option<String>) {
+        let idx = usize::from(slot);
+        if idx >= NUM_SCENE_SLOTS {
+            return;
+        }
+        if self.scenes.len() < NUM_SCENE_SLOTS {
+            self.scenes.resize(NUM_SCENE_SLOTS, None);
+        }
+        let resolved_name = name.unwrap_or_else(|| {
+            self.scenes[idx]
+                .as_ref()
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| format!("Scene {}", idx + 1))
+        });
+        self.scenes[idx] = Some(SceneSlot {
+            name: resolved_name,
+            state: self.device_state.clone(),
+        });
+        self.active_scene = Some(slot);
+    }
+
+    /// Renames a populated scene `slot` (`0..16`).
+    pub fn rename_scene(&mut self, slot: u8, name: String) -> bool {
+        let idx = usize::from(slot);
+        if let Some(Some(scene)) = self.scenes.get_mut(idx) {
+            let trimmed = name.trim();
+            scene.name = if trimmed.is_empty() {
+                format!("Scene {}", idx + 1)
+            } else {
+                trimmed.to_string()
+            };
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Clears scene `slot` (`0..16`).
+    pub fn clear_scene(&mut self, slot: u8) -> bool {
+        let idx = usize::from(slot);
+        if let Some(entry) = self.scenes.get_mut(idx) {
+            if entry.is_some() {
+                *entry = None;
+                if self.active_scene == Some(slot) {
+                    self.active_scene = None;
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Recalls scene `slot` (`0..16`) using [`SynthDevice::diff_states`], updating
+    /// `device_state` and `active_scene`.
+    ///
+    /// Returns `Some(previous_state)` if `slot` was populated, or `None` if empty.
+    pub fn recall_scene(
+        &mut self,
+        device: &D,
+        slot: u8,
+        out: &mut OutboundQueue,
+    ) -> Option<D::State> {
+        let idx = usize::from(slot);
+        let next_state = self.scenes.get(idx)?.as_ref()?.state.clone();
+        let prev_state = std::mem::replace(&mut self.device_state, next_state);
+        device.diff_states(&prev_state, &self.device_state, out);
+        self.active_scene = Some(slot);
+        Some(prev_state)
     }
 }
 

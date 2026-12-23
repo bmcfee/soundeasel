@@ -20,7 +20,9 @@ use midi_host_core::{
     HostPersistedState, MidiAction, MidiLearnEngine, OutboundPacket, OutboundQueue, SynthDevice,
     MAX_PACKET_LEN,
 };
-use midi_host_ui::{render_host_toolbar, HostToolbarState, HostUiContext, SynthUi};
+use midi_host_ui::{
+    render_host_toolbar, HostSessionState, HostToolbarState, HostUiContext, SynthUi,
+};
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 
 #[cfg(unix)]
@@ -109,9 +111,10 @@ impl<D: SynthDevice> HostEngine<D> {
         }
 
         let was_armed = self.learn.is_armed();
-        let action = self.learn.handle_incoming_midi(
+        let active_scene_before = self.persisted.active_scene;
+        let action = self.learn.handle_incoming_midi_with_scenes(
             &self.device,
-            &mut self.persisted.device_state,
+            &mut self.persisted,
             self.active_tab_id,
             msg,
             &mut self.queue,
@@ -120,7 +123,12 @@ impl<D: SynthDevice> HostEngine<D> {
         match action {
             MidiAction::Consumed => {
                 self.consumed_cc_count += 1;
-                if was_armed && !self.learn.is_armed() {
+                if self.persisted.active_scene != active_scene_before {
+                    if let Some(slot) = self.persisted.active_scene {
+                        self.last_learn_notice =
+                            Some(format!("MIDI recalled Scene {}", slot + 1));
+                    }
+                } else if was_armed && !self.learn.is_armed() {
                     self.persisted.midi_learn = self.learn.table.clone();
                     if msg.len() == 3 {
                         let ch = (msg[0] & 0x0F) + 1;
@@ -152,6 +160,7 @@ struct StandaloneApp<D: SynthDevice, U: SynthUi<D>> {
     device_name: &'static str,
     device_ui: U,
     toolbar: HostToolbarState,
+    session: HostSessionState<D::State>,
     status_text: String,
 
     engine: Arc<Mutex<HostEngine<D>>>,
@@ -213,6 +222,7 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
             device_name,
             device_ui: U::default(),
             toolbar: HostToolbarState::for_device_slug(&slug),
+            session: HostSessionState::new(),
             status_text: "Ready (select a hardware MIDI Out port to begin)".to_string(),
             engine,
             pacer_stop,
@@ -436,7 +446,8 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                     ..
                 } = &mut *guard;
                 let mut host_ctx =
-                    HostUiContext::new(persisted, learn, active_tab, &mut self.status_text);
+                    HostUiContext::new(persisted, learn, active_tab, &mut self.status_text)
+                        .with_session(&mut self.session);
                 render_host_toolbar(
                     ui,
                     device,
@@ -591,6 +602,11 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                 ..
             } = &mut *guard;
             queue.set_cooldown_ms(persisted.sysex_cooldown_ms);
+            if !pending_cmds.is_empty() {
+                self.session
+                    .history
+                    .push_undo_checkpoint(persisted.device_state.clone());
+            }
             for cmd in pending_cmds {
                 device.apply_edit(&mut persisted.device_state, cmd, queue);
             }

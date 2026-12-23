@@ -9,6 +9,7 @@ pub mod learn;
 pub mod packet;
 pub mod persist;
 pub mod queue;
+pub mod scene;
 pub mod smf;
 pub mod syx;
 
@@ -20,5 +21,9 @@ pub use learn::{
 pub use packet::{OutboundPacket, MAX_PACKET_LEN};
 pub use persist::HostPersistedState;
 pub use queue::{OutboundQueue, DEFAULT_SYSEX_COOLDOWN_MS};
+pub use scene::{
+    AbBuffer, SceneSlot, SceneTriggerConfig, SceneTriggerKind, StateHistory,
+    DEFAULT_UNDO_COALESCE_MS, MAX_UNDO_HISTORY, NUM_SCENE_SLOTS,
+};
 pub use smf::{export_device_setup_smf, export_paced_smf, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN};
 pub use syx::{drain_syx_bytes, export_device_sync_syx};

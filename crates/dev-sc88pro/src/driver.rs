@@ -840,6 +840,29 @@ impl SynthDevice for Sc88Pro {
         Some((f32::from(raw.saturating_sub(min_v)) / span).clamp(0.0, 1.0))
     }
 
+    fn default_param_norm(&self, id: &Self::ParamId) -> Option<f32> {
+        static DEFAULT_STATE: std::sync::OnceLock<Sc88ProState> = std::sync::OnceLock::new();
+        let def = DEFAULT_STATE.get_or_init(Sc88ProState::default);
+        self.get_param_norm(def, id)
+    }
+
+    fn is_param_dirty(&self, state: &Self::State, id: &Self::ParamId) -> bool {
+        if let Sc88ProParamId::EfxParam(slot) = *id {
+            if let Some(algo) =
+                catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)
+            {
+                if let Some(param) = algo.parameters.iter().find(|p| p.param_index == slot) {
+                    return state.efx.params[usize::from(slot - 1)] != param.default;
+                }
+            }
+            return false;
+        }
+        match (self.get_param_norm(state, id), self.default_param_norm(id)) {
+            (Some(cur), Some(def)) => (cur - def).abs() > 1e-4,
+            _ => false,
+        }
+    }
+
     fn set_param_norm(
         &self,
         state: &mut Self::State,

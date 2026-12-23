@@ -20,9 +20,12 @@ use std::sync::{Arc, Mutex};
 use egui::RichText;
 use midi_host_core::{
     HostPersistedState, MidiAction, MidiBindingKey, MidiLearnEngine, MidiMappingTable,
-    OutboundPacket, OutboundQueue, SynthDevice, MAX_PACKET_LEN,
+    OutboundPacket, OutboundQueue, SceneTriggerConfig, SynthDevice, MAX_PACKET_LEN,
+    NUM_SCENE_SLOTS,
 };
-use midi_host_ui::{render_host_toolbar, HostToolbarState, HostUiContext, SynthUi};
+use midi_host_ui::{
+    render_host_toolbar, HostSessionState, HostToolbarState, HostUiContext, SynthUi,
+};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
 use nice_plug::params::persist::PersistentField;
@@ -281,6 +284,10 @@ pub struct HostClapParams {
     #[id = "macro_8"]
     pub macro_8: FloatParam,
 
+    /// DAW-automatable scene slot selector (`0 = "Live"`, `1..=16 = Scene 1..16`).
+    #[id = "scene_select"]
+    pub scene_select: IntParam,
+
     /// Persisted JSON blob storing [`HostPersistedState<D>`] inside DAW projects.
     #[persist = "state"]
     pub state_json: TrackedStateJson,
@@ -304,6 +311,25 @@ impl Default for HostClapParams {
             macro_6: make_macro("Macro 6"),
             macro_7: make_macro("Macro 7"),
             macro_8: make_macro("Macro 8"),
+            scene_select: IntParam::new("Scene Select", 0, IntRange::Linear { min: 0, max: 16 })
+                .with_value_to_string(Arc::new(|v| {
+                    if v <= 0 {
+                        "Live".to_string()
+                    } else {
+                        format!("Scene {v}")
+                    }
+                }))
+                .with_string_to_value(Arc::new(|s| {
+                    let trimmed = s.trim();
+                    if trimmed.eq_ignore_ascii_case("live") || trimmed == "0" {
+                        return Some(0);
+                    }
+                    let num_str = trimmed
+                        .strip_prefix("Scene ")
+                        .or_else(|| trimmed.strip_prefix("scene "))
+                        .unwrap_or(trimmed);
+                    num_str.parse::<i32>().ok().filter(|&n| (0..=16).contains(&n))
+                })),
             state_json: TrackedStateJson::default(),
         }
     }
@@ -361,6 +387,11 @@ enum UiToAudio<D: SynthDevice> {
     SyncState(Box<D::State>),
     /// Replace the audio thread's MIDI Learn table (old box returned via `DropOldTable`).
     SyncLearnTable(Box<MidiMappingTable<D::ParamId>>),
+    /// Update stack-allocated MIDI scene trigger config + slot occupancy bitmask (zero RT alloc).
+    SyncSceneMeta {
+        trigger: SceneTriggerConfig,
+        populated: [bool; NUM_SCENE_SLOTS],
+    },
 }
 
 enum AudioToUi<D: SynthDevice> {
@@ -375,6 +406,8 @@ enum AudioToUi<D: SynthDevice> {
     BankTakeoverSnapshot([bool; 8]),
     /// Mirrors an explicit binding's soft-takeover latch state to GUI badges.
     ExplicitLatched { param: D::ParamId, latched: bool },
+    /// Requests the non-RT control side to recall scene `slot` (`0..16`) via `device.diff_states()`.
+    RecallScene(u8),
     /// Heap-allocated device state swapped out of audio thread for safe GUI-thread drop.
     DropOldState(Box<D::State>),
     /// Heap-allocated mapping table swapped out of audio thread for safe GUI-thread drop.
@@ -417,6 +450,9 @@ where
     audio_active_tab: u8,
     sample_rate_hz: f64,
     last_macros: [f32; 8],
+    last_scene_select: i32,
+    audio_scene_trigger: SceneTriggerConfig,
+    audio_scene_populated: [bool; NUM_SCENE_SLOTS],
     audio_applied_host_gen: u64,
     from_gui_rx: rtrb::Consumer<UiToAudio<D>>,
     to_gui_tx: rtrb::Producer<AudioToUi<D>>,
@@ -452,6 +488,9 @@ where
 
         let default_persisted = HostPersistedState::for_device(&device, D::State::default());
         let cooldown = default_persisted.sysex_cooldown_ms;
+        let default_auto_sync = default_persisted.auto_sync_on_load;
+        let default_scene_trigger = default_persisted.scene_trigger;
+        let default_scene_populated = default_persisted.scene_populated_flags();
 
         let mut audio_learn = MidiLearnEngine::new(default_persisted.midi_learn.clone());
         audio_learn.preallocate(AUDIO_LEARN_PREALLOC_CAP);
@@ -478,18 +517,22 @@ where
             persisted: default_persisted.clone(),
             learn: MidiLearnEngine::new(default_persisted.midi_learn),
             toolbar: HostToolbarState::for_device_slug(&slug),
+            session: HostSessionState::new(),
             status_text: "CLAP Ready — route track MIDI output to hardware synth".to_string(),
             last_tab_id: 0,
             last_armed: None,
             last_cooldown_ms: cooldown,
             last_bank_enabled: true,
-            last_auto_sync_on_load: default_persisted.auto_sync_on_load,
+            last_auto_sync_on_load: default_auto_sync,
+            last_scene_trigger: default_scene_trigger,
+            last_scene_populated: default_scene_populated,
             to_audio_tx,
             from_audio_rx,
             open_gui_ctx: None,
         };
 
         let last_macros = params.macro_values();
+        let last_scene_select = params.scene_select.value();
 
         Self {
             device,
@@ -502,6 +545,9 @@ where
             audio_active_tab: 0,
             sample_rate_hz: 44_100.0,
             last_macros,
+            last_scene_select,
+            audio_scene_trigger: SceneTriggerConfig::default(),
+            audio_scene_populated: [false; NUM_SCENE_SLOTS],
             audio_applied_host_gen: 0,
             from_gui_rx,
             to_gui_tx,
@@ -532,6 +578,8 @@ where
         };
         loaded.sanitize();
 
+        self.audio_scene_trigger = loaded.scene_trigger;
+        self.audio_scene_populated = loaded.scene_populated_flags();
         self.audio_state = loaded.device_state;
         self.audio_learn.replace_table(loaded.midi_learn);
         self.audio_learn.preallocate(AUDIO_LEARN_PREALLOC_CAP);
@@ -545,6 +593,7 @@ where
                 .sync_hardware(&self.audio_state, &mut self.audio_queue);
         }
         self.last_macros = self.params.macro_values();
+        self.last_scene_select = self.params.scene_select.value();
         self.repaint_notifier.request_repaint();
         true
     }
@@ -649,6 +698,22 @@ where
                     self.audio_learn.unlatch_all();
                     let _ = self.to_gui_tx.push(AudioToUi::DropOldTable(boxed_table));
                 }
+                UiToAudio::SyncSceneMeta { trigger, populated } => {
+                    self.audio_scene_trigger = trigger;
+                    self.audio_scene_populated = populated;
+                }
+            }
+        }
+
+        // 1b. Forward CLAP `scene_select` automation changes (1..=16) over rtrb with zero RT allocs
+        let cur_scene_select = self.params.scene_select.value();
+        if cur_scene_select != self.last_scene_select {
+            self.last_scene_select = cur_scene_select;
+            if (1..=16).contains(&cur_scene_select) && !self.to_gui_tx.is_full() {
+                let _ = self
+                    .to_gui_tx
+                    .push(AudioToUi::RecallScene((cur_scene_select - 1) as u8));
+                need_repaint = true;
             }
         }
 
@@ -733,6 +798,21 @@ where
             }
 
             match event {
+                NoteEvent::MidiProgramChange {
+                    channel, program, ..
+                } => {
+                    let raw_msg = [0xC0 | (channel & 0x0F), program & 0x7F];
+                    if let Some(slot) = self.audio_scene_trigger.match_incoming_midi(&raw_msg) {
+                        if self.audio_scene_populated[slot] {
+                            if !self.to_gui_tx.is_full() {
+                                let _ = self.to_gui_tx.push(AudioToUi::RecallScene(slot as u8));
+                            }
+                            need_repaint = true;
+                            continue;
+                        }
+                    }
+                    io.send_event(event);
+                }
                 NoteEvent::MidiCC {
                     channel,
                     cc,
@@ -746,6 +826,18 @@ where
                     };
                     let raw_val = (norm_in * 127.0).round() as u8;
                     let raw_msg = [0xB0 | (channel & 0x0F), cc & 0x7F, raw_val];
+                    if !self.audio_learn.is_armed() {
+                        if let Some(slot) = self.audio_scene_trigger.match_incoming_midi(&raw_msg) {
+                            if self.audio_scene_populated[slot] {
+                                if !self.to_gui_tx.is_full() {
+                                    let _ =
+                                        self.to_gui_tx.push(AudioToUi::RecallScene(slot as u8));
+                                }
+                                need_repaint = true;
+                                continue;
+                            }
+                        }
+                    }
                     let armed_before = self.audio_learn.armed_param().cloned();
                     let target_before = if armed_before.is_none() {
                         self.audio_learn.resolve_cc_target(
@@ -885,6 +977,7 @@ where
     pub fn activate_host(&mut self, buffer_config: &BufferConfig) -> bool {
         self.sample_rate_hz = f64::from(buffer_config.sample_rate).max(1.0);
         self.last_macros = self.params.macro_values();
+        self.last_scene_select = self.params.scene_select.value();
         self.restore_state_from_params_if_needed();
         true
     }
@@ -1020,12 +1113,15 @@ where
     persisted: HostPersistedState<D>,
     learn: MidiLearnEngine<D::ParamId>,
     toolbar: HostToolbarState,
+    session: HostSessionState<D::State>,
     status_text: String,
     last_tab_id: u8,
     last_armed: Option<D::ParamId>,
     last_cooldown_ms: u32,
     last_bank_enabled: bool,
     last_auto_sync_on_load: bool,
+    last_scene_trigger: SceneTriggerConfig,
+    last_scene_populated: [bool; NUM_SCENE_SLOTS],
     to_audio_tx: rtrb::Producer<UiToAudio<D>>,
     from_audio_rx: rtrb::Consumer<AudioToUi<D>>,
     open_gui_ctx: Option<GuiContext>,
@@ -1073,8 +1169,12 @@ where
         self.last_cooldown_ms = loaded.sysex_cooldown_ms;
         self.last_bank_enabled = loaded.midi_learn.context_bank_enabled;
         self.last_auto_sync_on_load = auto_sync;
+        self.last_scene_trigger = loaded.scene_trigger;
+        self.last_scene_populated = loaded.scene_populated_flags();
         self.learn.replace_table(loaded.midi_learn.clone());
         self.persisted = loaded;
+        self.session.history.clear();
+        self.session.ab.clear();
         self.status_text = if auto_sync {
             "Restored project patch & queued hardware sync".to_string()
         } else {
@@ -1082,7 +1182,7 @@ where
         };
 
         // If host called state.load() while active (without calling activate()), push
-        // state, learn table, and (when auto_sync_on_load is true) paced reset+sync_hardware.
+        // state, learn table, scene metadata, and (when auto_sync_on_load is true) paced reset+sync_hardware.
         if !already_applied_in_activate {
             self.persist_sync
                 .applied_host_gen
@@ -1094,6 +1194,10 @@ where
             let _ = self.to_audio_tx.push(UiToAudio::SyncState(Box::new(
                 self.persisted.device_state.clone(),
             )));
+            let _ = self.to_audio_tx.push(UiToAudio::SyncSceneMeta {
+                trigger: self.last_scene_trigger,
+                populated: self.last_scene_populated,
+            });
             let mut tbl = self.learn.table.clone();
             if tbl.bindings.capacity() < AUDIO_LEARN_PREALLOC_CAP {
                 tbl.bindings
@@ -1165,6 +1269,33 @@ where
                 AudioToUi::ExplicitLatched { param, latched } => {
                     self.learn.set_explicit_latched(&param, latched);
                 }
+                AudioToUi::RecallScene(slot) => {
+                    let mut diff_q = OutboundQueue::new(0);
+                    if let Some(old_state) =
+                        self.persisted.recall_scene(&self.device, slot, &mut diff_q)
+                    {
+                        self.session.history.push_undo_checkpoint_forced(old_state);
+                        self.learn.unlatch_all();
+                        let pkt_count = diff_q.sysex_len() + diff_q.channel_len();
+                        self.forward_queue_to_audio(&mut diff_q, true);
+                        let _ = self.to_audio_tx.push(UiToAudio::SyncState(Box::new(
+                            self.persisted.device_state.clone(),
+                        )));
+                        let _ = self.to_audio_tx.push(UiToAudio::UnlatchAll);
+                        let scene_name = self
+                            .persisted
+                            .scenes
+                            .get(usize::from(slot))
+                            .and_then(|s| s.as_ref())
+                            .map(|s| s.name.as_str())
+                            .unwrap_or("");
+                        self.status_text = format!(
+                            "Recalled Scene {} ({scene_name}) via automation/MIDI ({pkt_count} diff packet(s))",
+                            slot + 1
+                        );
+                        dirty = true;
+                    }
+                }
                 AudioToUi::DropOldState(old) => {
                     drop(old);
                 }
@@ -1210,6 +1341,7 @@ where
         let mut unlatched_params = Vec::new();
         let mut unlatched_context_bank = false;
         let mut unlatched_all = false;
+        let mut toolbar_state_replaced = false;
 
         // Top toolbar reusing midi_host_ui::render_host_toolbar (no standalone port pickers)
         egui::Panel::top("clap_host_toolbar").show(ui, |ui| {
@@ -1218,7 +1350,8 @@ where
                 &mut self.learn,
                 tab_before,
                 &mut self.status_text,
-            );
+            )
+            .with_session(&mut self.session);
             render_host_toolbar(
                 ui,
                 &self.device,
@@ -1237,6 +1370,7 @@ where
             unlatched_params.extend(host_ctx.unlatched_params);
             unlatched_context_bank |= host_ctx.unlatched_context_bank;
             unlatched_all |= host_ctx.unlatched_all;
+            toolbar_state_replaced |= host_ctx.state_replaced;
         });
 
         // Bottom status bar
@@ -1283,6 +1417,11 @@ where
         // Apply UI edit commands locally and emit outbound MIDI packets over SPSC
         // (ordered_channel = true ensures UI CCs wait for preceding UI SysEx mode changes)
         let had_cmds = !pending_cmds.is_empty();
+        if had_cmds {
+            self.session
+                .history
+                .push_undo_checkpoint(self.persisted.device_state.clone());
+        }
         for cmd in pending_cmds {
             self.device
                 .apply_edit(&mut self.persisted.device_state, cmd, &mut cmd_out_queue);
@@ -1386,8 +1525,27 @@ where
             state_dirty = true;
         }
 
+        // Sync scene trigger config + occupancy mask to audio thread (zero RT alloc)
+        let scene_populated_now = self.persisted.scene_populated_flags();
+        if self.persisted.scene_trigger != self.last_scene_trigger
+            || scene_populated_now != self.last_scene_populated
+        {
+            if self
+                .to_audio_tx
+                .push(UiToAudio::SyncSceneMeta {
+                    trigger: self.persisted.scene_trigger,
+                    populated: scene_populated_now,
+                })
+                .is_ok()
+            {
+                self.last_scene_trigger = self.persisted.scene_trigger;
+                self.last_scene_populated = scene_populated_now;
+                state_dirty = true;
+            }
+        }
+
         // Sync full state snapshot & mirror exact soft-takeover unlatches to the audio thread
-        if had_cmds || had_toolbar_out || unlatched_all {
+        if had_cmds || had_toolbar_out || unlatched_all || toolbar_state_replaced {
             let _ = self.to_audio_tx.push(UiToAudio::SyncState(Box::new(
                 self.persisted.device_state.clone(),
             )));
@@ -1504,11 +1662,15 @@ mod tests {
         }
 
         fn sync_diff(&self, state: &Self::State, out: &mut OutboundQueue) {
-            for (i, &v) in state.vals.iter().enumerate() {
-                if v != 0 {
+            self.diff_states(&TestState::default(), state, out);
+        }
+
+        fn diff_states(&self, from: &Self::State, to: &Self::State, out: &mut OutboundQueue) {
+            for i in 0..4 {
+                if to.vals[i] != from.vals[i] {
                     out.push(OutboundPacket::sysex(
                         0,
-                        &[0xF0, 0x41, 0x10, i as u8, v, 0xF7],
+                        &[0xF0, 0x41, 0x10, i as u8, to.vals[i], 0xF7],
                         Some([0, 0, 0, i as u8]),
                     ));
                 }
@@ -1779,5 +1941,90 @@ mod tests {
                 param: TestParam::P(2),
             }) if key == MidiBindingKey::channel_cc(2, 74)
         ));
+    }
+
+    #[test]
+    fn scene_select_automation_forwards_over_rtrb_and_diffs_state() {
+        let mut plugin = MidiHostClap::<TestDevice, DummyUi>::default();
+        plugin.sample_rate_hz = 48_000.0;
+
+        let mut editor = plugin.initial_editor.take().unwrap();
+        // Start with [10, 20, 30, 40], capture Scene 1 (slot 0)
+        editor.persisted.device_state.vals = [10, 20, 30, 40];
+        editor
+            .persisted
+            .capture_scene(0, Some("Intro".to_string()));
+        // Change only param 2 -> 99, capture Scene 2 (slot 1)
+        editor.persisted.device_state.vals[2] = 99;
+        editor
+            .persisted
+            .capture_scene(1, Some("Chorus".to_string()));
+        editor.persisted.scene_trigger = SceneTriggerConfig {
+            enabled: true,
+            channel: Some(0),
+            trigger_kind: midi_host_core::SceneTriggerKind::ProgramChange,
+        };
+        editor
+            .to_audio_tx
+            .push(UiToAudio::SyncState(Box::new(
+                editor.persisted.device_state.clone(),
+            )))
+            .unwrap();
+        editor
+            .to_audio_tx
+            .push(UiToAudio::SyncSceneMeta {
+                trigger: editor.persisted.scene_trigger,
+                populated: editor.persisted.scene_populated_flags(),
+            })
+            .unwrap();
+
+        // Sync initial state onto audio thread
+        let mut io0 = TestEventIo::new(Vec::new());
+        plugin.process_rt_step(256, &mut io0);
+        assert!(io0.emitted.is_empty());
+
+        // Automate `scene_select` to 1 (Scene 1 -> slot 0): 1 / 16 normalized
+        unsafe {
+            plugin
+                .params
+                .scene_select
+                ._internal_set_normalized_value(1.0 / 16.0);
+        }
+        assert_eq!(plugin.params.scene_select.value(), 1);
+        assert_eq!(plugin.params.scene_select.to_string(), "Scene 1");
+
+        // Audio thread forwards RecallScene(0) over rtrb with zero allocations
+        let mut io1 = TestEventIo::new(Vec::new());
+        plugin.process_rt_step(256, &mut io1);
+
+        // Control side drains RecallScene(0) -> calls diff_states -> queues ONLY param 2 = 30
+        assert!(editor.drain_audio_notifications());
+        assert_eq!(editor.persisted.device_state.vals, [10, 20, 30, 40]);
+        assert_eq!(editor.persisted.active_scene, Some(0));
+
+        // Next audio block emits the single diff SysEx packet and adopts new audio_state
+        let mut io2 = TestEventIo::new(Vec::new());
+        plugin.process_rt_step(256, &mut io2);
+        assert_eq!(io2.emitted.len(), 1);
+        match io2.emitted[0] {
+            NoteEvent::MidiSysEx { message, .. } => {
+                assert_eq!(message.as_slice(), &[0xF0, 0x41, 0x10, 2, 30, 0xF7]);
+            }
+            ref other => panic!("expected diff SysEx for param 2, got {other:?}"),
+        }
+        assert_eq!(plugin.audio_state.vals, [10, 20, 30, 40]);
+
+        // Also test incoming MIDI Program Change 1 on Ch 0 triggering Scene 2 (slot 1)
+        let mut io3 = TestEventIo::new(vec![NoteEvent::MidiProgramChange {
+            timing: 4,
+            channel: 0,
+            program: 1,
+        }]);
+        plugin.process_rt_step(256, &mut io3);
+        // Consumed (not passed through raw)
+        assert!(io3.emitted.is_empty());
+        assert!(editor.drain_audio_notifications());
+        assert_eq!(editor.persisted.device_state.vals, [10, 20, 99, 40]);
+        assert_eq!(editor.persisted.active_scene, Some(1));
     }
 }

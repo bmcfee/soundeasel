@@ -53,6 +53,22 @@ pub trait SynthDevice: Send + Sync + 'static {
     /// Reads the normalized `[0.0, 1.0]` value of `id` from `state`.
     fn get_param_norm(&self, state: &Self::State, id: &Self::ParamId) -> Option<f32>;
 
+    /// Reads the normalized `[0.0, 1.0]` factory default value of `id`.
+    ///
+    /// Defaults to reading `id` from `Self::State::default()`.
+    fn default_param_norm(&self, id: &Self::ParamId) -> Option<f32> {
+        self.get_param_norm(&Self::State::default(), id)
+    }
+
+    /// Returns `true` when `id` in `state` differs from its factory default by
+    /// more than `1e-4`.
+    fn is_param_dirty(&self, state: &Self::State, id: &Self::ParamId) -> bool {
+        match (self.get_param_norm(state, id), self.default_param_norm(id)) {
+            (Some(cur), Some(def)) => (cur - def).abs() > 1e-4,
+            _ => false,
+        }
+    }
+
     /// Updates `id` in `state` from a normalized `[0.0, 1.0]` value and
     /// enqueues the corresponding MIDI message(s) into `out`.
     fn set_param_norm(

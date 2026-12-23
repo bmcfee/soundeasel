@@ -6,7 +6,7 @@ use std::hash::Hash;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{OutboundQueue, SynthDevice};
+use crate::{HostPersistedState, OutboundQueue, SynthDevice};
 
 /// Default 8-knob Context Bank CC numbers (Launchkey Mini MK3 Custom Pot Mode).
 pub const DEFAULT_CONTEXT_BANK_CCS: [u8; 8] = [21, 22, 23, 24, 25, 26, 27, 28];
@@ -457,6 +457,41 @@ impl<P: Clone + Eq + Hash> MidiLearnEngine<P> {
         }
 
         None
+    }
+
+    /// Processes a raw incoming MIDI message with optional scene-trigger recall
+    /// via `persisted.scene_trigger` before delegating to [`Self::handle_incoming_midi`].
+    ///
+    /// When `persisted.scene_trigger` is enabled, MIDI Learn is not armed, and
+    /// `raw_msg` matches a populated scene slot (`0..16`), recalls that scene via
+    /// [`SynthDevice::diff_states`], unlatches soft takeover, and returns
+    /// [`MidiAction::Consumed`].
+    pub fn handle_incoming_midi_with_scenes<D>(
+        &mut self,
+        device: &D,
+        persisted: &mut HostPersistedState<D>,
+        active_tab_id: u8,
+        raw_msg: &[u8],
+        out: &mut OutboundQueue,
+    ) -> MidiAction
+    where
+        D: SynthDevice<ParamId = P>,
+    {
+        if !self.is_armed() {
+            if let Some(slot) = persisted.scene_trigger.match_incoming_midi(raw_msg) {
+                if persisted.recall_scene(device, slot as u8, out).is_some() {
+                    self.unlatch_all();
+                    return MidiAction::Consumed;
+                }
+            }
+        }
+        self.handle_incoming_midi(
+            device,
+            &mut persisted.device_state,
+            active_tab_id,
+            raw_msg,
+            out,
+        )
     }
 
     /// Processes a raw incoming MIDI message:
