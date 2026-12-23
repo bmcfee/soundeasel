@@ -1907,8 +1907,17 @@ where
         self.persisted = loaded;
         self.session.history.clear();
         self.session.ab.clear();
+        if already_applied_in_activate {
+            // Preserve any closed-GUI Macro/MIDI Learn edits or scene recalls that
+            // updated `shared_scenes` between `activate()` and first editor open.
+            if let Ok(guard) = self.shared_scenes.lock() {
+                self.persisted.device_state = guard.live_state.clone();
+                self.persisted.active_scene = guard.active_scene;
+            }
+        } else {
+            self.sync_shared_scenes();
+        }
         self.sync_routing_atomics();
-        self.sync_shared_scenes();
         self.seen_worker_recall_gen = self
             .persist_sync
             .worker_recall_gen

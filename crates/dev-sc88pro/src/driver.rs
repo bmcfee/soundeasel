@@ -610,7 +610,8 @@ impl Sc88Pro {
             ));
         }
         if p.midi_channel < 16 {
-            if p.portamento_on != fp.portamento_on {
+            let ch_changed = p.midi_channel != fp.midi_channel;
+            if p.portamento_on != fp.portamento_on || (ch_changed && p.portamento_on) {
                 out.push_ordered(encode_cc(
                     to.port,
                     p.midi_channel,
@@ -618,7 +619,7 @@ impl Sc88Pro {
                     if p.portamento_on { 127 } else { 0 },
                 ));
             }
-            if p.portamento_time != fp.portamento_time {
+            if p.portamento_time != fp.portamento_time || (ch_changed && p.portamento_time > 0) {
                 out.push_ordered(encode_cc(to.port, p.midi_channel, 5, p.portamento_time));
             }
         }
@@ -880,19 +881,25 @@ impl SynthDevice for Sc88Pro {
         let mut raw = min_v + (clamped_norm * f32::from(max_v - min_v)).round() as u8;
 
         // Snap sparse discrete EFX toggles/enums (e.g. Rotary Speed 0x00 / 0x7F)
-        // to valid manual byte values instead of emitting undefined intermediate bytes.
+        // to valid manual byte values using a fixed stack buffer (zero RT heap allocation).
         if let Sc88ProParamId::EfxParam(slot) = *id {
             if let Some(algo) = catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb) {
                 if let Some(param) = algo.parameters.iter().find(|p| p.param_index == slot) {
                     if let Some(labels) = &param.enum_labels {
-                        let mut valid: Vec<u8> = labels
-                            .keys()
-                            .filter_map(|k| k.parse::<u8>().ok())
-                            .collect();
-                        valid.sort_unstable();
-                        if !valid.is_empty() && valid.len() < usize::from(max_v - min_v) + 1 {
-                            let idx = ((clamped_norm * (valid.len() - 1) as f32).round() as usize)
-                                .min(valid.len() - 1);
+                        let mut valid = [0u8; 128];
+                        let mut count = 0usize;
+                        for k in labels.keys() {
+                            if let Ok(v) = k.parse::<u8>() {
+                                if count < valid.len() {
+                                    valid[count] = v;
+                                    count += 1;
+                                }
+                            }
+                        }
+                        if count > 0 && count < usize::from(max_v - min_v) + 1 {
+                            valid[..count].sort_unstable();
+                            let idx = ((clamped_norm * (count - 1) as f32).round() as usize)
+                                .min(count - 1);
                             raw = valid[idx];
                         }
                     }
