@@ -1534,11 +1534,11 @@ pub fn render_host_toolbar<D: SynthDevice>(
             .on_hover_text("Transmit all non-default global, EFX, and per-part parameters to hardware")
             .clicked()
         {
-            let before = out.sysex_len() + out.channel_len();
+            out.clear();
             device.sync_scope(&ctx.persisted.device_state, SyncScope::Full, out);
             ctx.clear_queue_requested = true;
             ctx.push_action(HostUiAction::SyncScope(SyncScope::Full));
-            let added = (out.sysex_len() + out.channel_len()).saturating_sub(before);
+            let added = out.sysex_len() + out.channel_len();
             if added == 0 {
                 ctx.set_status("Hardware already matches default state (0 diff packets)");
             } else {

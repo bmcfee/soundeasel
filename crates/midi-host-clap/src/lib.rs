@@ -533,16 +533,66 @@ impl<S: Default> SharedScenes<S> {
 /// triggers even when the CLAP editor window is closed.
 struct SceneWorkerParts<D: SynthDevice> {
     device: D,
+    params: Arc<HostClapParams>,
     shared_scenes: Arc<Mutex<SharedScenes<D::State>>>,
     persist_sync: Arc<SharedPersistSync>,
     repaint_notifier: RepaintNotifier,
+    stop: Arc<AtomicBool>,
     scene_req_rx: rtrb::Consumer<u8>,
+    worker_param_rx: rtrb::Consumer<(D::ParamId, f32)>,
+    worker_drop_rx: rtrb::Consumer<Box<D::State>>,
     worker_to_audio_tx: rtrb::Producer<UiToAudio<D>>,
 }
 
 impl<D: SynthDevice> SceneWorkerParts<D> {
+    fn drain_returned_boxes(&mut self) -> bool {
+        let mut dropped = false;
+        while let Ok(old_state) = self.worker_drop_rx.pop() {
+            drop(old_state);
+            dropped = true;
+        }
+        dropped
+    }
+
+    fn push_to_audio(&mut self, msg: UiToAudio<D>) -> bool {
+        let mut pending = msg;
+        loop {
+            self.drain_returned_boxes();
+            match self.worker_to_audio_tx.push(pending) {
+                Ok(()) => return true,
+                Err(rtrb::PushError::Full(returned)) => {
+                    if self.stop.load(Ordering::Acquire) {
+                        return false;
+                    }
+                    pending = returned;
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+    }
+
     fn drain_once(&mut self) -> bool {
-        let mut handled_any = false;
+        let mut handled_any = self.drain_returned_boxes();
+
+        // Apply any RT Macro automation / MIDI Learn parameter updates onto
+        // `shared_scenes.live_state` BEFORE diffing any pending scene recalls.
+        let mut discard_q = OutboundQueue::new(0);
+        let mut param_updates: Vec<(D::ParamId, f32)> = Vec::new();
+        while let Ok(upd) = self.worker_param_rx.pop() {
+            param_updates.push(upd);
+        }
+        if !param_updates.is_empty() {
+            if let Ok(mut guard) = self.shared_scenes.lock() {
+                for (param, norm) in param_updates {
+                    self.device
+                        .set_param_norm(&mut guard.live_state, &param, norm, &mut discard_q);
+                    discard_q.clear();
+                }
+                guard.active_scene = None;
+            }
+            handled_any = true;
+        }
+
         while let Ok(slot) = self.scene_req_rx.pop() {
             let recalled = {
                 let Ok(mut guard) = self.shared_scenes.lock() else {
@@ -554,13 +604,14 @@ impl<D: SynthDevice> SceneWorkerParts<D> {
                 };
                 let next_state = scene.state.clone();
                 let scene_name = scene.name.clone();
+                let scenes_snapshot = guard.scenes.clone();
                 let old_state = std::mem::replace(&mut guard.live_state, next_state.clone());
                 guard.active_scene = Some(slot);
                 guard.last_recalled_name = scene_name;
-                Some((old_state, next_state))
+                Some((old_state, next_state, scenes_snapshot))
             };
 
-            if let Some((old_state, next_state)) = recalled {
+            if let Some((old_state, next_state, scenes_snapshot)) = recalled {
                 let mut diff_q = OutboundQueue::new(0);
                 self.device.diff_states(&old_state, &next_state, &mut diff_q);
                 let ordered_pkts = diff_q.drain_all_ordered();
@@ -577,23 +628,44 @@ impl<D: SynthDevice> SceneWorkerParts<D> {
                 self.persist_sync.store_active_part_channel(active_ch);
                 self.persist_sync.store_stem_gate(gate);
 
+                let mut sent_all = true;
                 for pkt in ordered_pkts {
                     let min_post = pkt.post_delay_us.div_ceil(1_000);
-                    let _ = self.worker_to_audio_tx.push(UiToAudio::Outbound {
+                    if !self.push_to_audio(UiToAudio::Outbound {
                         packet: pkt,
                         ordered: !pkt.is_sysex,
                         min_post_cooldown_ms: min_post,
-                    });
+                    }) {
+                        sent_all = false;
+                        break;
+                    }
                 }
-                let _ = self
-                    .worker_to_audio_tx
-                    .push(UiToAudio::SyncState(Box::new(next_state)));
-                let _ = self.worker_to_audio_tx.push(UiToAudio::UnlatchAll);
+                if sent_all {
+                    let pushed_state =
+                        self.push_to_audio(UiToAudio::SyncState(Box::new(next_state.clone())));
+                    let _ = self.push_to_audio(UiToAudio::UnlatchAll);
 
-                self.persist_sync
-                    .worker_recall_gen
-                    .fetch_add(1, Ordering::Release);
-                self.repaint_notifier.request_repaint();
+                    // Mirror recalled state into `params.state_json` so DAW project saves
+                    // while the editor is closed preserve one-shot MIDI PC/CC scene recalls.
+                    let existing_json = self.params.state_json.read_clone();
+                    let mut persisted = serde_json::from_str::<HostPersistedState<D>>(&existing_json)
+                        .unwrap_or_else(|_| {
+                            HostPersistedState::for_device(&self.device, next_state.clone())
+                        });
+                    persisted.device_state = next_state;
+                    persisted.active_scene = Some(slot);
+                    persisted.scenes = scenes_snapshot;
+                    if let Ok(json) = serde_json::to_string(&persisted) {
+                        self.params.state_json.write_from_ui(json);
+                    }
+
+                    if pushed_state {
+                        self.persist_sync
+                            .worker_recall_gen
+                            .fetch_add(1, Ordering::Release);
+                        self.repaint_notifier.request_repaint();
+                    }
+                }
                 handled_any = true;
             }
         }
@@ -770,6 +842,8 @@ where
     from_worker_rx: rtrb::Consumer<UiToAudio<D>>,
     to_gui_tx: rtrb::Producer<AudioToUi<D>>,
     scene_req_tx: rtrb::Producer<u8>,
+    worker_param_tx: rtrb::Producer<(D::ParamId, f32)>,
+    worker_drop_tx: rtrb::Producer<Box<D::State>>,
 
     // Non-RT background scene worker (lazily spawned in activate_host(), joined in Drop)
     shared_scenes: Arc<Mutex<SharedScenes<D::State>>>,
@@ -823,6 +897,9 @@ where
         let (worker_to_audio_tx, from_worker_rx) = rtrb::RingBuffer::new(UI_TO_AUDIO_CAPACITY);
         let (to_gui_tx, from_audio_rx) = rtrb::RingBuffer::new(AUDIO_TO_UI_CAPACITY);
         let (scene_req_tx, scene_req_rx) = rtrb::RingBuffer::new(64);
+        let (worker_param_tx, worker_param_rx) = rtrb::RingBuffer::new(256);
+        let (worker_drop_tx, worker_drop_rx) = rtrb::RingBuffer::new(64);
+        let worker_stop = Arc::new(AtomicBool::new(false));
 
         let default_persisted = HostPersistedState::for_device(&device, D::State::default());
         let cooldown = default_persisted.sysex_cooldown_ms;
@@ -840,10 +917,14 @@ where
         )));
         let worker_parts = SceneWorkerParts {
             device: D::default(),
+            params: Arc::clone(&params),
             shared_scenes: Arc::clone(&shared_scenes),
             persist_sync: Arc::clone(&persist_sync),
             repaint_notifier: repaint_notifier.clone(),
+            stop: Arc::clone(&worker_stop),
             scene_req_rx,
+            worker_param_rx,
+            worker_drop_rx,
             worker_to_audio_tx,
         };
 
@@ -915,9 +996,11 @@ where
             from_worker_rx,
             to_gui_tx,
             scene_req_tx,
+            worker_param_tx,
+            worker_drop_tx,
             shared_scenes,
             worker_parts: Some(worker_parts),
-            worker_stop: Arc::new(AtomicBool::new(false)),
+            worker_stop,
             worker_thread: None,
             worker_handle: None,
             initial_editor: Some(editor_app),
@@ -1057,8 +1140,10 @@ where
         }
 
         // 1. Drain lock-free UI -> Audio AND Scene-Worker -> Audio SPSC ring buffers.
-        //    Never pop a heap-carrying swap message unless `to_gui_tx` has room to return
-        //    the old Box back to the GUI thread (zero RT `free()`).
+        //    Never pop a heap-carrying swap message unless the corresponding non-RT return
+        //    ring has room to drop the old Box off the audio thread (zero RT `free()`).
+        //    `from_worker_rx` returns old Boxes to `worker_drop_tx` so closed-GUI scene
+        //    recalls never stall when `to_gui_tx` fills up.
         for ring_idx in 0..2 {
             loop {
                 let rx = if ring_idx == 0 {
@@ -1069,11 +1154,18 @@ where
                 let Ok(peeked) = rx.peek() else {
                     break;
                 };
-                let needs_return_slot = matches!(
-                    peeked,
-                    UiToAudio::SyncState(_) | UiToAudio::SyncLearnTable(_)
-                );
-                if needs_return_slot && self.to_gui_tx.is_full() {
+                let return_full = match peeked {
+                    UiToAudio::SyncState(_) => {
+                        if ring_idx == 0 {
+                            self.to_gui_tx.is_full()
+                        } else {
+                            self.worker_drop_tx.is_full()
+                        }
+                    }
+                    UiToAudio::SyncLearnTable(_) => self.to_gui_tx.is_full(),
+                    _ => false,
+                };
+                if return_full {
                     break;
                 }
                 let Ok(msg) = rx.pop() else {
@@ -1134,9 +1226,17 @@ where
                     }
                     UiToAudio::SyncState(mut boxed_state) => {
                         std::mem::swap(&mut self.audio_state, &mut *boxed_state);
-                        // Guaranteed slot available from check above -> old Box dropped on GUI thread
-                        let _ = self.to_gui_tx.push(AudioToUi::DropOldState(boxed_state));
-                        self.audio_applied_host_gen = self.params.state_json.host_load_gen();
+                        if ring_idx == 0 {
+                            // Guaranteed slot available from check above -> old Box dropped on GUI thread
+                            let _ = self.to_gui_tx.push(AudioToUi::DropOldState(boxed_state));
+                            self.audio_applied_host_gen = self.params.state_json.host_load_gen();
+                        } else {
+                            // Guaranteed slot available from check above -> old Box dropped on worker thread
+                            let _ = self.worker_drop_tx.push(boxed_state);
+                            if let Some(t) = &self.worker_thread {
+                                t.unpark();
+                            }
+                        }
                     }
                     UiToAudio::SyncLearnTable(mut boxed_table) => {
                         std::mem::swap(&mut self.audio_learn.table, &mut *boxed_table);
@@ -1229,6 +1329,13 @@ where
                             self.audio_active_tab,
                             &param_id,
                         );
+                        if !self.worker_param_tx.is_full() {
+                            if self.worker_param_tx.push((param_id.clone(), norm)).is_ok() {
+                                if let Some(t) = &self.worker_thread {
+                                    t.unpark();
+                                }
+                            }
+                        }
                         if !self.to_gui_tx.is_full() {
                             let _ = self.to_gui_tx.push(AudioToUi::ParamNormChanged {
                                 param: param_id,
@@ -1379,6 +1486,17 @@ where
                                     .get_param_norm(&self.audio_state, &target_param);
                                 if norm_after != norm_before {
                                     if let Some(norm) = norm_after {
+                                        if !self.worker_param_tx.is_full() {
+                                            if self
+                                                .worker_param_tx
+                                                .push((target_param.clone(), norm))
+                                                .is_ok()
+                                            {
+                                                if let Some(t) = &self.worker_thread {
+                                                    t.unpark();
+                                                }
+                                            }
+                                        }
                                         if !self.to_gui_tx.is_full() {
                                             let _ =
                                                 self.to_gui_tx.push(AudioToUi::ParamNormChanged {
@@ -1791,6 +1909,10 @@ where
         self.session.ab.clear();
         self.sync_routing_atomics();
         self.sync_shared_scenes();
+        self.seen_worker_recall_gen = self
+            .persist_sync
+            .worker_recall_gen
+            .load(Ordering::Acquire);
         self.status_text = if auto_sync {
             "Restored project patch & queued hardware sync".to_string()
         } else {
@@ -1847,6 +1969,7 @@ where
 
     fn drain_audio_notifications(&mut self) -> bool {
         let mut dirty = false;
+        let mut param_changed = false;
         let mut discard_queue = OutboundQueue::new(0);
 
         while let Ok(msg) = self.from_audio_rx.pop() {
@@ -1859,6 +1982,8 @@ where
                         &mut discard_queue,
                     );
                     discard_queue.clear();
+                    self.persisted.active_scene = None;
+                    param_changed = true;
                     dirty = true;
                 }
                 AudioToUi::LearnBound { key, param } => {
@@ -1887,6 +2012,11 @@ where
                     drop(old);
                 }
             }
+        }
+
+        if param_changed {
+            self.sync_routing_atomics();
+            self.sync_shared_scenes();
         }
 
         dirty
@@ -2758,5 +2888,110 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn closed_gui_scene_recall_survives_full_gui_ring_macro_edits_and_persists_state() {
+        let mut plugin = MidiHostClap::<TestDevice, DummyUi>::default();
+        plugin.sample_rate_hz = 48_000.0;
+
+        let mut editor = plugin.initial_editor.take().unwrap();
+        editor.persisted.device_state.vals = [10, 20, 30, 40];
+        editor.persisted.capture_scene(0, Some("Verse".to_string()));
+        editor.persisted.device_state.vals = [10, 20, 99, 40];
+        editor
+            .persisted
+            .capture_scene(1, Some("Chorus".to_string()));
+        editor.sync_shared_scenes();
+        editor.persist_state_to_params();
+        editor
+            .to_audio_tx
+            .push(UiToAudio::SyncState(Box::new(
+                editor.persisted.device_state.clone(),
+            )))
+            .unwrap();
+
+        let mut io0 = TestEventIo::new(Vec::new());
+        plugin.process_rt_step(256, &mut io0);
+        // Drain DropOldState from initial sync, then deliberately fill `to_gui_tx` to capacity
+        // to simulate a closed CLAP editor window that never drains `from_audio_rx`.
+        let _ = editor.drain_audio_notifications();
+        while !plugin.to_gui_tx.is_full() {
+            plugin
+                .to_gui_tx
+                .push(AudioToUi::BankTakeoverSnapshot([false; 8]))
+                .unwrap();
+        }
+        assert!(plugin.to_gui_tx.is_full());
+
+        // 1. With GUI closed & `to_gui_tx` FULL, automate Macro 1 -> 1.0 (param 0 = 127)
+        unsafe {
+            plugin.params.macro_1._internal_set_normalized_value(1.0);
+        }
+        let mut io1 = TestEventIo::new(Vec::new());
+        plugin.process_rt_step(256, &mut io1);
+        assert_eq!(plugin.audio_state.vals[0], 127);
+
+        // 2. Automate `scene_select` -> Scene 1 (slot 0: [10, 20, 30, 40]) while `to_gui_tx` is STILL FULL!
+        unsafe {
+            plugin
+                .params
+                .scene_select
+                ._internal_set_normalized_value(1.0 / 16.0);
+        }
+        let mut io2 = TestEventIo::new(Vec::new());
+        plugin.process_rt_step(256, &mut io2);
+        assert!(plugin.drain_scene_worker_once());
+
+        // Next RT blocks (100 ms total @ 48 kHz to clear 30 ms SysEx pacing after Macro 1)
+        // MUST apply worker SyncState (returning old Box to `worker_drop_tx`, NOT `to_gui_tx`)
+        // and emit diffs for BOTH param 0 (127 -> 10) AND param 2 (99 -> 30)!
+        let mut io3 = TestEventIo::new(Vec::new());
+        plugin.process_rt_step(4800, &mut io3);
+        assert_eq!(plugin.audio_state.vals, [10, 20, 30, 40]);
+        let sysex_payloads: Vec<Vec<u8>> = io3
+            .emitted
+            .iter()
+            .filter_map(|ev| match ev {
+                NoteEvent::MidiSysEx { message, .. } => Some(message.as_slice().to_vec()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            sysex_payloads.contains(&vec![0xF0, 0x41, 0x10, 0, 10, 0xF7]),
+            "worker must diff against macro-updated live_state and restore param 0 -> 10: {sysex_payloads:?}"
+        );
+        assert!(
+            sysex_payloads.contains(&vec![0xF0, 0x41, 0x10, 2, 30, 0xF7]),
+            "worker must restore param 2 -> 30: {sysex_payloads:?}"
+        );
+
+        // Worker drains its returned Box cleanly
+        assert!(plugin.drain_scene_worker_once());
+
+        // 3. `params.state_json` was updated for DAW project saves without bumping `host_load_gen`
+        assert_eq!(plugin.params.state_json.host_load_gen(), 0);
+        let saved: HostPersistedState<TestDevice> =
+            serde_json::from_str(&plugin.params.state_json.read_clone()).unwrap();
+        assert_eq!(saved.device_state.vals, [10, 20, 30, 40]);
+        assert_eq!(saved.active_scene, Some(0));
+
+        // 4. If host now calls `state.load()` (preset switch), GUI reload must NOT be
+        //    clobbered by the earlier `worker_recall_gen` when `sync_from_scene_worker()` runs.
+        let mut host_preset = HostPersistedState::for_device(
+            &TestDevice,
+            TestState {
+                vals: [77, 88, 0, 0],
+            },
+        );
+        host_preset.auto_sync_on_load = false;
+        plugin
+            .params
+            .state_json
+            .set(serde_json::to_string(&host_preset).unwrap());
+
+        editor.reload_if_host_restored();
+        assert!(!editor.sync_from_scene_worker());
+        assert_eq!(editor.persisted.device_state.vals, [77, 88, 0, 0]);
     }
 }
