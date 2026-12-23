@@ -142,11 +142,14 @@ impl Sc88ProUi {
                 (1u8, "Drum Map 1"),
                 (2u8, "Drum Map 2"),
             ] {
-                if ui.selectable_label(rhythm_map == rm, lbl).clicked() {
+                if ui.selectable_label(rhythm_map == rm, lbl).clicked() && rhythm_map != rm {
                     ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                         id: Sc88ProParamId::PartRhythmMap(part_idx),
                         value: rm,
                     });
+                    if rm == 0 {
+                        self.focus_browser_on_part(state, part_idx);
+                    }
                 }
             }
 
@@ -427,6 +430,12 @@ impl Sc88ProUi {
                             if let Some(cap) = list
                                 .iter()
                                 .find(|t| t.map == cur_map && t.bank_msb == 0)
+                                .or_else(|| list.iter().find(|t| t.map == cur_map && t.bank_msb == 127))
+                                .or_else(|| {
+                                    list.iter()
+                                        .find(|t| t.map == ToneMap::Sc88Pro && t.bank_msb == 0)
+                                })
+                                .or_else(|| list.iter().find(|t| t.bank_msb == 127))
                                 .or_else(|| list.first())
                             {
                                 assign_tone(ctx, part_idx, cap);
@@ -453,21 +462,27 @@ impl Sc88ProUi {
         let is_cm64 = self.selected_family == "CM-64";
 
         browser_pane_frame(ui, width, height, |ui| {
-            let prog_title = cat
+            let matching_prog_tones: Vec<&ToneEntry> = cat
                 .tones
                 .tones
                 .iter()
-                .find(|t| {
+                .filter(|t| {
                     t.instrument_category == self.selected_family
                         && t.program == self.selected_program
-                        && t.bank_msb == 0
+                        && self.map_enabled(t.map)
+                        && (!is_cm64
+                            || self
+                                .cm64_bank_filter
+                                .is_none_or(|bf| t.bank_msb == bf))
                 })
-                .or_else(|| {
-                    cat.tones.tones.iter().find(|t| {
-                        t.instrument_category == self.selected_family
-                            && t.program == self.selected_program
-                    })
-                })
+                .collect();
+
+            let prog_title = matching_prog_tones
+                .iter()
+                .find(|t| t.map == ToneMap::Sc88Pro && t.bank_msb == 0)
+                .or_else(|| matching_prog_tones.iter().find(|t| t.bank_msb == 0))
+                .or_else(|| matching_prog_tones.iter().find(|t| t.bank_msb == 127))
+                .or_else(|| matching_prog_tones.first())
                 .map(|t| t.name.as_str())
                 .unwrap_or("Instrument");
 

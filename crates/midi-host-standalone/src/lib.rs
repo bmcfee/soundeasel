@@ -77,14 +77,20 @@ impl<D: SynthDevice> HostEngine<D> {
         self.queue.drain_ready(|pkt| ready.push(pkt));
 
         for pkt in ready {
-            if pkt.is_sysex {
-                self.tx_sysex_count += 1;
-            } else {
-                self.tx_channel_count += 1;
-            }
             if let Some(conn) = self.conn.as_mut() {
-                if let Err(err) = conn.send(pkt.as_slice()) {
-                    self.last_error = Some(format!("MIDI send error: {err}"));
+                match conn.send(pkt.as_slice()) {
+                    Ok(()) => {
+                        if pkt.is_sysex {
+                            self.tx_sysex_count += 1;
+                        } else {
+                            self.tx_channel_count += 1;
+                        }
+                    }
+                    Err(err) => {
+                        self.last_error = Some(format!("MIDI send error: {err}"));
+                        self.conn = None;
+                        break;
+                    }
                 }
             }
         }
@@ -242,11 +248,13 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
     }
 
     fn connect_out_port(&mut self, target_name: Option<String>) {
+        // Always close the existing output connection first (avoids exclusive-driver failures
+        // and prevents a failed reconnect from leaving the old port open while UI shows "(None)").
+        if let Ok(mut guard) = self.engine.lock() {
+            guard.conn = None;
+        }
         self.selected_out_port = target_name.clone();
         let Some(name) = target_name else {
-            if let Ok(mut guard) = self.engine.lock() {
-                guard.conn = None;
-            }
             self.status_text = "MIDI Out disconnected".to_string();
             return;
         };
@@ -330,6 +338,11 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
 
         #[cfg(unix)]
         {
+            let backend_name = if cfg!(target_os = "macos") {
+                "CoreMIDI"
+            } else {
+                "ALSA"
+            };
             let port_name = format!("{} In", self.device_name);
             let engine = Arc::clone(&self.engine);
             let result = (|| -> Result<MidiInputConnection<()>, String> {
@@ -351,7 +364,8 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
                 Ok(conn) => {
                     self.virtual_in_conn = Some(conn);
                     self.virtual_in_enabled = true;
-                    self.status_text = format!("Created ALSA virtual MIDI In: \"{port_name}\"");
+                    self.status_text =
+                        format!("Created {backend_name} virtual MIDI In: \"{port_name}\"");
                 }
                 Err(err) => {
                     self.virtual_in_conn = None;
@@ -466,14 +480,24 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                                 }
                             });
 
-                        if ui
-                            .checkbox(&mut virt, format!("Virtual \"{dev_name} In\""))
-                            .on_hover_text(
-                                "Expose ALSA virtual MIDI input for REAPER / Renoise note routing",
-                            )
-                            .changed()
+                        #[cfg(unix)]
                         {
-                            toggle_virt = Some(virt);
+                            let backend_hint = if cfg!(target_os = "macos") {
+                                "Expose CoreMIDI virtual MIDI input for DAW note routing"
+                            } else {
+                                "Expose ALSA virtual MIDI input for REAPER / Renoise note routing"
+                            };
+                            if ui
+                                .checkbox(&mut virt, format!("Virtual \"{dev_name} In\""))
+                                .on_hover_text(backend_hint)
+                                .changed()
+                            {
+                                toggle_virt = Some(virt);
+                            }
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            let _ = (&mut virt, dev_name);
                         }
 
                         if ui.button("Refresh").clicked() {

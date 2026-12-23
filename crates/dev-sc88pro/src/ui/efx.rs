@@ -10,6 +10,7 @@
 //! - Exact measured-size auto-layout guaranteeing zero overlapping controls or panels
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use egui::{
     Color32, CornerRadius, CursorIcon, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2,
@@ -658,7 +659,11 @@ fn render_draggable_rack(
             top_banner(ui);
 
             // Compute canvas bounding rect enclosing all panels
-            let mut max_x = rack_w.min(200.0);
+            let mut max_x = if panels.len() > 1 {
+                (rack_w - 18.0).max(200.0)
+            } else {
+                rack_w.min(200.0)
+            };
             let mut max_y = 110.0f32;
             for i in 0..panels.len() {
                 let pos = board.positions[i];
@@ -666,7 +671,7 @@ fn render_draggable_rack(
                 max_x = max_x.max(pos.x + sz.x + 6.0);
                 max_y = max_y.max(pos.y + sz.y + 6.0);
             }
-            let canvas_size = Vec2::new(max_x.max(rack_w.min(max_x)), max_y);
+            let canvas_size = Vec2::new(max_x, max_y);
             let (canvas_rect, _) = ui.allocate_exact_size(canvas_size, Sense::hover());
 
             // Subtle pedalboard dot grid when user is arranging multiple panels
@@ -697,12 +702,17 @@ fn render_draggable_rack(
                         let end = Pos2::new(b_pos.x, b_pos.y + b_sz.y * 0.5);
 
                         if (start.y - end.y).abs() < 40.0 && end.x >= start.x - 4.0 {
-                            // Same row: crisp straight arrow
+                            // Same row, left-to-right: crisp straight arrow
                             painter.line_segment([start, end], cable_stroke);
                             draw_arrowhead(&painter, end, Vec2::new(1.0, 0.0), cable_stroke.color);
                         } else {
-                            // Wrapped or dragged to another row: neat orthogonal patch cable
-                            let mid_y = 0.5 * (start.y + end.y);
+                            // Wrapped or dragged out of order: route cleanly around panel boxes
+                            let mid_y = if (start.y - end.y).abs() < 40.0 {
+                                // Both on same row with stage i+1 to the left: route below both
+                                (a_pos.y + a_sz.y).max(b_pos.y + b_sz.y) + 8.0
+                            } else {
+                                0.5 * (start.y + end.y)
+                            };
                             let p1 = Pos2::new(start.x + 10.0, start.y);
                             let p2 = Pos2::new(start.x + 10.0, mid_y);
                             let p3 = Pos2::new((end.x - 10.0).max(canvas_rect.left() + 2.0), mid_y);
@@ -717,9 +727,14 @@ fn render_draggable_rack(
                 }
             }
 
-            // Render panels in z-order (frontmost drawn last so it receives clicks first)
+            // Render panels in z-order (frontmost drawn last so it receives clicks first).
+            // IMPORTANT: Use `UiBuilder::id(...)` (explicit persistent Id) rather than
+            // `id_salt(...)`, because `id_salt` mixes `parent.next_auto_id_salt` (the loop
+            // iteration index) into `unique_id`, which would change a panel's widget IDs
+            // and cancel active drags the moment `bring_to_front` reorders `z_order`.
             let order = board.z_order.clone();
-            let mut dragged_idx: Option<(usize, Vec2, bool)> = None;
+            let mut dragged_idx: Option<(usize, bool, Vec2, bool)> = None;
+            let mut clicked_front_idx: Option<usize> = None;
             let mut size_changed = false;
 
             for idx in order {
@@ -729,22 +744,26 @@ fn render_draggable_rack(
                     top_left,
                     Vec2::new(panel.max_width.max(96.0), 1400.0),
                 );
+                let panel_id =
+                    ui.make_persistent_id(("efx_board_panel", algo.type_msb, algo.type_lsb, idx));
 
                 let mut child_ui = ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(child_rect)
-                        .id_salt(("efx_board_panel", algo.type_msb, algo.type_lsb, idx)),
+                        .scope_id(panel_id),
                 );
 
-                let (frame_rect, drag_delta, drag_stopped) = render_board_panel(
-                    &mut child_ui,
-                    device,
-                    state,
-                    algo.index,
-                    panel,
-                    panels.len() > 1,
-                    ctx,
-                );
+                let (frame_rect, drag_started, drag_delta, drag_stopped, pressed_inside) =
+                    render_board_panel(
+                        &mut child_ui,
+                        device,
+                        state,
+                        algo.index,
+                        panel,
+                        board.measured_sizes[idx].x,
+                        panels.len() > 1,
+                        ctx,
+                    );
 
                 let actual_size = frame_rect.size();
                 if (actual_size.x - board.measured_sizes[idx].x).abs() > 1.5
@@ -754,13 +773,19 @@ fn render_draggable_rack(
                     size_changed = true;
                 }
 
-                if drag_delta != Vec2::ZERO || drag_stopped {
-                    dragged_idx = Some((idx, drag_delta, drag_stopped));
+                if pressed_inside {
+                    clicked_front_idx = Some(idx);
+                }
+                if drag_started || drag_delta != Vec2::ZERO || drag_stopped {
+                    dragged_idx = Some((idx, drag_started, drag_delta, drag_stopped));
                 }
             }
 
-            // Apply drag movement & 8px grid snap on release
-            if let Some((idx, delta, stopped)) = dragged_idx {
+            // Apply drag movement & 8px grid snap on release (or bring clicked panel to front)
+            if let Some((idx, started, delta, stopped)) = dragged_idx {
+                if started {
+                    board.bring_to_front(idx);
+                }
                 if delta != Vec2::ZERO {
                     board.user_arranged = true;
                     board.bring_to_front(idx);
@@ -772,6 +797,11 @@ fn render_draggable_rack(
                     board.positions[idx].y = (board.positions[idx].y / 8.0).round() * 8.0;
                 }
                 ui.ctx().request_repaint();
+            } else if let Some(idx) = clicked_front_idx {
+                if panels.len() > 1 && board.z_order.last() != Some(&idx) {
+                    board.bring_to_front(idx);
+                    ui.ctx().request_repaint();
+                }
             } else if size_changed && !board.user_arranged {
                 // First frame measured exact sizes -> immediately snap into zero-overlap layout
                 board.recompute_auto_layout(rack_w, gap_x, gap_y);
@@ -799,61 +829,64 @@ fn render_board_panel(
     state: &Sc88ProState,
     algo_idx: u8,
     panel: &BoardPanel<'_>,
+    known_panel_width: f32,
     draggable: bool,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
-) -> (Rect, Vec2, bool) {
+) -> (Rect, bool, Vec2, bool, bool) {
     let sw_on = panel
         .header_switch
         .map(|p| state.efx.params[usize::from(p.param_index - 1)] != 0);
     let led_state = sw_on.or(panel.static_led);
     let is_bypassed = led_state == Some(false);
 
-    let border_col = if is_bypassed {
+    let drag_id = ui.make_persistent_id("panel_header_drag");
+    let is_currently_dragged = draggable && ui.ctx().is_being_dragged(drag_id);
+
+    let border_col = if is_currently_dragged {
+        Color32::WHITE
+    } else if is_bypassed {
         Color32::from_gray(64)
     } else {
         panel.theme.accent.gamma_multiply(0.92)
     };
+    let border_width = if is_currently_dragged { 1.8 } else { 1.3 };
     let bg_col = if is_bypassed {
         Color32::from_rgb(24, 25, 29)
     } else {
         panel.theme.panel_bg
     };
 
+    let mut drag_started = false;
     let mut drag_delta = Vec2::ZERO;
     let mut drag_stopped = false;
 
     let frame_resp = Frame::new()
         .fill(bg_col)
-        .stroke(Stroke::new(1.3, border_col))
+        .stroke(Stroke::new(border_width, border_col))
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::same(8))
         .show(ui, |ui| {
-            ui.set_max_width((panel.max_width - 18.0).max(86.0));
+            let max_inner_w = (panel.max_width - 18.0).max(86.0);
+            ui.set_max_width(max_inner_w);
             ui.vertical(|ui| {
-                // Header strip (with grip handle + LED + title + optional bypass toggle)
-                ui.horizontal(|ui| {
+                // Header strip: grip handle + LED + title (entire strip draggable) + optional bypass toggle
+                let header_left = ui.cursor().left();
+                let mut drag_right_limit = header_left + (known_panel_width - 18.0).clamp(60.0, max_inner_w);
+                let header_row = ui.horizontal(|ui| {
                     if draggable {
-                        let (grip_rect, grip_resp) =
-                            ui.allocate_exact_size(Vec2::new(14.0, 16.0), Sense::drag());
+                        let (grip_rect, _) =
+                            ui.allocate_exact_size(Vec2::new(14.0, 16.0), Sense::hover());
                         ui.painter().text(
                             grip_rect.center(),
                             egui::Align2::CENTER_CENTER,
                             "⠿",
                             egui::FontId::proportional(12.0),
-                            Color32::from_gray(195),
+                            if is_currently_dragged {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_gray(195)
+                            },
                         );
-                        let grip_dragged = grip_resp.dragged();
-                        let grip_resp = grip_resp.on_hover_cursor(if grip_dragged {
-                            CursorIcon::Grabbing
-                        } else {
-                            CursorIcon::Grab
-                        });
-                        if grip_resp.dragged() {
-                            drag_delta += grip_resp.drag_delta();
-                        }
-                        if grip_resp.drag_stopped() {
-                            drag_stopped = true;
-                        }
                     }
 
                     if let Some(on) = led_state {
@@ -867,7 +900,6 @@ fn render_board_panel(
                         ui.painter().circle_filled(led_rect.center(), 4.0, led_col);
                     }
 
-                    // Make the title label itself draggable too!
                     let title_text = RichText::new(&panel.title).strong().size(11.0).color(
                         if is_bypassed {
                             Color32::from_gray(135)
@@ -875,31 +907,11 @@ fn render_board_panel(
                             Color32::WHITE
                         },
                     );
-                    let title_resp = ui.add(
-                        egui::Label::new(title_text)
-                            .selectable(false)
-                            .sense(if draggable {
-                                Sense::drag()
-                            } else {
-                                Sense::hover()
-                            }),
-                    );
-                    if draggable {
-                        let title_dragged = title_resp.dragged();
-                        let title_resp = title_resp.on_hover_cursor(if title_dragged {
-                            CursorIcon::Grabbing
-                        } else {
-                            CursorIcon::Grab
-                        });
-                        if title_resp.dragged() {
-                            drag_delta += title_resp.drag_delta();
-                        }
-                        if title_resp.drag_stopped() {
-                            drag_stopped = true;
-                        }
-                    }
+                    let title_resp = ui.add(egui::Label::new(title_text).selectable(false));
 
                     if let Some(sw) = panel.header_switch {
+                        // Stop the drag bar cleanly before the ON/BYP toggle button
+                        drag_right_limit = title_resp.rect.right().max(header_left + 40.0);
                         let mut active = state.efx.params[usize::from(sw.param_index - 1)] != 0;
                         let lbl = if active { "ON" } else { "BYP" };
                         if ctx.learnable_toggle_button(
@@ -915,8 +927,44 @@ fn render_board_panel(
                                 value: u8::from(active),
                             });
                         }
+                    } else {
+                        drag_right_limit = drag_right_limit.max(title_resp.rect.right());
                     }
                 });
+
+                if draggable {
+                    let row_rect = header_row.response.rect;
+                    let drag_rect = Rect::from_min_max(
+                        Pos2::new(row_rect.left() - 2.0, row_rect.top() - 2.0),
+                        Pos2::new(
+                            drag_right_limit.max(row_rect.left() + 40.0),
+                            row_rect.bottom() + 2.0,
+                        ),
+                    );
+                    let drag_resp = ui.interact(drag_rect, drag_id, Sense::drag());
+                    let is_dragged = drag_resp.dragged();
+                    if drag_resp.hovered() || is_dragged {
+                        ui.painter().rect_filled(
+                            drag_rect,
+                            CornerRadius::same(3),
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+                        );
+                    }
+                    let drag_resp = drag_resp.on_hover_cursor(if is_dragged {
+                        CursorIcon::Grabbing
+                    } else {
+                        CursorIcon::Grab
+                    });
+                    if drag_resp.drag_started() {
+                        drag_started = true;
+                    }
+                    if drag_resp.dragged() {
+                        drag_delta += drag_resp.drag_delta();
+                    }
+                    if drag_resp.drag_stopped() {
+                        drag_stopped = true;
+                    }
+                }
 
                 ui.separator();
 
@@ -1120,7 +1168,14 @@ fn render_board_panel(
             });
         });
 
-    (frame_resp.response.rect, drag_delta, drag_stopped)
+    let rect = frame_resp.response.rect;
+    let pressed_inside = ui.input(|i| {
+        i.pointer.primary_pressed()
+            && i.pointer
+                .interact_pos()
+                .is_some_and(|pos| rect.contains(pos))
+    });
+    (rect, drag_started, drag_delta, drag_stopped, pressed_inside)
 }
 
 /// Compact toggle button for Stereo-EQ Low/Hi Shelf frequency (`"200 Hz"` / `"400 Hz"`).
@@ -1260,12 +1315,16 @@ fn render_stereo_eq_rack(
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     let find = |name: &str| algo.parameters.iter().find(|p| p.name == name);
+    let low_f = state.efx.params[0];
     let low_g = state.efx.params[1];
+    let hi_f = state.efx.params[2];
+    let hi_g = state.efx.params[3];
     let m1_f = state.efx.params[4];
+    let m1_q = state.efx.params[5];
     let m1_g = state.efx.params[6];
     let m2_f = state.efx.params[7];
+    let m2_q = state.efx.params[8];
     let m2_g = state.efx.params[9];
-    let hi_g = state.efx.params[3];
 
     let panels = vec![
         BoardPanel {
@@ -1358,7 +1417,9 @@ fn render_stereo_eq_rack(
         board,
         panels,
         |ui| {
-            draw_parametric_eq_curve(ui, curve_w, low_g, m1_f, m1_g, m2_f, m2_g, hi_g);
+            draw_parametric_eq_curve(
+                ui, curve_w, low_f, low_g, m1_f, m1_q, m1_g, m2_f, m2_q, m2_g, hi_f, hi_g,
+            );
             ui.add_space(6.0);
         },
         ctx,
@@ -2606,8 +2667,9 @@ fn render_efx_control_compact_named(
             }
             let (off_byte, off_lbl) = entries[0];
             let (on_byte, on_lbl) = entries[1];
-            let mut is_on = cur_val == on_byte;
-            let def_on = param.default == on_byte;
+            let midpoint = (u16::from(off_byte) + u16::from(on_byte)) / 2;
+            let mut is_on = u16::from(cur_val) > midpoint;
+            let def_on = u16::from(param.default) > midpoint;
             let lbl = format!("{display_name}: {}", if is_on { on_lbl } else { off_lbl });
             if ctx.learnable_toggle_button(ui, device, param_id, &mut is_on, &lbl, def_on) {
                 ctx.push_cmd(Sc88ProCmd::SetEfxParam {
@@ -2632,9 +2694,12 @@ fn render_efx_control_slot(
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     ui.label(RichText::new(title).strong().size(11.5));
-    let labels: Vec<(u8, String)> = (0u8..=97u8)
-        .map(|c| (c, format_efx_control_source(c)))
-        .collect();
+    static CTRL_SRC_LABELS: OnceLock<Vec<(u8, String)>> = OnceLock::new();
+    let labels = CTRL_SRC_LABELS.get_or_init(|| {
+        (0u8..=97u8)
+            .map(|c| (c, format_efx_control_source(c)))
+            .collect()
+    });
     let options: Vec<(u8, &str)> = labels.iter().map(|(c, s)| (*c, s.as_str())).collect();
     let mut src = src_val;
     if ctx.learnable_combo(
@@ -2687,11 +2752,15 @@ fn render_efx_control_slot(
 fn draw_parametric_eq_curve(
     ui: &mut egui::Ui,
     target_w: f32,
+    low_f: u8,
     low_g: u8,
     m1_f: u8,
+    m1_q: u8,
     m1_g: u8,
     m2_f: u8,
+    m2_q: u8,
     m2_g: u8,
+    hi_f: u8,
     hi_g: u8,
 ) {
     let plot_w = ui.available_width().min(target_w).max(160.0);
@@ -2715,21 +2784,32 @@ fn draw_parametric_eq_curve(
     );
 
     let db = |v: u8| ((f32::from(v) - 64.0) / 12.0).clamp(-1.0, 1.0);
+    let q_sigma = |q_idx: u8| match q_idx {
+        0 => 0.16, // Q 0.5 (wide)
+        1 => 0.12, // Q 1.0
+        2 => 0.085, // Q 2.0
+        3 => 0.055, // Q 4.0
+        _ => 0.035, // Q 8.0 (narrow)
+    };
     let g_lo = db(low_g);
     let g_m1 = db(m1_g);
     let g_m2 = db(m2_g);
     let g_hi = db(hi_g);
-    let x_m1 = 0.18 + (f32::from(m1_f) / 127.0) * 0.62;
-    let x_m2 = 0.18 + (f32::from(m2_f) / 127.0) * 0.62;
+    let x_lo = if low_f == 0 { 0.15 } else { 0.24 };
+    let x_hi = if hi_f == 0 { 0.74 } else { 0.85 };
+    let x_m1 = 0.16 + (f32::from(m1_f) / 127.0) * 0.66;
+    let x_m2 = 0.16 + (f32::from(m2_f) / 127.0) * 0.66;
+    let s1 = q_sigma(m1_q);
+    let s2 = q_sigma(m2_q);
 
     let steps = 80;
     let mut pts = Vec::with_capacity(steps + 1);
     for i in 0..=steps {
         let x = (i as f32) / (steps as f32);
-        let lo_shelf = g_lo * (1.0 / (1.0 + ((x - 0.18) * 14.0).exp()));
-        let hi_shelf = g_hi * (1.0 / (1.0 + ((0.82 - x) * 14.0).exp()));
-        let bell1 = g_m1 * (-((x - x_m1) / 0.11).powi(2)).exp();
-        let bell2 = g_m2 * (-((x - x_m2) / 0.11).powi(2)).exp();
+        let lo_shelf = g_lo * (1.0 / (1.0 + ((x - x_lo) * 14.0).exp()));
+        let hi_shelf = g_hi * (1.0 / (1.0 + ((x_hi - x) * 14.0).exp()));
+        let bell1 = g_m1 * (-((x - x_m1) / s1).powi(2)).exp();
+        let bell2 = g_m2 * (-((x - x_m2) / s2).powi(2)).exp();
         let y_norm = (lo_shelf + hi_shelf + bell1 + bell2).clamp(-1.0, 1.0);
         let px = inner.left() + x * inner.width();
         let py = mid_y - y_norm * (inner.height() * 0.45);
@@ -3147,5 +3227,162 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn dragging_efx_panel_header_moves_panel_and_snaps() {
+        use midi_host_core::{HostPersistedState, MidiLearnEngine};
+        use midi_host_ui::SynthUi;
+
+        let device = Sc88Pro::new();
+        let mut persisted = HostPersistedState::for_device(&device, Sc88ProState::default());
+        // Stereo-EQ (5 panels)
+        persisted.device_state.efx.type_msb = 0x01;
+        persisted.device_state.efx.type_lsb = 0x00;
+
+        let mut dev_ui = Sc88ProUi {
+            active_tab: crate::ui::Sc88ProTab::Efx,
+            ..Default::default()
+        };
+        let mut learn = MidiLearnEngine::default();
+        let mut status = String::new();
+        let egui_ctx = egui::Context::default();
+        let vp = Vec2::new(1100.0, 760.0);
+
+        fn step(
+            egui_ctx: &egui::Context,
+            vp: Vec2,
+            device: &Sc88Pro,
+            dev_ui: &mut Sc88ProUi,
+            persisted: &mut HostPersistedState<Sc88Pro>,
+            learn: &mut MidiLearnEngine<Sc88ProParamId>,
+            status: &mut String,
+            events: Vec<egui::Event>,
+            time: f64,
+        ) -> egui::FullOutput {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(persisted, learn, 3, status);
+                    dev_ui.ui(ui, device, &mut hctx);
+                });
+            });
+            out.textures_delta.clear();
+            out
+        }
+
+        // Warm up 3 frames so auto-layout settles
+        for i in 0..3 {
+            let _ = step(
+                &egui_ctx,
+                vp,
+                &device,
+                &mut dev_ui,
+                &mut persisted,
+                &mut learn,
+                &mut status,
+                vec![],
+                i as f64 * 0.016,
+            );
+        }
+
+        let key = (0x01, 0x00);
+        let initial_pos = dev_ui.efx_board.layouts[&key].positions[0];
+
+        let mut found_grab = None;
+        for y in (150..500).step_by(6) {
+            for x in (10..200).step_by(6) {
+                let p = Pos2::new(x as f32, y as f32);
+                let out = step(
+                    &egui_ctx,
+                    vp,
+                    &device,
+                    &mut dev_ui,
+                    &mut persisted,
+                    &mut learn,
+                    &mut status,
+                    vec![egui::Event::PointerMoved(p)],
+                    0.1,
+                );
+                if out.platform_output.cursor_icon == CursorIcon::Grab {
+                    found_grab = Some(p);
+                    break;
+                }
+            }
+            if found_grab.is_some() {
+                break;
+            }
+        }
+        let start = found_grab.expect("should find Grab cursor on panel 0 header");
+
+        let _ = step(
+            &egui_ctx,
+            vp,
+            &device,
+            &mut dev_ui,
+            &mut persisted,
+            &mut learn,
+            &mut status,
+            vec![
+                egui::Event::PointerMoved(start),
+                egui::Event::PointerButton {
+                    pos: start,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            0.20,
+        );
+        for step_i in 1..=4 {
+            let p = start + Vec2::new(15.0 * step_i as f32, 20.0 * step_i as f32);
+            let _ = step(
+                &egui_ctx,
+                vp,
+                &device,
+                &mut dev_ui,
+                &mut persisted,
+                &mut learn,
+                &mut status,
+                vec![egui::Event::PointerMoved(p)],
+                0.20 + step_i as f64 * 0.016,
+            );
+        }
+        let end = start + Vec2::new(60.0, 80.0);
+        let _ = step(
+            &egui_ctx,
+            vp,
+            &device,
+            &mut dev_ui,
+            &mut persisted,
+            &mut learn,
+            &mut status,
+            vec![egui::Event::PointerButton {
+                pos: end,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            0.30,
+        );
+
+        let board = &dev_ui.efx_board.layouts[&key];
+        let final_pos = board.positions[0];
+        assert!(board.user_arranged, "dragging should mark board user_arranged");
+        assert_eq!(
+            board.z_order.last(),
+            Some(&0),
+            "dragged panel should remain brought to front"
+        );
+        assert!(
+            (final_pos.x - (initial_pos.x + 60.0)).abs() <= 8.5
+                && (final_pos.y - (initial_pos.y + 80.0)).abs() <= 8.5,
+            "panel 0 failed to move from {initial_pos:?} by (60,80); ended at {final_pos:?}"
+        );
     }
 }

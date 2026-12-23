@@ -13,6 +13,8 @@ pub struct Sc88ProClap(MidiHostClap<Sc88Pro, Sc88ProUi>);
 
 impl Default for Sc88ProClap {
     fn default() -> Self {
+        // Warm up the embedded SC-88Pro JSON catalog off the RT audio thread
+        Sc88Pro::warm_catalog();
         Self(MidiHostClap::new(Sc88Pro::new()))
     }
 }

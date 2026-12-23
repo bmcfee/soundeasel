@@ -12,7 +12,7 @@ on:
         default: "dev"
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -72,12 +72,19 @@ jobs:
       - name: Determine release version
         id: version
         shell: bash
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+            TAG="${GITHUB_REF#refs/tags/}"
           else
-            echo "tag=${{ github.event.inputs.tag || 'dev' }}" >> "$GITHUB_OUTPUT"
+            TAG="${INPUT_TAG:-dev}"
           fi
+          if [[ "$TAG" == */* ]]; then
+            echo "Release tag must not contain '/': $TAG" >&2
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Install Linux audio and windowing dev libraries
         if: runner.os == 'Linux'
@@ -97,6 +104,9 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
+      - name: Run platform tests
+        run: cargo test --workspace --all-targets
+
       - name: Build standalone binary
         run: cargo build --release -p sc88pro-standalone --bin sc88pro-standalone
 
@@ -113,7 +123,7 @@ jobs:
           cp -R target/bundled/sc88pro-clap.clap "dist/${STAGE}/"
           cp target/release/sc88pro-standalone "dist/${STAGE}/"
           cp LICENSE* "dist/${STAGE}/" 2>/dev/null || true
-          tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
+          COPYFILE_DISABLE=1 tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
           (
             cd dist
             if command -v sha256sum >/dev/null 2>&1; then
@@ -151,6 +161,8 @@ jobs:
     needs: build-assets
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download all release assets
         uses: actions/download-artifact@v4

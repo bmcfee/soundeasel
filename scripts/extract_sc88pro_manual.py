@@ -786,7 +786,7 @@ def _parse_range_default_and_formula(
         return (ms // 5) - 1, "ms", "(value + 1) * 5"
 
     # 10. 1-indexed modes: 1-5 (00-04), 1-6 (00-05), 1-9 (00-08)
-    if min_val == 0 and raw_dec.startswith("1 -") or re.match(r"^1\s*-\s*\d+", raw_dec):
+    if min_val == 0 and (raw_dec.startswith("1 -") or re.match(r"^1\s*-\s*\d+", raw_dec)):
         disp = int(b)
         return disp - 1, None, "value + 1"
 

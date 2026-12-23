@@ -1,5 +1,5 @@
 //! Dual-path outbound MIDI queue with unthrottled channel FIFO and paced,
-//! coalescing SysEx transmission.
+//! barrier-safe coalescing SysEx transmission.
 
 use std::collections::VecDeque;
 
@@ -8,18 +8,38 @@ use crate::OutboundPacket;
 /// Default cooldown between consecutive SysEx transmissions (30 ms).
 pub const DEFAULT_SYSEX_COOLDOWN_MS: u32 = 30;
 
+#[derive(Clone, Copy, Debug)]
+struct QueuedChannel {
+    packet: OutboundPacket,
+    /// Minimum `sysex_emitted_seq` required before this channel packet may emit.
+    /// `0` means unthrottled immediate fast path (live notes/CCs).
+    wait_sysex_seq: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct QueuedSysEx {
+    packet: OutboundPacket,
+    /// Optional minimum post-send cooldown in ms (e.g. 50 ms after GS Reset).
+    min_post_cooldown_ms: u32,
+}
+
 /// Outbound MIDI queue supporting:
-/// - An unthrottled FIFO fast path for channel MIDI (`is_sysex == false`).
-/// - A paced SysEx queue with configurable cooldown (`cooldown_ms`).
+/// - An unthrottled FIFO fast path for live channel MIDI (`push` with `is_sysex == false`).
+/// - Barrier-ordered channel MIDI (`push_ordered`) that waits for previously queued
+///   SysEx packets (e.g. GS Reset or Rhythm Map changes) before emitting.
+/// - A paced SysEx queue with configurable cooldown (`cooldown_ms`):
 ///   - Packets with `coalesce_key == Some(key)` overwrite any already-queued
-///     SysEx entry with the same key in place.
-///   - Packets with `coalesce_key == None` are appended FIFO without collapsing.
+///     SysEx entry with the same key in place, stopping at any barrier
+///     (`coalesce_key == None`) so edits never jump backwards across resets or mode switches.
+///   - Packets with `coalesce_key == None` are appended FIFO as ordering barriers.
 #[derive(Clone, Debug)]
 pub struct OutboundQueue {
-    channel_fifo: VecDeque<OutboundPacket>,
-    sysex_queue: VecDeque<OutboundPacket>,
+    channel_fifo: VecDeque<QueuedChannel>,
+    sysex_queue: VecDeque<QueuedSysEx>,
     cooldown_ms: u32,
     cooldown_remaining_us: u64,
+    sysex_pushed_seq: u64,
+    sysex_emitted_seq: u64,
 }
 
 impl Default for OutboundQueue {
@@ -36,6 +56,8 @@ impl OutboundQueue {
             sysex_queue: VecDeque::new(),
             cooldown_ms,
             cooldown_remaining_us: 0,
+            sysex_pushed_seq: 0,
+            sysex_emitted_seq: 0,
         }
     }
 
@@ -47,6 +69,8 @@ impl OutboundQueue {
             sysex_queue: VecDeque::with_capacity(sysex_cap),
             cooldown_ms,
             cooldown_remaining_us: 0,
+            sysex_pushed_seq: 0,
+            sysex_emitted_seq: 0,
         }
     }
 
@@ -70,22 +94,63 @@ impl OutboundQueue {
     /// Enqueues an outbound packet onto either the unthrottled channel FIFO or
     /// the paced SysEx queue.
     pub fn push(&mut self, packet: OutboundPacket) {
+        self.push_internal(packet, false, 0);
+    }
+
+    /// Enqueues a packet strictly ordered after all previously queued SysEx packets.
+    ///
+    /// For SysEx packets this behaves identically to [`Self::push`]. For channel
+    /// MIDI packets (e.g. Portamento or Bank/Program setup during `sync_diff`),
+    /// the packet waits until all earlier SysEx packets have been emitted.
+    pub fn push_ordered(&mut self, packet: OutboundPacket) {
+        self.push_internal(packet, true, 0);
+    }
+
+    /// Enqueues a SysEx packet with a minimum post-send recovery delay in milliseconds
+    /// (e.g. `50 ms` after Roland GS Reset).
+    pub fn push_sysex_with_min_cooldown(&mut self, packet: OutboundPacket, min_post_cooldown_ms: u32) {
+        self.push_internal(packet, false, min_post_cooldown_ms);
+    }
+
+    fn push_internal(
+        &mut self,
+        packet: OutboundPacket,
+        order_after_sysex: bool,
+        min_post_cooldown_ms: u32,
+    ) {
         if !packet.is_sysex {
-            self.channel_fifo.push_back(packet);
+            let wait_sysex_seq = if order_after_sysex {
+                self.sysex_pushed_seq
+            } else {
+                0
+            };
+            self.channel_fifo.push_back(QueuedChannel {
+                packet,
+                wait_sysex_seq,
+            });
             return;
         }
 
         if let Some(key) = packet.coalesce_key {
-            if let Some(existing) = self
-                .sysex_queue
-                .iter_mut()
-                .find(|queued| queued.coalesce_key == Some(key))
-            {
-                *existing = packet;
-                return;
+            // Search backwards from tail and stop at any ordering barrier (`coalesce_key == None`)
+            // so coalescing never jumps backwards across GS Reset, EFX Type, or effect macros.
+            for queued in self.sysex_queue.iter_mut().rev() {
+                if queued.packet.coalesce_key.is_none() {
+                    break;
+                }
+                if queued.packet.coalesce_key == Some(key) {
+                    queued.packet = packet;
+                    queued.min_post_cooldown_ms =
+                        queued.min_post_cooldown_ms.max(min_post_cooldown_ms);
+                    return;
+                }
             }
         }
-        self.sysex_queue.push_back(packet);
+        self.sysex_pushed_seq += 1;
+        self.sysex_queue.push_back(QueuedSysEx {
+            packet,
+            min_post_cooldown_ms,
+        });
     }
 
     /// Advances internal pacing time by `elapsed_us` microseconds.
@@ -103,33 +168,55 @@ impl OutboundQueue {
     /// Advances internal pacing time by `num_samples` at `sample_rate_hz`.
     #[inline]
     pub fn advance_samples(&mut self, num_samples: u32, sample_rate_hz: f64) {
-        if num_samples == 0 || sample_rate_hz <= 0.0 {
+        if num_samples == 0 || !sample_rate_hz.is_finite() || sample_rate_hz <= 0.0 {
             return;
         }
         let elapsed_us = ((f64::from(num_samples) * 1_000_000.0) / sample_rate_hz).round() as u64;
         self.advance_us(elapsed_us);
     }
 
+    #[inline]
+    fn pop_ready_channel(&mut self) -> Option<OutboundPacket> {
+        if let Some(front) = self.channel_fifo.front() {
+            if front.wait_sysex_seq <= self.sysex_emitted_seq {
+                return self.channel_fifo.pop_front().map(|q| q.packet);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn pop_sysex_now(&mut self) -> Option<OutboundPacket> {
+        let q = self.sysex_queue.pop_front()?;
+        self.sysex_emitted_seq += 1;
+        let post_ms = if self.cooldown_ms == 0 {
+            0
+        } else {
+            self.cooldown_ms.max(q.min_post_cooldown_ms)
+        };
+        self.cooldown_remaining_us = u64::from(post_ms) * 1_000;
+        Some(q.packet)
+    }
+
     /// Pops the next packet that is immediately ready for transmission.
     ///
-    /// Channel MIDI packets are always drained first with zero throttling.
-    /// Once channel FIFO is empty, a SysEx packet is popped only when the
-    /// cooldown timer has reached zero, re-arming the cooldown afterward.
+    /// Unblocked channel MIDI packets are drained first with zero throttling.
+    /// Once no unblocked channel MIDI remains, a SysEx packet is popped only
+    /// when the cooldown timer has reached zero, re-arming the cooldown afterward.
     pub fn pop_ready(&mut self) -> Option<OutboundPacket> {
-        if let Some(pkt) = self.channel_fifo.pop_front() {
+        if let Some(pkt) = self.pop_ready_channel() {
             return Some(pkt);
         }
         if self.cooldown_remaining_us == 0 {
-            if let Some(pkt) = self.sysex_queue.pop_front() {
-                self.cooldown_remaining_us = u64::from(self.cooldown_ms) * 1_000;
+            if let Some(pkt) = self.pop_sysex_now() {
                 return Some(pkt);
             }
         }
         None
     }
 
-    /// Drains all packets currently ready to send (all channel MIDI packets
-    /// plus any SysEx packet(s) permitted by the current cooldown state).
+    /// Drains all packets currently ready to send (all unblocked channel MIDI
+    /// packets plus any SysEx packet(s) permitted by the current cooldown state).
     pub fn drain_ready<F: FnMut(OutboundPacket)>(&mut self, mut emit: F) {
         while let Some(pkt) = self.pop_ready() {
             emit(pkt);
@@ -140,10 +227,10 @@ impl OutboundQueue {
     /// ready packets.
     ///
     /// If `elapsed_ms` spans multiple cooldown periods and `cooldown_ms > 0`,
-    /// emits at most one SysEx packet per cooldown window.
+    /// emits at most one SysEx packet per cooldown window, immediately releasing
+    /// any ordered channel MIDI packets unblocked by each SysEx packet.
     pub fn step_ms<F: FnMut(OutboundPacket)>(&mut self, elapsed_ms: u32, mut emit: F) {
-        // Channel MIDI is always unthrottled.
-        while let Some(pkt) = self.channel_fifo.pop_front() {
+        while let Some(pkt) = self.pop_ready_channel() {
             emit(pkt);
         }
 
@@ -154,14 +241,16 @@ impl OutboundQueue {
 
         if self.cooldown_ms == 0 {
             self.cooldown_remaining_us = 0;
-            while let Some(pkt) = self.sysex_queue.pop_front() {
+            while let Some(pkt) = self.pop_sysex_now() {
                 emit(pkt);
+                while let Some(ch_pkt) = self.pop_ready_channel() {
+                    emit(ch_pkt);
+                }
             }
             return;
         }
 
         let mut remaining_us = u64::from(elapsed_ms) * 1_000;
-        let cooldown_us = u64::from(self.cooldown_ms) * 1_000;
 
         loop {
             if self.cooldown_remaining_us > remaining_us {
@@ -171,9 +260,11 @@ impl OutboundQueue {
             remaining_us -= self.cooldown_remaining_us;
             self.cooldown_remaining_us = 0;
 
-            if let Some(pkt) = self.sysex_queue.pop_front() {
+            if let Some(pkt) = self.pop_sysex_now() {
                 emit(pkt);
-                self.cooldown_remaining_us = cooldown_us;
+                while let Some(ch_pkt) = self.pop_ready_channel() {
+                    emit(ch_pkt);
+                }
             } else {
                 break;
             }
@@ -182,21 +273,21 @@ impl OutboundQueue {
 
     /// Audio-buffer step helper for CLAP `process()` callbacks.
     ///
-    /// Emits all channel MIDI packets at sample offset `0`, then steps through
-    /// `[0, num_samples)` emitting paced SysEx packets at the exact sample
-    /// offset where their cooldown expires.
+    /// Emits unblocked channel MIDI at sample offset `0`, then steps through
+    /// `[0, num_samples)` emitting paced SysEx packets (and any channel MIDI
+    /// unblocked by them) at the exact sample offset where their cooldown expires.
     pub fn step_audio_block<F: FnMut(u32, OutboundPacket)>(
         &mut self,
         num_samples: u32,
         sample_rate_hz: f64,
         mut emit: F,
     ) {
-        while let Some(pkt) = self.channel_fifo.pop_front() {
-            emit(0, pkt);
+        if num_samples == 0 || !sample_rate_hz.is_finite() || sample_rate_hz <= 0.0 {
+            return;
         }
 
-        if num_samples == 0 || sample_rate_hz <= 0.0 {
-            return;
+        while let Some(pkt) = self.pop_ready_channel() {
+            emit(0, pkt);
         }
 
         let block_us = ((f64::from(num_samples) * 1_000_000.0) / sample_rate_hz).round() as u64;
@@ -207,13 +298,15 @@ impl OutboundQueue {
 
         if self.cooldown_ms == 0 {
             self.cooldown_remaining_us = 0;
-            while let Some(pkt) = self.sysex_queue.pop_front() {
+            while let Some(pkt) = self.pop_sysex_now() {
                 emit(0, pkt);
+                while let Some(ch_pkt) = self.pop_ready_channel() {
+                    emit(0, ch_pkt);
+                }
             }
             return;
         }
 
-        let cooldown_us = u64::from(self.cooldown_ms) * 1_000;
         let mut cursor_us: u64 = 0;
 
         while cursor_us <= block_us {
@@ -225,12 +318,14 @@ impl OutboundQueue {
             cursor_us += self.cooldown_remaining_us;
             self.cooldown_remaining_us = 0;
 
-            if let Some(pkt) = self.sysex_queue.pop_front() {
-                let sample_offset = (((cursor_us as f64) * sample_rate_hz) / 1_000_000.0).floor()
-                    as u32;
+            if let Some(pkt) = self.pop_sysex_now() {
+                let sample_offset =
+                    (((cursor_us as f64) * sample_rate_hz) / 1_000_000.0).floor() as u32;
                 let clamped_offset = sample_offset.min(num_samples.saturating_sub(1));
                 emit(clamped_offset, pkt);
-                self.cooldown_remaining_us = cooldown_us;
+                while let Some(ch_pkt) = self.pop_ready_channel() {
+                    emit(clamped_offset, ch_pkt);
+                }
             } else {
                 break;
             }
@@ -240,8 +335,10 @@ impl OutboundQueue {
     /// Returns milliseconds remaining until the next queued packet is ready,
     /// or `None` if the queue is completely empty.
     pub fn next_ready_in_ms(&self) -> Option<u32> {
-        if !self.channel_fifo.is_empty() {
-            return Some(0);
+        if let Some(front) = self.channel_fifo.front() {
+            if front.wait_sysex_seq <= self.sysex_emitted_seq {
+                return Some(0);
+            }
         }
         if self.sysex_queue.is_empty() {
             return None;
@@ -252,7 +349,8 @@ impl OutboundQueue {
     /// Drains all queued SysEx packets unconditionally (ignoring cooldown),
     /// leaving channel MIDI untouched. Used by `.syx` export helpers.
     pub fn drain_all_sysex(&mut self) -> impl Iterator<Item = OutboundPacket> + '_ {
-        self.sysex_queue.drain(..)
+        self.sysex_emitted_seq = self.sysex_pushed_seq;
+        self.sysex_queue.drain(..).map(|q| q.packet)
     }
 
     /// Number of queued channel MIDI packets.
@@ -278,6 +376,7 @@ impl OutboundQueue {
         self.channel_fifo.clear();
         self.sysex_queue.clear();
         self.cooldown_remaining_us = 0;
+        self.sysex_emitted_seq = self.sysex_pushed_seq;
     }
 }
 
@@ -300,7 +399,6 @@ mod tests {
         let mut emitted = Vec::new();
         q.drain_ready(|p| emitted.push(p));
 
-        // All 3 channel packets arrive first in exact FIFO order, plus the 1st SysEx packet.
         assert_eq!(emitted.len(), 4);
         assert_eq!(emitted[0].as_slice(), &[0xB0, 0x07, 100]);
         assert_eq!(emitted[1].as_slice(), &[0xB0, 0x07, 110]);
@@ -316,8 +414,8 @@ mod tests {
 
         q.push(sysex(10, key_a));
         q.push(sysex(20, key_b));
-        q.push(sysex(30, key_a)); // Must overwrite key_a in place (keeping slot 0)
-        q.push(sysex(40, key_a)); // Overwrites slot 0 again
+        q.push(sysex(30, key_a));
+        q.push(sysex(40, key_a));
 
         assert_eq!(q.sysex_len(), 2);
 
@@ -328,6 +426,46 @@ mod tests {
         let second = q.pop_ready().unwrap();
         assert_eq!(second.as_slice()[5], 20);
         assert!(q.is_empty());
+    }
+
+    #[test]
+    fn sysex_coalescing_does_not_cross_barriers() {
+        let mut q = OutboundQueue::new(30);
+        let key_a = Some([0, 0x40, 0x03, 0x03]);
+
+        q.push(sysex(10, key_a));
+        q.push(sysex(99, None)); // Barrier (e.g. GS Reset or EFX Type)
+        q.push(sysex(40, key_a)); // Must NOT overwrite slot 0 before the barrier!
+
+        assert_eq!(q.sysex_len(), 3);
+        let mut vals = Vec::new();
+        q.step_ms(0, |p| vals.push(p.as_slice()[5]));
+        q.step_ms(30, |p| vals.push(p.as_slice()[5]));
+        q.step_ms(30, |p| vals.push(p.as_slice()[5]));
+        assert_eq!(vals, vec![10, 99, 40]);
+    }
+
+    #[test]
+    fn ordered_channel_midi_waits_for_preceding_sysex() {
+        let mut q = OutboundQueue::new(30);
+        q.push_sysex_with_min_cooldown(sysex(0x7F, None), 50); // GS Reset (50 ms recovery)
+        q.push_ordered(OutboundPacket::channel_3(0, 0xB0, 65, 127)); // Portamento On
+
+        let mut emitted = Vec::new();
+        q.step_ms(0, |p| emitted.push(p));
+
+        // GS Reset emits first, immediately followed by the ordered CC it unblocked
+        assert_eq!(emitted.len(), 2);
+        assert!(emitted[0].is_sysex);
+        assert_eq!(emitted[1].as_slice(), &[0xB0, 65, 127]);
+
+        // Next SysEx must wait at least 50 ms after GS Reset
+        q.push(sysex(1, None));
+        let mut after_40 = Vec::new();
+        q.step_ms(40, |p| after_40.push(p));
+        assert!(after_40.is_empty());
+        q.step_ms(10, |p| after_40.push(p));
+        assert_eq!(after_40.len(), 1);
     }
 
     #[test]
@@ -355,23 +493,25 @@ mod tests {
         q.push(sysex(2, None));
         q.push(sysex(3, None));
 
-        // Immediate drain emits only packet 1 and arms 30 ms cooldown.
         let mut out = Vec::new();
         q.step_ms(0, |p| out.push(p.as_slice()[5]));
         assert_eq!(out, vec![1]);
         assert_eq!(q.next_ready_in_ms(), Some(30));
 
-        // 29 ms is not enough to fire packet 2.
         q.step_ms(29, |p| out.push(p.as_slice()[5]));
         assert_eq!(out, vec![1]);
         assert_eq!(q.next_ready_in_ms(), Some(1));
 
-        // 1 more ms fires packet 2.
         q.step_ms(1, |p| out.push(p.as_slice()[5]));
         assert_eq!(out, vec![1, 2]);
         assert_eq!(q.next_ready_in_ms(), Some(30));
 
-        // Audio block of 1440 samples at 48 kHz == exactly 30 ms -> fires packet 3.
+        // 0-sample or NaN-rate blocks must emit nothing
+        let mut bad = Vec::new();
+        q.step_audio_block(0, 48_000.0, |off, p| bad.push((off, p.as_slice()[5])));
+        q.step_audio_block(512, f64::NAN, |off, p| bad.push((off, p.as_slice()[5])));
+        assert!(bad.is_empty());
+
         let mut offsets = Vec::new();
         q.step_audio_block(1440, 48_000.0, |off, p| {
             offsets.push((off, p.as_slice()[5]));

@@ -5,7 +5,11 @@ use std::fmt;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{MidiMappingTable, SynthDevice};
+use crate::{MidiMappingTable, SynthDevice, DEFAULT_SYSEX_COOLDOWN_MS};
+
+fn default_sysex_cooldown_ms() -> u32 {
+    DEFAULT_SYSEX_COOLDOWN_MS
+}
 
 /// Top-level persisted host state combining device state, pacing configuration,
 /// and MIDI Learn / Context Bank mappings.
@@ -16,6 +20,7 @@ use crate::{MidiMappingTable, SynthDevice};
 ))]
 pub struct HostPersistedState<D: SynthDevice> {
     pub device_state: D::State,
+    #[serde(default = "default_sysex_cooldown_ms")]
     pub sysex_cooldown_ms: u32,
     #[serde(default)]
     pub midi_learn: MidiMappingTable<D::ParamId>,
@@ -62,6 +67,17 @@ impl<D: SynthDevice> HostPersistedState<D> {
             device_state,
             sysex_cooldown_ms: device.default_sysex_cooldown_ms(),
             midi_learn: MidiMappingTable::default(),
+        }
+    }
+
+    /// Clamps deserialized host parameters to safe runtime ranges.
+    pub fn sanitize(&mut self) {
+        self.sysex_cooldown_ms = self.sysex_cooldown_ms.min(500);
+        for cc in &mut self.midi_learn.context_bank_ccs {
+            *cc &= 0x7F;
+        }
+        if let Some(ch) = &mut self.midi_learn.context_bank_channel {
+            *ch &= 0x0F;
         }
     }
 }

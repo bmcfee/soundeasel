@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -70,14 +73,24 @@ jobs:
       - name: Bundle release CLAP plugin
         run: cargo xtask bundle sc88pro-clap --release
 
-      - name: Verify CLAP-only exported symbol (Linux)
-        if: runner.os == 'Linux'
+      - name: Verify CLAP-only exported symbol (Linux/macOS)
+        if: runner.os == 'Linux' || runner.os == 'macOS'
         shell: bash
         run: |
-          nm -D target/bundled/sc88pro-clap.clap | grep -E '\bclap_entry\b'
-          if nm -D target/bundled/sc88pro-clap.clap | grep -q 'GetPluginFactory'; then
-            echo "Unexpected VST3 GetPluginFactory symbol found in CLAP-only bundle" >&2
-            exit 1
+          if [[ "${RUNNER_OS}" == "Linux" ]]; then
+            BIN="target/bundled/sc88pro-clap.clap"
+            nm -D "$BIN" | grep -E '\bclap_entry\b'
+            if nm -D "$BIN" | grep -q 'GetPluginFactory'; then
+              echo "Unexpected VST3 GetPluginFactory symbol found in CLAP-only bundle" >&2
+              exit 1
+            fi
+          else
+            BIN="target/bundled/sc88pro-clap.clap/Contents/MacOS/sc88pro-clap"
+            nm -gU "$BIN" | grep -E 'clap_entry'
+            if nm -gU "$BIN" | grep -q 'GetPluginFactory'; then
+              echo "Unexpected VST3 GetPluginFactory symbol found in CLAP-only bundle" >&2
+              exit 1
+            fi
           fi
 
       - name: Upload CI build artifacts

@@ -177,6 +177,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         });
 
         self.apply_widget_actions(
+            device,
             &param_id,
             learn_clicked,
             clear_clicked,
@@ -237,6 +238,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         });
 
         self.apply_widget_actions(
+            device,
             &param_id,
             learn_clicked,
             clear_clicked,
@@ -314,6 +316,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         });
 
         self.apply_widget_actions(
+            device,
             &param_id,
             learn_clicked,
             clear_clicked,
@@ -372,6 +375,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         });
 
         self.apply_widget_actions(
+            device,
             &param_id,
             learn_clicked,
             clear_clicked,
@@ -431,6 +435,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         });
 
         self.apply_widget_actions(
+            device,
             &param_id,
             learn_clicked,
             clear_clicked,
@@ -507,18 +512,28 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
 
                 if resp.double_clicked() {
                     *value = default_val;
+                    ui.ctx().data_mut(|d| d.remove_temp::<f32>(resp.id));
                     changed = true;
+                } else if resp.drag_started() {
+                    ui.ctx().data_mut(|d| d.insert_temp(resp.id, norm));
                 } else if resp.dragged() {
                     let fine = ui.input(|i| i.modifiers.shift);
-                    let sensitivity = if fine { 0.0025 } else { 0.0075 };
+                    let sensitivity = if fine { 0.002 } else { 0.0065 };
                     let delta = -resp.drag_delta().y * sensitivity;
-                    let new_norm = (norm + delta).clamp(0.0, 1.0);
+                    let acc = ui
+                        .ctx()
+                        .data(|d| d.get_temp::<f32>(resp.id))
+                        .unwrap_or(norm);
+                    let new_norm = (acc + delta).clamp(0.0, 1.0);
+                    ui.ctx().data_mut(|d| d.insert_temp(resp.id, new_norm));
                     let new_raw = min_v + (new_norm * span).round() as u8;
                     if new_raw != *value {
                         *value = new_raw;
                         changed = true;
                     }
-                } else if resp.hovered() {
+                } else if resp.drag_stopped() {
+                    ui.ctx().data_mut(|d| d.remove_temp::<f32>(resp.id));
+                } else if resp.hovered() && ui.input(|i| i.modifiers.alt) {
                     let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
                     if scroll_y.abs() > 0.5 {
                         let step = if scroll_y > 0.0 { 1i16 } else { -1i16 };
@@ -620,7 +635,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
                 painter.line_segment([p_in, p_out], Stroke::new(2.2, Color32::WHITE));
 
                 let tip = format!(
-                    "{label}: {display_value} (raw {} / 0x{:02X})\nDrag vertically (Shift=fine) • Double-click=reset • Right-click=MIDI Learn",
+                    "{label}: {display_value} (raw {} / 0x{:02X})\nDrag vertically (Shift=fine, Alt+Scroll=step) • Double-click=reset • Right-click=MIDI Learn",
                     *value, *value
                 );
                 let resp = resp.on_hover_text(tip);
@@ -661,6 +676,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         );
 
         self.apply_widget_actions(
+            device,
             &param_id,
             learn_clicked,
             clear_clicked,
@@ -734,7 +750,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
                             changed = true;
                         }
                     }
-                } else if resp.hovered() {
+                } else if resp.hovered() && ui.input(|i| i.modifiers.alt) {
                     let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
                     if scroll_y.abs() > 0.5 {
                         let step = if scroll_y > 0.0 { 1i16 } else { -1i16 };
@@ -812,7 +828,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
                 );
 
                 let tip = format!(
-                    "{label}: {display_value} (raw {} / 0x{:02X})\nDrag vertically • Double-click=reset • Right-click=MIDI Learn",
+                    "{label}: {display_value} (raw {} / 0x{:02X})\nDrag vertically (Alt+Scroll=step) • Double-click=reset • Right-click=MIDI Learn",
                     *value, *value
                 );
                 let resp = resp.on_hover_text(tip);
@@ -850,6 +866,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         );
 
         self.apply_widget_actions(
+            device,
             &param_id,
             learn_clicked,
             clear_clicked,
@@ -862,6 +879,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
 
     fn apply_widget_actions(
         &mut self,
+        device: &D,
         param_id: &D::ParamId,
         learn_clicked: bool,
         clear_clicked: bool,
@@ -886,8 +904,13 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             *changed = true;
         }
         if *changed {
-            // Manual UI edit unlatches any explicit binding so the physical pot won't jump.
-            self.learn.unlatch_param(param_id);
+            // Manual UI edit unlatches both explicit bindings and matching Context Bank slots.
+            self.learn.unlatch_param_in_context(
+                device,
+                &self.persisted.device_state,
+                self.active_tab_id,
+                param_id,
+            );
         }
     }
 }
@@ -985,16 +1008,18 @@ fn render_binding_badge(ui: &mut egui::Ui, badge: BindingBadge) -> egui::Respons
         ),
     };
 
-    let resp = Frame::new()
+    let inner = Frame::new()
         .fill(fill)
         .stroke(Stroke::new(1.0, stroke_color))
         .corner_radius(CornerRadius::same(3))
         .inner_margin(Margin::symmetric(4, 1))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).monospace().size(10.0).color(text_color))
-        })
-        .response;
-    resp.on_hover_text(tooltip)
+            ui.add(
+                egui::Label::new(RichText::new(text).monospace().size(10.0).color(text_color))
+                    .sense(Sense::click()),
+            )
+        });
+    inner.inner.on_hover_text(tooltip)
 }
 
 /// Device-specific `egui` editor trait decoupled from host MIDI I/O.
@@ -1013,10 +1038,40 @@ enum FileModalMode {
     ExportSyx,
 }
 
+/// Returns a user-writable default patches directory so Save/Load/Export work
+/// reliably both standalone and inside DAWs whose working directory may be read-only.
+pub fn default_patches_dir() -> PathBuf {
+    #[cfg(windows)]
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        if !appdata.trim().is_empty() {
+            return PathBuf::from(appdata).join("hw-synth-ctrl").join("patches");
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+            if !xdg.trim().is_empty() {
+                return PathBuf::from(xdg).join("hw-synth-ctrl").join("patches");
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.trim().is_empty() {
+                return PathBuf::from(home)
+                    .join(".local")
+                    .join("share")
+                    .join("hw-synth-ctrl")
+                    .join("patches");
+            }
+        }
+    }
+    PathBuf::from("patches")
+}
+
 /// Persistent UI state for [`render_host_toolbar`].
 #[derive(Clone, Debug)]
 pub struct HostToolbarState {
     modal: Option<FileModalMode>,
+    patches_dir: PathBuf,
     patch_path: String,
     syx_path: String,
     include_reset_in_syx: bool,
@@ -1025,23 +1080,19 @@ pub struct HostToolbarState {
 
 impl Default for HostToolbarState {
     fn default() -> Self {
-        Self {
-            modal: None,
-            patch_path: "patches/patch.json".to_string(),
-            syx_path: "patches/dump.syx".to_string(),
-            include_reset_in_syx: true,
-            discovered_patches: Vec::new(),
-        }
+        Self::for_device_slug("synth")
     }
 }
 
 impl HostToolbarState {
     /// Creates toolbar state with default filenames derived from `device_slug`.
     pub fn for_device_slug(device_slug: &str) -> Self {
+        let dir = default_patches_dir();
         Self {
             modal: None,
-            patch_path: format!("patches/{device_slug}_patch.json"),
-            syx_path: format!("patches/{device_slug}_sync.syx"),
+            patch_path: dir.join(format!("{device_slug}_patch.json")).display().to_string(),
+            syx_path: dir.join(format!("{device_slug}_sync.syx")).display().to_string(),
+            patches_dir: dir,
             include_reset_in_syx: true,
             discovered_patches: Vec::new(),
         }
@@ -1049,16 +1100,19 @@ impl HostToolbarState {
 
     fn refresh_discovered_patches(&mut self) {
         self.discovered_patches.clear();
-        let dir = Path::new("patches");
-        if let Ok(read_dir) = fs::read_dir(dir) {
-            for entry in read_dir.flatten() {
-                let p = entry.path();
-                if p.extension().and_then(|e| e.to_str()) == Some("json") {
-                    self.discovered_patches.push(p);
+        for dir in [self.patches_dir.as_path(), Path::new("patches")] {
+            if let Ok(read_dir) = fs::read_dir(dir) {
+                for entry in read_dir.flatten() {
+                    let p = entry.path();
+                    if p.extension().and_then(|e| e.to_str()) == Some("json")
+                        && !self.discovered_patches.contains(&p)
+                    {
+                        self.discovered_patches.push(p);
+                    }
                 }
             }
-            self.discovered_patches.sort();
         }
+        self.discovered_patches.sort();
     }
 }
 
@@ -1096,14 +1150,15 @@ pub fn render_host_toolbar<D: SynthDevice>(
     ui.horizontal_wrapped(|ui| {
         if ui
             .button("Reset")
-            .on_hover_text("Send device reset SysEx (e.g. GS Reset)")
+            .on_hover_text("Send device reset SysEx (e.g. GS Reset) and reset editor state to defaults")
             .clicked()
         {
-            let before = out.sysex_len() + out.channel_len();
+            out.clear();
+            device.reset_state(&mut ctx.persisted.device_state);
             device.reset_messages(&ctx.persisted.device_state, out);
             ctx.learn.unlatch_all();
-            let added = (out.sysex_len() + out.channel_len()).saturating_sub(before);
-            ctx.set_status(format!("Queued hardware reset ({added} packet(s))"));
+            let added = out.sysex_len() + out.channel_len();
+            ctx.set_status(format!("Reset state and queued hardware reset ({added} packet(s))"));
         }
 
         if ui
@@ -1273,9 +1328,11 @@ fn render_file_modal<D: SynthDevice>(
                 ui.horizontal(|ui| {
                     if ui.button("Load & Sync").clicked() {
                         match load_patch_json::<D>(Path::new(&toolbar.patch_path)) {
-                            Ok(loaded) => {
+                            Ok(mut loaded) => {
+                                loaded.sanitize();
                                 *ctx.persisted = loaded;
                                 ctx.learn.replace_table(ctx.persisted.midi_learn.clone());
+                                out.clear();
                                 out.set_cooldown_ms(ctx.persisted.sysex_cooldown_ms);
                                 device.reset_messages(&ctx.persisted.device_state, out);
                                 device.sync_diff(&ctx.persisted.device_state, out);

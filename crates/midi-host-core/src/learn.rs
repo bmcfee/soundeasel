@@ -176,6 +176,9 @@ impl TakeoverState {
     /// Returns `true` if the value should be applied to the target parameter
     /// (already latched, within ±2 MIDI steps of `current_norm`, or crossed it).
     pub fn evaluate(&mut self, cc_val: u8, current_norm: f32) -> bool {
+        if !current_norm.is_finite() {
+            return false;
+        }
         let target_step = (current_norm.clamp(0.0, 1.0) * 127.0).round() as i16;
         let cur_step = i16::from(cc_val & 0x7F);
 
@@ -294,6 +297,8 @@ impl<P: Clone + Eq + Hash> MidiLearnEngine<P> {
     pub fn replace_table(&mut self, table: MidiMappingTable<P>) {
         self.table = table;
         self.armed_param = None;
+        self.explicit_takeover
+            .retain(|k, _| self.table.bindings.iter().any(|e| &e.key == k));
         self.unlatch_all();
     }
 
@@ -351,6 +356,45 @@ impl<P: Clone + Eq + Hash> MidiLearnEngine<P> {
         }
     }
 
+    /// Unlatches both any explicit binding AND any active Context Bank slot
+    /// currently targeting `param` (use on mouse drags and DAW macro edits).
+    pub fn unlatch_param_in_context<D>(
+        &mut self,
+        device: &D,
+        state: &D::State,
+        active_tab_id: u8,
+        param: &P,
+    ) where
+        D: SynthDevice<ParamId = P>,
+    {
+        self.unlatch_param(param);
+        let bank = device.context_bank(state, active_tab_id);
+        for (slot_idx, slot) in bank.iter().enumerate() {
+            if slot.as_ref() == Some(param) {
+                self.bank_takeover[slot_idx].unlatch();
+            }
+        }
+    }
+
+    /// Returns the latched flags for all 8 Context Bank slots.
+    pub fn bank_latched_flags(&self) -> [bool; 8] {
+        std::array::from_fn(|i| self.bank_takeover[i].latched)
+    }
+
+    /// Mirrors Context Bank latch flags from another thread (e.g. CLAP RT -> GUI badges).
+    pub fn set_bank_latched_flags(&mut self, flags: [bool; 8]) {
+        for (slot, latched) in self.bank_takeover.iter_mut().zip(flags) {
+            slot.latched = latched;
+        }
+    }
+
+    /// Mirrors the latched flag of an explicit binding from another thread (CLAP RT -> GUI).
+    pub fn set_explicit_latched(&mut self, param: &P, latched: bool) {
+        if let Some(key) = self.table.find_by_param(param) {
+            self.explicit_takeover.entry(key).or_default().latched = latched;
+        }
+    }
+
     /// Returns the runtime takeover state for an explicit binding key.
     pub fn explicit_takeover_state(&self, key: &MidiBindingKey) -> TakeoverState {
         self.explicit_takeover
@@ -392,8 +436,15 @@ impl<P: Clone + Eq + Hash> MidiLearnEngine<P> {
             let bank = device.context_bank(state, active_tab_id);
             if let Some(slot_idx) = bank.iter().position(|slot| slot.as_ref() == Some(param)) {
                 let cc = self.table.context_bank_ccs[slot_idx];
-                // If an explicit mapping has hijacked this CC (omni), it overrides the bank slot
-                if self.table.bindings.iter().any(|e| e.key.cc == cc && e.key.channel.is_none()) {
+                // Hide Context Bank badge if an explicit mapping shadows this CC
+                let bank_ch = self.table.context_bank_channel;
+                let shadowed = self.table.bindings.iter().any(|e| {
+                    e.key.cc == cc
+                        && (e.key.channel.is_none()
+                            || bank_ch.is_none()
+                            || e.key.channel == bank_ch)
+                });
+                if shadowed {
                     return None;
                 }
                 let latched = self.bank_takeover[slot_idx].latched;
@@ -438,9 +489,20 @@ impl<P: Clone + Eq + Hash> MidiLearnEngine<P> {
         let cc = raw_msg[1] & 0x7F;
         let cc_val = raw_msg[2] & 0x7F;
 
+        // Never capture or swallow MIDI Channel Mode Messages (CC#120 All Sound Off,
+        // CC#121 Reset All Controllers, CC#122 Local Control, CC#123..127 All Notes Off).
+        if cc >= 120 {
+            return MidiAction::PassThrough;
+        }
+
         // 1. Armed MIDI Learn captures the next incoming CC.
         if let Some(target_param) = self.armed_param.take() {
             let key = MidiBindingKey::channel_cc(channel, cc);
+            if let Some(old_key) = self.table.find_by_param(&target_param) {
+                if old_key != key {
+                    self.explicit_takeover.remove(&old_key);
+                }
+            }
             self.table.bind(key, target_param);
             // Start unlatched with current knob position recorded so learning never jumps.
             self.explicit_takeover.insert(

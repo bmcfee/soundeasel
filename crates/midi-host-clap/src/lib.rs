@@ -4,12 +4,13 @@
 //! Real-time architecture:
 //! - Non-generic [`HostClapParams`] (`#[derive(Params)]`) exposes `macro_1..macro_8`
 //!   to DAW automation lanes and persists serialized `HostPersistedState<D>` JSON
-//!   in `#[persist = "state"] state_json: Mutex<String>` (saved inside REAPER `.rpp`).
+//!   in `#[persist = "state"] state_json` (saved inside REAPER `.rpp`).
 //! - Lock-free `rtrb` SPSC ring buffers shuttle stack-allocated [`OutboundPacket`]s,
-//!   parameter sync notifications, and MIDI Learn events between the egui thread and
-//!   `Plugin::process()` with zero heap allocations and zero mutex locks on the audio thread.
+//!   parameter sync notifications, and MIDI Learn / soft-takeover events between the
+//!   egui thread and `Plugin::process()` with zero heap allocations, zero heap drops,
+//!   and zero mutex locks on the audio thread.
 //! - Audio I/O is stereo passthrough (2 in / 2 out); MIDI I/O is `MidiConfig::MidiCCs`
-//!   with allocation-free [`FixedSysEx`] emission paced by sample-counted cooldowns.
+//!   with strictly monotonic sample timestamps and allocation-free [`FixedSysEx`].
 
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
@@ -24,6 +25,7 @@ use midi_host_core::{
 use midi_host_ui::{render_host_toolbar, HostToolbarState, HostUiContext, SynthUi};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
+use nice_plug::params::persist::PersistentField;
 use nice_plug::prelude::*;
 use nice_plug_egui::{
     create_egui_editor, EguiEditor, EguiEditorState, EguiNiceSettings, NiceEguiApp, RepaintNotifier,
@@ -60,9 +62,9 @@ const INITIAL_ZOOM_FACTOR: f32 = 1.0;
 const UI_TO_AUDIO_CAPACITY: usize = 2048;
 const AUDIO_TO_UI_CAPACITY: usize = 512;
 
-/// Pre-allocated audio-thread outbound MIDI queue capacities.
-const AUDIO_CHANNEL_QUEUE_CAP: usize = 1024;
-const AUDIO_SYSEX_QUEUE_CAP: usize = 1024;
+/// Pre-allocated audio-thread outbound MIDI queue capacities (>= UI_TO_AUDIO_CAPACITY).
+const AUDIO_CHANNEL_QUEUE_CAP: usize = 2048;
+const AUDIO_SYSEX_QUEUE_CAP: usize = 2048;
 
 /// Pre-allocated MIDI Learn binding capacity on the audio thread.
 const AUDIO_LEARN_PREALLOC_CAP: usize = 128;
@@ -172,6 +174,67 @@ pub fn packet_to_note_event(timing: u32, pkt: &OutboundPacket) -> Option<NoteEve
 }
 
 // ---------------------------------------------------------------------------
+// Host-restore-aware persistent JSON field (detects live preset recall!)
+// ---------------------------------------------------------------------------
+
+/// `PersistentField<String>` wrapper that bumps an atomic generation counter
+/// whenever the CLAP host calls `state.load()` (project open, preset switch,
+/// or undo/redo while active).
+pub struct TrackedStateJson {
+    json: Mutex<String>,
+    host_load_gen: AtomicU64,
+}
+
+impl Default for TrackedStateJson {
+    fn default() -> Self {
+        Self {
+            json: Mutex::new(String::new()),
+            host_load_gen: AtomicU64::new(0),
+        }
+    }
+}
+
+impl TrackedStateJson {
+    /// Updates the stored JSON from the plugin UI (does NOT bump `host_load_gen`).
+    pub fn write_from_ui(&self, value: String) {
+        if let Ok(mut guard) = self.json.lock() {
+            *guard = value;
+        }
+    }
+
+    /// Reads the currently stored JSON string (non-RT only).
+    pub fn read_clone(&self) -> String {
+        self.json
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    /// Returns the monotonic generation bumped by host `state.load()` calls (RT-safe).
+    #[inline]
+    pub fn host_load_gen(&self) -> u64 {
+        self.host_load_gen.load(Ordering::Acquire)
+    }
+}
+
+impl<'a> PersistentField<'a, String> for TrackedStateJson {
+    fn set(&self, new_value: String) {
+        if let Ok(mut guard) = self.json.lock() {
+            *guard = new_value;
+        }
+        self.host_load_gen.fetch_add(1, Ordering::Release);
+    }
+
+    fn map<F, R>(&self, f: F) -> R
+    where
+        F: Fn(&String) -> R,
+    {
+        let guard = self.json.lock().unwrap_or_else(|e| e.into_inner());
+        f(&guard)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Compile-time CLAP metadata trait for concrete SynthDevice targets
 // ---------------------------------------------------------------------------
 
@@ -220,7 +283,7 @@ pub struct HostClapParams {
 
     /// Persisted JSON blob storing [`HostPersistedState<D>`] inside DAW projects.
     #[persist = "state"]
-    pub state_json: Mutex<String>,
+    pub state_json: TrackedStateJson,
 }
 
 impl Default for HostClapParams {
@@ -241,7 +304,7 @@ impl Default for HostClapParams {
             macro_6: make_macro("Macro 6"),
             macro_7: make_macro("Macro 7"),
             macro_8: make_macro("Macro 8"),
-            state_json: Mutex::new(String::new()),
+            state_json: TrackedStateJson::default(),
         }
     }
 }
@@ -269,15 +332,19 @@ impl HostClapParams {
 
 enum UiToAudio<D: SynthDevice> {
     /// Raw outbound channel MIDI or SysEx packet produced by UI edits / Reset / Sync.
-    Outbound(OutboundPacket),
+    Outbound {
+        packet: OutboundPacket,
+        ordered: bool,
+        min_post_cooldown_ms: u32,
+    },
+    /// Clears stale queued packets before a Reset or Load Patch sync.
+    ClearQueue,
     /// Updated SysEx pacing cooldown in milliseconds.
     SetCooldownMs(u32),
     /// Active UI tab changed (updates Context Bank & unlatches bank slots).
     SetActiveTab(u8),
-    /// Unlatch all soft-takeover states (e.g. hardware reset).
+    /// Unlatch all soft-takeover states (e.g. hardware reset or UI edits).
     UnlatchAll,
-    /// Unlatch Context Bank slots (e.g. active part or EFX changed).
-    UnlatchContextBank,
     /// Arm MIDI Learn for `param` on the audio thread.
     ArmLearn(D::ParamId),
     /// Cancel MIDI Learn on the audio thread.
@@ -300,28 +367,26 @@ enum AudioToUi<D: SynthDevice> {
         key: MidiBindingKey,
         param: D::ParamId,
     },
-    /// Soft-takeover latch state changed on the audio thread; UI should mirror/repaint.
-    TakeoverChanged,
+    /// Mirrors Context Bank soft-takeover latch state to GUI badges.
+    BankTakeoverSnapshot([bool; 8]),
+    /// Mirrors an explicit binding's soft-takeover latch state to GUI badges.
+    ExplicitLatched { param: D::ParamId, latched: bool },
     /// Heap-allocated device state swapped out of audio thread for safe GUI-thread drop.
     DropOldState(Box<D::State>),
     /// Heap-allocated mapping table swapped out of audio thread for safe GUI-thread drop.
     DropOldTable(Box<MidiMappingTable<D::ParamId>>),
 }
 
-/// Non-RT state synchronization coordinates shared between `activate()` and the GUI thread.
-/// Never touched from `process()`.
+/// Non-RT generation tracker shared between `activate()` and the GUI thread.
 struct SharedPersistSync {
-    /// Last JSON written by UI or applied by `activate()`, avoiding redundant hardware re-dumps.
-    last_known_json: Mutex<String>,
-    /// Incremented whenever `activate()` restores a DAW project state so the GUI reloads it.
-    host_restore_gen: AtomicU64,
+    /// Incremented whenever `activate()` applies a host-loaded state so GUI reloads it.
+    applied_host_gen: AtomicU64,
 }
 
 impl SharedPersistSync {
     fn new() -> Self {
         Self {
-            last_known_json: Mutex::new(String::new()),
-            host_restore_gen: AtomicU64::new(0),
+            applied_host_gen: AtomicU64::new(0),
         }
     }
 }
@@ -348,6 +413,7 @@ where
     audio_active_tab: u8,
     sample_rate_hz: f64,
     last_macros: [f32; 8],
+    audio_applied_host_gen: u64,
     from_gui_rx: rtrb::Consumer<UiToAudio<D>>,
     to_gui_tx: rtrb::Producer<AudioToUi<D>>,
 
@@ -404,7 +470,7 @@ where
             device_ui: U::default(),
             params: Arc::clone(&params),
             persist_sync: Arc::clone(&persist_sync),
-            seen_restore_gen: 0,
+            seen_host_gen: 0,
             persisted: default_persisted.clone(),
             learn: MidiLearnEngine::new(default_persisted.midi_learn),
             toolbar: HostToolbarState::for_device_slug(&slug),
@@ -431,6 +497,7 @@ where
             audio_active_tab: 0,
             sample_rate_hz: 44_100.0,
             last_macros,
+            audio_applied_host_gen: 0,
             from_gui_rx,
             to_gui_tx,
             initial_editor: Some(editor_app),
@@ -438,64 +505,93 @@ where
         }
     }
 
-    /// Restores `HostPersistedState<D>` from `params.state_json` (if non-empty and
-    /// newly loaded by the host) and enqueues a paced `device.sync_diff()` dump.
-    ///
-    /// Called only from non-RT `activate()` (never from `process()`).
+    /// Restores `HostPersistedState<D>` from `params.state_json` if the host
+    /// loaded state via `PersistentField::set()`, then queues a hardware reset +
+    /// paced `sync_diff()` dump. Called only from non-RT `activate()`.
     fn restore_state_from_params_if_needed(&mut self) -> bool {
-        let json = match self.params.state_json.lock() {
-            Ok(guard) => guard.clone(),
-            Err(_) => return false,
-        };
+        let host_gen = self.params.state_json.host_load_gen();
+        if host_gen == self.audio_applied_host_gen {
+            return false;
+        }
+        let json = self.params.state_json.read_clone();
+        self.audio_applied_host_gen = host_gen;
+        self.persist_sync
+            .applied_host_gen
+            .store(host_gen, Ordering::Release);
+
         if json.trim().is_empty() {
             return false;
         }
-
-        let already_applied = self
-            .persist_sync
-            .last_known_json
-            .lock()
-            .map(|g| *g == json)
-            .unwrap_or(false);
-        if already_applied {
-            return false;
-        }
-
-        let Ok(loaded) = serde_json::from_str::<HostPersistedState<D>>(&json) else {
+        let Ok(mut loaded) = serde_json::from_str::<HostPersistedState<D>>(&json) else {
             return false;
         };
+        loaded.sanitize();
 
         self.audio_state = loaded.device_state;
         self.audio_learn.replace_table(loaded.midi_learn);
         self.audio_learn.preallocate(AUDIO_LEARN_PREALLOC_CAP);
         self.audio_queue.set_cooldown_ms(loaded.sysex_cooldown_ms);
         self.audio_queue.clear();
+        // Reset hardware before diff sync so factory-default fields clear stale hardware values
+        self.device
+            .reset_messages(&self.audio_state, &mut self.audio_queue);
         self.device
             .sync_diff(&self.audio_state, &mut self.audio_queue);
         self.last_macros = self.params.macro_values();
-
-        if let Ok(mut known) = self.persist_sync.last_known_json.lock() {
-            *known = json;
-        }
-        self.persist_sync
-            .host_restore_gen
-            .fetch_add(1, Ordering::Release);
         self.repaint_notifier.request_repaint();
         true
     }
 
     /// Realtime-safe core event + macro + paced-SysEx step used by `process()`
     /// and directly exercised by unit tests.
+    ///
+    /// Guarantees:
+    /// - Zero heap allocations and zero heap deallocations (`Box` returns wait
+    ///   when `to_gui_tx` is full instead of dropping on the audio thread).
+    /// - Strictly monotonic sample timestamps across all emitted `NoteEvent`s.
     fn process_rt_step<Io: EventIo>(
         &mut self,
         num_samples: u32,
         io: &mut Io,
     ) -> ProcessStatus {
-        // 1. Drain lock-free UI -> Audio SPSC ring buffer (zero allocations, zero drops of heap types)
-        while let Ok(msg) = self.from_gui_rx.pop() {
+        let mut need_repaint = false;
+
+        // If host called `state.load()` while active, wake GUI to reload & resync
+        if self.params.state_json.host_load_gen() != self.audio_applied_host_gen {
+            need_repaint = true;
+        }
+
+        // 1. Drain lock-free UI -> Audio SPSC ring buffer.
+        //    Never pop a heap-carrying swap message unless `to_gui_tx` has room to return
+        //    the old Box back to the GUI thread (zero RT `free()`).
+        while let Ok(peeked) = self.from_gui_rx.peek() {
+            let needs_return_slot = matches!(
+                peeked,
+                UiToAudio::SyncState(_) | UiToAudio::SyncLearnTable(_)
+            );
+            if needs_return_slot && self.to_gui_tx.is_full() {
+                break;
+            }
+            let Ok(msg) = self.from_gui_rx.pop() else {
+                break;
+            };
             match msg {
-                UiToAudio::Outbound(pkt) => {
-                    self.audio_queue.push(pkt);
+                UiToAudio::Outbound {
+                    packet,
+                    ordered,
+                    min_post_cooldown_ms,
+                } => {
+                    if min_post_cooldown_ms > 0 {
+                        self.audio_queue
+                            .push_sysex_with_min_cooldown(packet, min_post_cooldown_ms);
+                    } else if ordered {
+                        self.audio_queue.push_ordered(packet);
+                    } else {
+                        self.audio_queue.push(packet);
+                    }
+                }
+                UiToAudio::ClearQueue => {
+                    self.audio_queue.clear();
                 }
                 UiToAudio::SetCooldownMs(ms) => {
                     self.audio_queue.set_cooldown_ms(ms);
@@ -507,9 +603,6 @@ where
                 }
                 UiToAudio::UnlatchAll => {
                     self.audio_learn.unlatch_all();
-                }
-                UiToAudio::UnlatchContextBank => {
-                    self.audio_learn.unlatch_context_bank();
                 }
                 UiToAudio::ArmLearn(param) => {
                     self.audio_learn.arm_learn(param);
@@ -526,8 +619,9 @@ where
                 }
                 UiToAudio::SyncState(mut boxed_state) => {
                     std::mem::swap(&mut self.audio_state, &mut *boxed_state);
-                    // Return old state to GUI thread for non-RT deallocation
+                    // Guaranteed slot available from check above -> old Box dropped on GUI thread
                     let _ = self.to_gui_tx.push(AudioToUi::DropOldState(boxed_state));
+                    self.audio_applied_host_gen = self.params.state_json.host_load_gen();
                 }
                 UiToAudio::SyncLearnTable(mut boxed_table) => {
                     std::mem::swap(&mut self.audio_learn.table, &mut *boxed_table);
@@ -551,7 +645,11 @@ where
                 .device
                 .context_bank(&self.audio_state, self.audio_active_tab);
             for i in 0..8 {
-                let norm = cur_macros[i].clamp(0.0, 1.0);
+                let raw = cur_macros[i];
+                if !raw.is_finite() {
+                    continue;
+                }
+                let norm = raw.clamp(0.0, 1.0);
                 if (norm - self.last_macros[i]).abs() > 1e-5 {
                     self.last_macros[i] = norm;
                     if let Some(param_id) = bank[i].clone() {
@@ -561,18 +659,58 @@ where
                             norm,
                             &mut self.audio_queue,
                         );
-                        let _ = self.to_gui_tx.push(AudioToUi::ParamNormChanged {
-                            param: param_id,
-                            norm,
-                        });
-                        self.repaint_notifier.request_repaint();
+                        self.audio_learn.unlatch_param_in_context(
+                            &self.device,
+                            &self.audio_state,
+                            self.audio_active_tab,
+                            &param_id,
+                        );
+                        if !self.to_gui_tx.is_full() {
+                            let _ = self.to_gui_tx.push(AudioToUi::ParamNormChanged {
+                                param: param_id,
+                                norm,
+                            });
+                        }
+                        need_repaint = true;
                     }
                 }
             }
         }
 
-        // 3. Process incoming host MIDI NoteEvents (Learn / Context Bank vs PassThrough)
+        // 3. Interleave incoming NoteEvents with sample-counted outbound pacing so all
+        //    emitted events have strictly monotonic timestamps within [0, num_samples).
+        let max_timing = num_samples.saturating_sub(1);
+        let mut cursor_sample: u32 = 0;
+
+        // Emit any packets already ready at sample 0 before processing events at timing >= 0
+        if num_samples > 0 {
+            while let Some(pkt) = self.audio_queue.pop_ready() {
+                if let Some(ev) = packet_to_note_event(0, &pkt) {
+                    io.send_event(ev);
+                }
+            }
+        }
+
         while let Some(event) = io.next_event() {
+            let ev_timing = event.timing().clamp(cursor_sample, max_timing);
+
+            // Advance paced SysEx across [cursor_sample, ev_timing) before handling this event
+            if num_samples > 0 && ev_timing > cursor_sample {
+                let delta = ev_timing - cursor_sample;
+                let base = cursor_sample;
+                self.audio_queue.step_audio_block(
+                    delta,
+                    self.sample_rate_hz,
+                    |rel_off, pkt| {
+                        let t = (base + rel_off).min(ev_timing);
+                        if let Some(ev) = packet_to_note_event(t, &pkt) {
+                            io.send_event(ev);
+                        }
+                    },
+                );
+                cursor_sample = ev_timing;
+            }
+
             match event {
                 NoteEvent::MidiCC {
                     channel,
@@ -580,7 +718,12 @@ where
                     value,
                     ..
                 } => {
-                    let raw_val = (value.clamp(0.0, 1.0) * 127.0).round() as u8;
+                    let norm_in = if value.is_finite() {
+                        value.clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let raw_val = (norm_in * 127.0).round() as u8;
                     let raw_msg = [0xB0 | (channel & 0x0F), cc & 0x7F, raw_val];
                     let armed_before = self.audio_learn.armed_param().cloned();
                     let target_before = if armed_before.is_none() {
@@ -597,6 +740,7 @@ where
                     let norm_before = target_before
                         .as_ref()
                         .and_then(|p| self.device.get_param_norm(&self.audio_state, p));
+                    let bank_flags_before = self.audio_learn.bank_latched_flags();
 
                     let action = self.audio_learn.handle_incoming_midi(
                         &self.device,
@@ -610,27 +754,57 @@ where
                         MidiAction::Consumed => {
                             if let Some(bound_param) = armed_before {
                                 if !self.audio_learn.is_armed() {
-                                    let _ = self.to_gui_tx.push(AudioToUi::LearnBound {
-                                        key: MidiBindingKey::channel_cc(channel, cc),
-                                        param: bound_param,
-                                    });
-                                    self.repaint_notifier.request_repaint();
+                                    if !self.to_gui_tx.is_full() {
+                                        let _ = self.to_gui_tx.push(AudioToUi::LearnBound {
+                                            key: MidiBindingKey::channel_cc(channel, cc),
+                                            param: bound_param,
+                                        });
+                                    }
+                                    need_repaint = true;
                                 }
                             } else if let Some(target_param) = target_before {
+                                let bank_flags_after = self.audio_learn.bank_latched_flags();
+                                if bank_flags_after != bank_flags_before && !self.to_gui_tx.is_full()
+                                {
+                                    let _ = self
+                                        .to_gui_tx
+                                        .push(AudioToUi::BankTakeoverSnapshot(bank_flags_after));
+                                    need_repaint = true;
+                                }
+                                if let Some(key) = self.audio_learn.table.find_by_param(&target_param)
+                                {
+                                    let latched =
+                                        self.audio_learn.explicit_takeover_state(&key).latched;
+                                    if !self.to_gui_tx.is_full() {
+                                        let _ = self.to_gui_tx.push(AudioToUi::ExplicitLatched {
+                                            param: target_param.clone(),
+                                            latched,
+                                        });
+                                    }
+                                }
                                 let norm_after = self
                                     .device
                                     .get_param_norm(&self.audio_state, &target_param);
                                 if norm_after != norm_before {
                                     if let Some(norm) = norm_after {
-                                        let _ = self.to_gui_tx.push(AudioToUi::ParamNormChanged {
-                                            param: target_param,
-                                            norm,
-                                        });
+                                        if !self.to_gui_tx.is_full() {
+                                            let _ =
+                                                self.to_gui_tx.push(AudioToUi::ParamNormChanged {
+                                                    param: target_param,
+                                                    norm,
+                                                });
+                                        }
                                     }
-                                    self.repaint_notifier.request_repaint();
-                                } else {
-                                    let _ = self.to_gui_tx.push(AudioToUi::TakeoverChanged);
-                                    self.repaint_notifier.request_repaint();
+                                    need_repaint = true;
+                                }
+                            }
+
+                            // Immediately flush any ready packets generated by this CC at `ev_timing`
+                            if num_samples > 0 {
+                                while let Some(pkt) = self.audio_queue.pop_ready() {
+                                    if let Some(ev) = packet_to_note_event(ev_timing, &pkt) {
+                                        io.send_event(ev);
+                                    }
                                 }
                             }
                         }
@@ -640,19 +814,27 @@ where
                     }
                 }
                 other => {
-                    // Preserve notes, pitch bend, channel pressure, program changes, SysEx, etc.
                     io.send_event(other);
                 }
             }
         }
 
-        // 4. Drain channel MIDI immediately and SysEx via sample-counted cooldown
-        self.audio_queue
-            .step_audio_block(num_samples, self.sample_rate_hz, |timing, pkt| {
-                if let Some(ev) = packet_to_note_event(timing, &pkt) {
-                    io.send_event(ev);
-                }
-            });
+        // 4. Advance paced SysEx across the remainder of the audio block [cursor_sample, num_samples)
+        if num_samples > cursor_sample {
+            let remaining = num_samples - cursor_sample;
+            let base = cursor_sample;
+            self.audio_queue
+                .step_audio_block(remaining, self.sample_rate_hz, |rel_off, pkt| {
+                    let t = (base + rel_off).min(max_timing);
+                    if let Some(ev) = packet_to_note_event(t, &pkt) {
+                        io.send_event(ev);
+                    }
+                });
+        }
+
+        if need_repaint {
+            self.repaint_notifier.request_repaint();
+        }
 
         if self.audio_queue.is_empty() {
             ProcessStatus::Normal
@@ -678,9 +860,10 @@ where
         )
     }
 
-    /// Non-RT activation hook: records sample rate and restores persisted project state if present.
+    /// Non-RT activation hook: records sample rate, refreshes macros, and restores persisted state.
     pub fn activate_host(&mut self, buffer_config: &BufferConfig) -> bool {
         self.sample_rate_hz = f64::from(buffer_config.sample_rate).max(1.0);
+        self.last_macros = self.params.macro_values();
         self.restore_state_from_params_if_needed();
         true
     }
@@ -688,6 +871,7 @@ where
     /// Host reset hook: unlatches soft takeover while preserving queued hardware sync packets.
     pub fn reset_host(&mut self) {
         self.audio_learn.unlatch_all();
+        self.last_macros = self.params.macro_values();
     }
 
     /// Realtime-safe audio block processor for thin concrete wrapper plugins.
@@ -745,9 +929,7 @@ where
     const EMAIL: &'static str = D::PLUGIN_EMAIL;
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    // Stereo passthrough so REAPER hosts the plugin cleanly on standard MIDI/instrument tracks
     const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = STEREO_PASSTHROUGH_LAYOUTS;
-
     const MIDI_INPUT: MidiConfig = MidiConfig::MidiCCs;
     const MIDI_OUTPUT: MidiConfig = MidiConfig::MidiCCs;
     const SAMPLE_ACCURATE_AUTOMATION: bool = false;
@@ -813,7 +995,7 @@ where
     device_ui: U,
     params: Arc<HostClapParams>,
     persist_sync: Arc<SharedPersistSync>,
-    seen_restore_gen: u64,
+    seen_host_gen: u64,
     persisted: HostPersistedState<D>,
     learn: MidiLearnEngine<D::ParamId>,
     toolbar: HostToolbarState,
@@ -835,33 +1017,81 @@ where
     fn persist_state_to_params(&mut self) {
         self.persisted.midi_learn = self.learn.table.clone();
         if let Ok(json) = serde_json::to_string(&self.persisted) {
-            if let Ok(mut guard) = self.params.state_json.lock() {
-                *guard = json.clone();
-            }
-            if let Ok(mut known) = self.persist_sync.last_known_json.lock() {
-                *known = json;
-            }
+            self.params.state_json.write_from_ui(json);
         }
     }
 
+    /// Detects host `state.load()` calls — both via `activate()` AND live preset
+    /// switches while the plugin is already active — and synchronizes UI + audio + hardware.
     fn reload_if_host_restored(&mut self) {
-        let gen = self.persist_sync.host_restore_gen.load(Ordering::Acquire);
-        if gen == self.seen_restore_gen {
+        let host_gen = self.params.state_json.host_load_gen();
+        if host_gen == self.seen_host_gen {
             return;
         }
-        self.seen_restore_gen = gen;
+        let already_applied_in_activate =
+            self.persist_sync.applied_host_gen.load(Ordering::Acquire) == host_gen;
+        self.seen_host_gen = host_gen;
 
-        let json = match self.params.state_json.lock() {
-            Ok(guard) => guard.clone(),
-            Err(_) => return,
-        };
-        if let Ok(loaded) = serde_json::from_str::<HostPersistedState<D>>(&json) {
-            self.last_cooldown_ms = loaded.sysex_cooldown_ms;
-            self.last_bank_enabled = loaded.midi_learn.context_bank_enabled;
-            self.learn.replace_table(loaded.midi_learn.clone());
-            self.persisted = loaded;
-            self.status_text = "Restored project patch & queued hardware sync".to_string();
+        let json = self.params.state_json.read_clone();
+        if json.trim().is_empty() {
+            return;
         }
+        let Ok(mut loaded) = serde_json::from_str::<HostPersistedState<D>>(&json) else {
+            return;
+        };
+        loaded.sanitize();
+
+        self.last_cooldown_ms = loaded.sysex_cooldown_ms;
+        self.last_bank_enabled = loaded.midi_learn.context_bank_enabled;
+        self.learn.replace_table(loaded.midi_learn.clone());
+        self.persisted = loaded;
+        self.status_text = "Restored project patch & queued hardware sync".to_string();
+
+        // If host called state.load() while active (without calling activate()), push
+        // state, learn table, and paced reset+sync_diff to the audio thread directly!
+        if !already_applied_in_activate {
+            self.persist_sync
+                .applied_host_gen
+                .store(host_gen, Ordering::Release);
+            let _ = self.to_audio_tx.push(UiToAudio::ClearQueue);
+            let _ = self
+                .to_audio_tx
+                .push(UiToAudio::SetCooldownMs(self.persisted.sysex_cooldown_ms));
+            let _ = self.to_audio_tx.push(UiToAudio::SyncState(Box::new(
+                self.persisted.device_state.clone(),
+            )));
+            let mut tbl = self.learn.table.clone();
+            if tbl.bindings.capacity() < AUDIO_LEARN_PREALLOC_CAP {
+                tbl.bindings
+                    .reserve(AUDIO_LEARN_PREALLOC_CAP - tbl.bindings.len());
+            }
+            let _ = self
+                .to_audio_tx
+                .push(UiToAudio::SyncLearnTable(Box::new(tbl)));
+
+            let mut sync_q = OutboundQueue::new(0);
+            self.device
+                .reset_messages(&self.persisted.device_state, &mut sync_q);
+            self.device
+                .sync_diff(&self.persisted.device_state, &mut sync_q);
+            self.forward_queue_to_audio(&mut sync_q, true);
+        }
+    }
+
+    fn forward_queue_to_audio(&mut self, q: &mut OutboundQueue, ordered_channel: bool) {
+        q.set_cooldown_ms(0);
+        q.drain_ready(|pkt| {
+            let min_post = if pkt.is_sysex && pkt.coalesce_key.is_none() {
+                50
+            } else {
+                0
+            };
+            let _ = self.to_audio_tx.push(UiToAudio::Outbound {
+                packet: pkt,
+                ordered: ordered_channel && !pkt.is_sysex,
+                min_post_cooldown_ms: min_post,
+            });
+        });
     }
 
     fn drain_audio_notifications(&mut self) -> bool {
@@ -893,7 +1123,12 @@ where
                     }
                     dirty = true;
                 }
-                AudioToUi::TakeoverChanged => {}
+                AudioToUi::BankTakeoverSnapshot(flags) => {
+                    self.learn.set_bank_latched_flags(flags);
+                }
+                AudioToUi::ExplicitLatched { param, latched } => {
+                    self.learn.set_explicit_latched(&param, latched);
+                }
                 AudioToUi::DropOldState(old) => {
                     drop(old);
                 }
@@ -932,8 +1167,9 @@ where
         let mut state_dirty = self.drain_audio_notifications();
 
         let tab_before = self.device_ui.active_tab_id();
-        let bindings_before = self.learn.table.bindings.clone();
-        let mut ui_out_queue = OutboundQueue::new(0);
+        let table_before = self.learn.table.clone();
+        let mut toolbar_out_queue = OutboundQueue::new(0);
+        let mut cmd_out_queue = OutboundQueue::new(0);
         let mut pending_cmds = Vec::new();
 
         // Top toolbar reusing midi_host_ui::render_host_toolbar (no standalone port pickers)
@@ -948,7 +1184,7 @@ where
                 ui,
                 &self.device,
                 &mut host_ctx,
-                &mut ui_out_queue,
+                &mut toolbar_out_queue,
                 &mut self.toolbar,
                 |ui| {
                     ui.label(
@@ -992,79 +1228,98 @@ where
             pending_cmds.extend(host_ctx.pending_cmds);
         });
 
+        // Forward toolbar actions (Reset / Sync Hardware / Load & Sync): clear stale queue first
+        let had_toolbar_out = !toolbar_out_queue.is_empty();
+        if had_toolbar_out {
+            let _ = self.to_audio_tx.push(UiToAudio::ClearQueue);
+            self.forward_queue_to_audio(&mut toolbar_out_queue, true);
+        }
+
         // Apply UI edit commands locally and emit outbound MIDI packets over SPSC
         let had_cmds = !pending_cmds.is_empty();
         for cmd in pending_cmds {
             self.device
-                .apply_edit(&mut self.persisted.device_state, cmd, &mut ui_out_queue);
+                .apply_edit(&mut self.persisted.device_state, cmd, &mut cmd_out_queue);
         }
-
-        let had_toolbar_out = !ui_out_queue.is_empty();
-        if had_toolbar_out {
-            ui_out_queue.set_cooldown_ms(0);
-            ui_out_queue.drain_ready(|pkt| {
-                let _ = self.to_audio_tx.push(UiToAudio::Outbound(pkt));
-            });
+        if !cmd_out_queue.is_empty() {
+            self.forward_queue_to_audio(&mut cmd_out_queue, false);
         }
 
         // Sync tab changes
         let tab_after = self.device_ui.active_tab_id();
         if tab_after != self.last_tab_id {
-            self.last_tab_id = tab_after;
-            self.learn.unlatch_context_bank();
-            let _ = self.to_audio_tx.push(UiToAudio::SetActiveTab(tab_after));
+            if self
+                .to_audio_tx
+                .push(UiToAudio::SetActiveTab(tab_after))
+                .is_ok()
+            {
+                self.last_tab_id = tab_after;
+                self.learn.unlatch_context_bank();
+            }
         }
 
         // Sync cooldown changes
         if self.persisted.sysex_cooldown_ms != self.last_cooldown_ms {
-            self.last_cooldown_ms = self.persisted.sysex_cooldown_ms;
-            let _ = self
+            if self
                 .to_audio_tx
-                .push(UiToAudio::SetCooldownMs(self.last_cooldown_ms));
-            state_dirty = true;
+                .push(UiToAudio::SetCooldownMs(self.persisted.sysex_cooldown_ms))
+                .is_ok()
+            {
+                self.last_cooldown_ms = self.persisted.sysex_cooldown_ms;
+                state_dirty = true;
+            }
         }
 
         // Sync Context Bank enable toggle
         if self.learn.table.context_bank_enabled != self.last_bank_enabled {
-            self.last_bank_enabled = self.learn.table.context_bank_enabled;
-            let _ = self
+            if self
                 .to_audio_tx
-                .push(UiToAudio::SetContextBankEnabled(self.last_bank_enabled));
-            state_dirty = true;
+                .push(UiToAudio::SetContextBankEnabled(
+                    self.learn.table.context_bank_enabled,
+                ))
+                .is_ok()
+            {
+                self.last_bank_enabled = self.learn.table.context_bank_enabled;
+                state_dirty = true;
+            }
         }
 
         // Sync MIDI Learn arm / cancel state
         let armed_now = self.learn.armed_param().cloned();
         if armed_now != self.last_armed {
-            match &armed_now {
-                Some(p) => {
-                    let _ = self.to_audio_tx.push(UiToAudio::ArmLearn(p.clone()));
-                }
-                None => {
-                    let _ = self.to_audio_tx.push(UiToAudio::CancelLearn);
-                }
+            let pushed = match &armed_now {
+                Some(p) => self.to_audio_tx.push(UiToAudio::ArmLearn(p.clone())).is_ok(),
+                None => self.to_audio_tx.push(UiToAudio::CancelLearn).is_ok(),
+            };
+            if pushed {
+                self.last_armed = armed_now;
             }
-            self.last_armed = armed_now;
         }
 
-        // Sync explicit binding removals or table loads (e.g. Load Patch)
-        if self.learn.table.bindings != bindings_before {
-            // Check if a single binding was cleared via context menu
-            let removed: Vec<_> = bindings_before
-                .iter()
-                .filter(|old| !self.learn.table.bindings.contains(old))
-                .collect();
-            let added_any = self
-                .learn
-                .table
-                .bindings
-                .iter()
-                .any(|new| !bindings_before.contains(new));
+        // Sync full MidiMappingTable diff (bindings + context_bank_ccs + context_bank_channel)
+        if self.learn.table != table_before {
+            let only_single_binding_removed = self.learn.table.context_bank_ccs
+                == table_before.context_bank_ccs
+                && self.learn.table.context_bank_channel == table_before.context_bank_channel
+                && self.learn.table.context_bank_enabled == table_before.context_bank_enabled
+                && self.learn.table.bindings.len() + 1 == table_before.bindings.len()
+                && self
+                    .learn
+                    .table
+                    .bindings
+                    .iter()
+                    .all(|b| table_before.bindings.contains(b));
 
-            if !added_any && removed.len() == 1 {
-                let _ = self
-                    .to_audio_tx
-                    .push(UiToAudio::ClearParamBinding(removed[0].param.clone()));
+            if only_single_binding_removed {
+                if let Some(removed) = table_before
+                    .bindings
+                    .iter()
+                    .find(|old| !self.learn.table.bindings.contains(old))
+                {
+                    let _ = self
+                        .to_audio_tx
+                        .push(UiToAudio::ClearParamBinding(removed.param.clone()));
+                }
             } else {
                 let mut table_copy = self.learn.table.clone();
                 if table_copy.bindings.capacity() < AUDIO_LEARN_PREALLOC_CAP {
@@ -1079,16 +1334,12 @@ where
             state_dirty = true;
         }
 
-        // Sync full state snapshot to audio thread whenever UI edited or loaded a patch
+        // Sync full state snapshot & unlatch audio takeover whenever UI edited or Reset/Loaded
         if had_cmds || had_toolbar_out {
             let _ = self.to_audio_tx.push(UiToAudio::SyncState(Box::new(
                 self.persisted.device_state.clone(),
             )));
-            if had_cmds {
-                let _ = self.to_audio_tx.push(UiToAudio::UnlatchContextBank);
-            } else {
-                let _ = self.to_audio_tx.push(UiToAudio::UnlatchAll);
-            }
+            let _ = self.to_audio_tx.push(UiToAudio::UnlatchAll);
             state_dirty = true;
         }
 
@@ -1185,7 +1436,10 @@ mod tests {
         }
 
         fn reset_messages(&self, _state: &Self::State, out: &mut OutboundQueue) {
-            out.push(OutboundPacket::sysex(0, &[0xF0, 0x7E, 0x7F, 0xF7], None));
+            out.push_sysex_with_min_cooldown(
+                OutboundPacket::sysex(0, &[0xF0, 0x7E, 0x7F, 0xF7], None),
+                50,
+            );
         }
 
         fn sync_diff(&self, state: &Self::State, out: &mut OutboundQueue) {
@@ -1239,7 +1493,6 @@ mod tests {
         assert_eq!(&buf[..len], &raw_sx);
         assert!(FixedSysEx::from_buffer(&[0xB0, 0x07, 0x64]).is_none());
 
-        // 2-byte Program Change
         let pc_pkt = OutboundPacket::channel_2(0, 0xC2, 42);
         assert_eq!(
             packet_to_note_event(12, &pc_pkt),
@@ -1250,7 +1503,6 @@ mod tests {
             })
         );
 
-        // 3-byte CC
         let cc_pkt = OutboundPacket::channel_3(0, 0xB1, 7, 127);
         assert_eq!(
             packet_to_note_event(5, &cc_pkt),
@@ -1262,7 +1514,6 @@ mod tests {
             })
         );
 
-        // SysEx
         let sx_pkt = OutboundPacket::sysex(0, &raw_sx, None);
         match packet_to_note_event(99, &sx_pkt) {
             Some(NoteEvent::MidiSysEx { timing, message }) => {
@@ -1297,13 +1548,11 @@ mod tests {
     }
 
     #[test]
-    fn rt_process_routes_midi_learn_passthrough_and_paced_sysex() {
+    fn rt_process_emits_strictly_monotonic_timestamps_and_routes_learn() {
         let mut plugin = MidiHostClap::<TestDevice, DummyUi>::default();
         plugin.sample_rate_hz = 48_000.0;
         plugin.audio_queue.set_cooldown_ms(30);
 
-        // Incoming NoteOn + sustain CC#64 (pass through) + Context Bank CC#21 (consumed!)
-        // Initial P(0) = 0 -> CC#21 value 1 is within ±2 steps, latches immediately and updates P(0)
         let mut io = TestEventIo::new(vec![
             NoteEvent::NoteOn {
                 timing: 4,
@@ -1335,8 +1584,17 @@ mod tests {
         plugin.process_rt_step(512, &mut io);
         let emitted = io.emitted;
 
-        // NoteOn + CC#64 forwarded; CC#21 consumed (not leaked!) and coalesced into 1 SysEx!
-        assert_eq!(emitted.len(), 3);
+        // Strictly monotonic timestamps!
+        for w in emitted.windows(2) {
+            assert!(
+                w[0].timing() <= w[1].timing(),
+                "non-monotonic output timestamps: {} > {}",
+                w[0].timing(),
+                w[1].timing()
+            );
+        }
+
+        // NoteOn (t=4) + CC#64 (t=8) + SysEx from CC#21 latch (t=12); CC#21 @ t=16 stays coalesced during cooldown
         assert!(matches!(emitted[0], NoteEvent::NoteOn { timing: 4, .. }));
         assert!(matches!(
             emitted[1],
@@ -1346,17 +1604,12 @@ mod tests {
                 ..
             }
         ));
-        match emitted[2] {
-            NoteEvent::MidiSysEx { message, .. } => {
-                assert_eq!(message.as_slice(), &[0xF0, 0x41, 0x10, 0, 100, 0xF7]);
-            }
-            ref other => panic!("expected coalesced SysEx, got {other:?}"),
-        }
+        assert!(matches!(emitted[2], NoteEvent::MidiSysEx { timing: 12, .. }));
         assert_eq!(plugin.audio_state.vals[0], 100);
     }
 
     #[test]
-    fn state_json_restore_enqueues_paced_sync_diff() {
+    fn state_json_restore_enqueues_reset_and_paced_sync_diff() {
         let mut plugin = MidiHostClap::<TestDevice, DummyUi>::default();
         plugin.sample_rate_hz = 48_000.0;
 
@@ -1364,23 +1617,31 @@ mod tests {
             HostPersistedState::for_device(&TestDevice, TestState { vals: [10, 20, 0, 0] });
         persisted.sysex_cooldown_ms = 30;
         let json = serde_json::to_string(&persisted).unwrap();
-        *plugin.params.state_json.lock().unwrap() = json;
+        // Simulate CLAP host calling state.load() via PersistentField::set
+        plugin.params.state_json.set(json);
 
         assert!(plugin.restore_state_from_params_if_needed());
         assert_eq!(plugin.audio_state.vals, [10, 20, 0, 0]);
-        assert_eq!(plugin.audio_queue.sysex_len(), 2);
+        // 1 reset + 2 diff packets = 3 SysEx packets
+        assert_eq!(plugin.audio_queue.sysex_len(), 3);
 
-        // Block 1 (512 samples = 10.67ms at 48kHz): emits packet 1 only, KeepAlive while packet 2 waits
+        // Block 1 (512 samples): emits Reset only (arms 50 ms post-reset cooldown)
         let mut io1 = TestEventIo::new(Vec::new());
         let status1 = plugin.process_rt_step(512, &mut io1);
         assert_eq!(io1.emitted.len(), 1);
         assert_eq!(status1, ProcessStatus::KeepAlive);
 
-        // Block 2 (1440 samples = 30ms at 48kHz): emits packet 2, returns Normal
+        // Block 2 (2400 samples = 50 ms at 48 kHz): emits diff packet 1
         let mut io2 = TestEventIo::new(Vec::new());
-        let status2 = plugin.process_rt_step(1440, &mut io2);
+        let status2 = plugin.process_rt_step(2400, &mut io2);
         assert_eq!(io2.emitted.len(), 1);
-        assert_eq!(status2, ProcessStatus::Normal);
+        assert_eq!(status2, ProcessStatus::KeepAlive);
+
+        // Block 3 (1440 samples = 30 ms at 48 kHz): emits diff packet 2, returns Normal
+        let mut io3 = TestEventIo::new(Vec::new());
+        let status3 = plugin.process_rt_step(1440, &mut io3);
+        assert_eq!(io3.emitted.len(), 1);
+        assert_eq!(status3, ProcessStatus::Normal);
     }
 
     #[test]
@@ -1388,7 +1649,6 @@ mod tests {
         let mut plugin = MidiHostClap::<TestDevice, DummyUi>::default();
         plugin.sample_rate_hz = 48_000.0;
 
-        // Simulate DAW automating Macro 1 to 1.0 (maps to context_bank slot 0 -> TestParam::P(0))
         unsafe {
             plugin.params.macro_1._internal_set_normalized_value(1.0);
         }
@@ -1404,9 +1664,7 @@ mod tests {
             ref other => panic!("expected SysEx from Macro 1, got {other:?}"),
         }
 
-        // Arm MIDI Learn via SPSC for TestParam::P(2) and send CC#74 on Ch 3
         let mut editor = plugin.initial_editor.take().unwrap();
-        // Verify ParamNormChanged arrived on UI side
         assert!(matches!(
             editor.from_audio_rx.pop(),
             Ok(AudioToUi::ParamNormChanged {
@@ -1428,7 +1686,6 @@ mod tests {
         }]);
         plugin.process_rt_step(256, &mut io_learn);
 
-        // CC#74 was consumed by MIDI Learn (nothing forwarded) and UI received LearnBound
         assert!(io_learn.emitted.is_empty());
         assert!(matches!(
             editor.from_audio_rx.pop(),

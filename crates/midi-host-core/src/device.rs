@@ -56,6 +56,12 @@ pub trait SynthDevice: Send + Sync + 'static {
     /// Enqueues hardware reset message(s) (e.g. GS Reset) without coalescing.
     fn reset_messages(&self, state: &Self::State, out: &mut OutboundQueue);
 
+    /// Resets `state` to hardware power-on / post-reset defaults while preserving
+    /// host-addressing settings (such as Roland Device ID or MIDI port).
+    fn reset_state(&self, state: &mut Self::State) {
+        *state = Self::State::default();
+    }
+
     /// Enqueues all MIDI messages needed to synchronize hardware to `state`
     /// starting from the device's power-on / reset defaults.
     fn sync_diff(&self, state: &Self::State, out: &mut OutboundQueue);
