@@ -1475,8 +1475,8 @@ pub fn render_host_toolbar<D: SynthDevice>(
 
         let aud_label = match toolbar.audition_mode {
             AuditionMode::Note => "Audition",
-            AuditionMode::Triad => "Audition ♫",
-            AuditionMode::DrumHit => "Audition 🥁",
+            AuditionMode::Triad => "Audition (Triad)",
+            AuditionMode::DrumHit => "Audition (Drum)",
         };
         let aud_resp = ui
             .button(aud_label)

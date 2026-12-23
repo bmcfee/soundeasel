@@ -124,6 +124,7 @@ jobs:
           mkdir -p "dist/${STAGE}"
           cp -R target/bundled/soundeasel-sc88pro.clap "dist/${STAGE}/"
           cp target/release/soundeasel-sc88pro "dist/${STAGE}/"
+          cp -R exports "dist/${STAGE}/exports"
           cp LICENSE* "dist/${STAGE}/" 2>/dev/null || true
           COPYFILE_DISABLE=1 tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
           (
@@ -144,6 +145,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "dist/$stage" | Out-Null
           Copy-Item -Recurse "target/bundled/soundeasel-sc88pro.clap" "dist/$stage/"
           Copy-Item "target/release/soundeasel-sc88pro.exe" "dist/$stage/"
+          Copy-Item -Recurse "exports" "dist/$stage/exports"
           Compress-Archive -Path "dist/$stage" -DestinationPath "dist/$stage.zip" -Force
           $hash = (Get-FileHash -Algorithm SHA256 "dist/$stage.zip").Hash.ToLower()
           "$hash  $stage.zip" | Out-File -Encoding ascii "dist/$stage.zip.sha256"
@@ -193,7 +195,7 @@ jobs:
           body: |
             ## Pre-built Assets
 
-            Each archive contains both the **CLAP plugin** (`soundeasel-sc88pro.clap`) and the **standalone desktop controller** (`soundeasel-sc88pro`).
+            Each archive contains the **CLAP plugin** (`soundeasel-sc88pro.clap`), the **standalone desktop controller** (`soundeasel-sc88pro`), and DAW bank definition files (`exports/sc88pro.reabank` & `exports/sc88pro.midnam`).
 
             ### CLAP Installation Paths
             - **Linux**: `~/.clap/soundeasel-sc88pro.clap`

@@ -2093,7 +2093,7 @@ where
                 &mut self.toolbar,
                 |ui| {
                     ui.label(
-                        RichText::new("CLAP MIDI Out → Track Hardware Output")
+                        RichText::new("CLAP MIDI Out -> Track Hardware Output")
                             .size(11.0)
                             .weak(),
                     );

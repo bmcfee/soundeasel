@@ -170,7 +170,7 @@ impl Sc88ProUi {
             if ui
                 .add_enabled(
                     preview_enabled,
-                    egui::Button::new(RichText::new("▶").strong()),
+                    egui::Button::new(RichText::new("Play").strong()),
                 )
                 .on_hover_text(if rhythm_map != 0 {
                     "Preview active drum kit (Kick hit)"
@@ -195,7 +195,7 @@ impl Sc88ProUi {
                     .hint_text("Search all families (e.g. rhodes, 303, brass)...")
                     .desired_width(search_w),
             );
-            if !self.browser_query.is_empty() && ui.button("✕").clicked() {
+            if !self.browser_query.is_empty() && ui.button("X").clicked() {
                 self.browser_query.clear();
             }
         });
@@ -522,7 +522,7 @@ impl Sc88ProUi {
                     .color(Color32::from_rgb(130, 195, 255)),
                 );
                 ui.label(
-                    RichText::new(format!("(Click to assign → Part {:02})", part_idx + 1))
+                    RichText::new(format!("(Click to assign -> Part {:02})", part_idx + 1))
                         .size(10.5)
                         .weak(),
                 );
@@ -619,7 +619,7 @@ impl Sc88ProUi {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = col_gap;
                                 let bank_tag = if *bank_msb == 0 {
-                                    "000 ★".to_string()
+                                    "000 *".to_string()
                                 } else {
                                     format!("{bank_msb:03}")
                                 };
@@ -963,7 +963,7 @@ impl Sc88ProUi {
                                             if ui
                                                 .add_enabled(
                                                     can_preview,
-                                                    egui::Button::new("▶").small(),
+                                                    egui::Button::new(">").small(),
                                                 )
                                                 .on_hover_text(format!(
                                                     "Preview {} (note {})",
@@ -1130,7 +1130,7 @@ fn render_tone_cell(
     let is_cur = cur_map == t.map && cur_bank == t.bank_msb && cur_prog == t.program;
     let accent = map_accent_color(t.map);
     let mut lbl = if is_cur {
-        format!("✓ {}", t.name)
+        format!("* {}", t.name)
     } else {
         t.name.clone()
     };

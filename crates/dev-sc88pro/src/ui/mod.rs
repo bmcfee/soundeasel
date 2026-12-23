@@ -1184,7 +1184,7 @@ impl Sc88ProUi {
                                         .selected(is_cur),
                                     )
                                     .on_hover_text(format!(
-                                        "{} @ {:.1} BPM = {:.1} ms → {:.1} ms (0x{:02X})",
+                                        "{} @ {:.1} BPM = {:.1} ms -> {:.1} ms (0x{:02X})",
                                         sub.short_label(),
                                         host_bpm,
                                         target_ms,
@@ -1198,7 +1198,7 @@ impl Sc88ProUi {
                                         value: snapped_byte,
                                     });
                                     ctx.set_status(format!(
-                                        "Global Delay Time Center → {} ({:.1} ms @ {:.1} BPM)",
+                                        "Global Delay Time Center -> {} ({:.1} ms @ {:.1} BPM)",
                                         sub.short_label(),
                                         actual_ms,
                                         host_bpm

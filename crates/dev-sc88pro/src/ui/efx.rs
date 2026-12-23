@@ -120,7 +120,7 @@ impl Sc88ProUi {
                     let cur_pos: usize = active_algo.map_or(0, |a| usize::from(a.index));
                     let total_slots = cat.efx.algorithms.len() + 1;
                     if ui
-                        .button("◀")
+                        .button("<")
                         .on_hover_text("Previous EFX algorithm")
                         .clicked()
                     {
@@ -133,7 +133,7 @@ impl Sc88ProUi {
                         select_efx_by_slot(next_pos, ctx);
                     }
                     if ui
-                        .button("▶")
+                        .button(">")
                         .on_hover_text("Next EFX algorithm")
                         .clicked()
                     {
@@ -193,7 +193,7 @@ impl Sc88ProUi {
                             .hint_text("Search EFX...")
                             .desired_width(130.0),
                     );
-                    if searching && ui.button("✕").clicked() {
+                    if searching && ui.button("X").clicked() {
                         efx_search.clear();
                     }
                 });
@@ -344,7 +344,7 @@ impl Sc88ProUi {
                         Color32::from_gray(140),
                         |ui| {
                             ui.label(
-                                "Click any Effect Family above or use ◀ / ▶ to engage an \
+                                "Click any Effect Family above or use < / > to engage an \
                                  Insertion Effect.",
                             );
                         },
@@ -642,7 +642,7 @@ fn render_draggable_rack(
                 if panels.len() > 1 {
                     ui.separator();
                     ui.label(
-                        RichText::new("Drag ⠿ headers to arrange")
+                        RichText::new("Drag :: headers to arrange")
                             .size(10.5)
                             .weak(),
                     );
@@ -892,7 +892,7 @@ fn render_board_panel(
                         ui.painter().text(
                             grip_rect.center(),
                             egui::Align2::CENTER_CENTER,
-                            "⠿",
+                            "::",
                             egui::FontId::proportional(12.0),
                             if is_currently_dragged {
                                 Color32::WHITE
@@ -2055,7 +2055,7 @@ fn render_series_pedalboard(
         panels,
         |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("IN →").monospace().weak());
+                ui.label(RichText::new("IN ->").monospace().weak());
                 for (i, (mod_title, theme)) in chain_pills.iter().enumerate() {
                     Frame::new()
                         .fill(theme.panel_bg)
@@ -2071,10 +2071,10 @@ fn render_series_pedalboard(
                             );
                         });
                     if i + 1 < chain_pills.len() {
-                        ui.label(RichText::new("→").strong().color(Color32::from_gray(175)));
+                        ui.label(RichText::new("->").strong().color(Color32::from_gray(175)));
                     }
                 }
-                ui.label(RichText::new("→ OUT").monospace().weak());
+                ui.label(RichText::new("-> OUT").monospace().weak());
             });
             ui.add_space(6.0);
         },
@@ -2576,7 +2576,7 @@ fn render_efx_knob_param(
                                 .selected(is_cur),
                             )
                             .on_hover_text(format!(
-                                "{} @ {:.1} BPM = {:.1} ms → {}",
+                                "{} @ {:.1} BPM = {:.1} ms -> {}",
                                 sub.short_label(),
                                 bpm,
                                 target_ms,
@@ -2589,7 +2589,7 @@ fn render_efx_knob_param(
                                 value: snapped,
                             });
                             ctx.set_status(format!(
-                                "EFX {label} → {} ({actual_disp} @ {bpm:.1} BPM)",
+                                "EFX {label} -> {} ({actual_disp} @ {bpm:.1} BPM)",
                                 sub.short_label()
                             ));
                         }
