@@ -1,0 +1,1032 @@
+{
+  "device": "Yamaha Reface CS",
+  "source_manual": "docs/reface_en_dl_b0.pdf (pp. 2-5)",
+  "manufacturer_id": 67,
+  "group_id": [
+    127,
+    28
+  ],
+  "model_id": 3,
+  "blocks": {
+    "system": {
+      "base_address": [
+        0,
+        0,
+        0
+      ],
+      "data_size": 32,
+      "bulk_byte_count": 36
+    },
+    "bulk_header": {
+      "base_address": [
+        14,
+        15,
+        0
+      ],
+      "data_size": 0,
+      "bulk_byte_count": 4
+    },
+    "tone_generator": {
+      "base_address": [
+        48,
+        0,
+        0
+      ],
+      "data_size": 22,
+      "bulk_byte_count": 26
+    },
+    "bulk_footer": {
+      "base_address": [
+        15,
+        15,
+        0
+      ],
+      "data_size": 0,
+      "bulk_byte_count": 4
+    }
+  },
+  "system_parameters": [
+    {
+      "name": "MIDI transmit channel",
+      "address": [
+        0,
+        0,
+        0
+      ],
+      "size": 1,
+      "offset_in_block": 0,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "description": "1 – 16, off"
+    },
+    {
+      "name": "MIDI receive channel",
+      "address": [
+        0,
+        0,
+        1
+      ],
+      "size": 1,
+      "offset_in_block": 1,
+      "min": 0,
+      "max": 16,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 16,
+      "description": "1 – 16, All"
+    },
+    {
+      "name": "Master Tune",
+      "address": [
+        0,
+        0,
+        2
+      ],
+      "size": 4,
+      "offset_in_block": 2,
+      "min": 0,
+      "max": 15,
+      "reserved": false,
+      "control_kind": "range",
+      "description": "-102.4 – +102.3 (cent) 1st bit 3-0 : bit 15-12 2nd bit 3-0 : bit 11-8 3rd bit 3-0 : bit 7-4 4th bit 3-0 : bit 3-0"
+    },
+    {
+      "name": "Local Control",
+      "address": [
+        0,
+        0,
+        6
+      ],
+      "size": 1,
+      "offset_in_block": 6,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 1,
+      "enum_labels": {
+        "0": "Off",
+        "1": "On"
+      },
+      "description": "off, ON"
+    },
+    {
+      "name": "Master Transpose",
+      "address": [
+        0,
+        0,
+        7
+      ],
+      "size": 1,
+      "offset_in_block": 7,
+      "min": 52,
+      "max": 76,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 64,
+      "description": "-12 – +12 (semitones)"
+    },
+    {
+      "name": "Tempo MSB Tempo LSB",
+      "address": [
+        0,
+        0,
+        8
+      ],
+      "size": 2,
+      "offset_in_block": 8,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "description": "30 – 300 1st bit 6-0 : bit 13-7 2nd bit 6-0 : bit 6-0"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        10
+      ],
+      "size": 1,
+      "offset_in_block": 10,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "Sustain Pedal Select (SUSTAIN)",
+      "address": [
+        0,
+        0,
+        11
+      ],
+      "size": 1,
+      "offset_in_block": 11,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 0,
+      "enum_labels": {
+        "0": "FC3",
+        "1": "FC4/5"
+      },
+      "description": "FC3, FC4/5"
+    },
+    {
+      "name": "Auto Power-Off",
+      "address": [
+        0,
+        0,
+        12
+      ],
+      "size": 1,
+      "offset_in_block": 12,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 1,
+      "enum_labels": {
+        "0": "Off",
+        "1": "On"
+      },
+      "description": "off, ON"
+    },
+    {
+      "name": "Speaker Output",
+      "address": [
+        0,
+        0,
+        13
+      ],
+      "size": 1,
+      "offset_in_block": 13,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 1,
+      "enum_labels": {
+        "0": "Off",
+        "1": "On"
+      },
+      "description": "off, ON"
+    },
+    {
+      "name": "MIDI Control",
+      "address": [
+        0,
+        0,
+        14
+      ],
+      "size": 1,
+      "offset_in_block": 14,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 0,
+      "enum_labels": {
+        "0": "Off",
+        "1": "On"
+      },
+      "description": "off, ON"
+    },
+    {
+      "name": "Pitch Bend Range",
+      "address": [
+        0,
+        0,
+        15
+      ],
+      "size": 1,
+      "offset_in_block": 15,
+      "min": 40,
+      "max": 88,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 76,
+      "description": "-24 – +24 (semitones)"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        16
+      ],
+      "size": 1,
+      "offset_in_block": 16,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        17
+      ],
+      "size": 1,
+      "offset_in_block": 17,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        18
+      ],
+      "size": 1,
+      "offset_in_block": 18,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        19
+      ],
+      "size": 1,
+      "offset_in_block": 19,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "Foot Volume/ Sustain switch",
+      "address": [
+        0,
+        0,
+        20
+      ],
+      "size": 1,
+      "offset_in_block": 20,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 1,
+      "enum_labels": {
+        "0": "Foot Volume",
+        "1": "Sustain"
+      },
+      "description": "Foot Volume, Sustain"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        21
+      ],
+      "size": 1,
+      "offset_in_block": 21,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        22
+      ],
+      "size": 1,
+      "offset_in_block": 22,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        23
+      ],
+      "size": 1,
+      "offset_in_block": 23,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        24
+      ],
+      "size": 1,
+      "offset_in_block": 24,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        25
+      ],
+      "size": 1,
+      "offset_in_block": 25,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        26
+      ],
+      "size": 1,
+      "offset_in_block": 26,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        27
+      ],
+      "size": 1,
+      "offset_in_block": 27,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        28
+      ],
+      "size": 1,
+      "offset_in_block": 28,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        29
+      ],
+      "size": 1,
+      "offset_in_block": 29,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        30
+      ],
+      "size": 1,
+      "offset_in_block": 30,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        31
+      ],
+      "size": 1,
+      "offset_in_block": 31,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    }
+  ],
+  "tone_generator_parameters": [
+    {
+      "name": "Volume",
+      "address": [
+        48,
+        0,
+        0
+      ],
+      "size": 1,
+      "offset_in_block": 0,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 127,
+      "description": "0 – 127",
+      "notes": "This parameter can be set only via MIDI."
+    },
+    {
+      "name": "reserved",
+      "address": [
+        48,
+        0,
+        1
+      ],
+      "size": 1,
+      "offset_in_block": 1,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "LFO Assign",
+      "address": [
+        48,
+        0,
+        2
+      ],
+      "size": 1,
+      "offset_in_block": 2,
+      "min": 0,
+      "max": 4,
+      "reserved": false,
+      "control_kind": "enum",
+      "default": 0,
+      "enum_labels": {
+        "0": "Off",
+        "1": "Amp",
+        "2": "Filter",
+        "3": "Pitch",
+        "4": "Oscillator"
+      },
+      "midi_cc": 78,
+      "cc_ranges": [
+        {
+          "value": 0,
+          "label": "Off",
+          "transmitted": 0,
+          "recognized_min": 0,
+          "recognized_max": 25
+        },
+        {
+          "value": 1,
+          "label": "Amp",
+          "transmitted": 32,
+          "recognized_min": 26,
+          "recognized_max": 51
+        },
+        {
+          "value": 2,
+          "label": "Filter",
+          "transmitted": 64,
+          "recognized_min": 52,
+          "recognized_max": 76
+        },
+        {
+          "value": 3,
+          "label": "Pitch",
+          "transmitted": 95,
+          "recognized_min": 77,
+          "recognized_max": 102
+        },
+        {
+          "value": 4,
+          "label": "Oscillator",
+          "transmitted": 127,
+          "recognized_min": 103,
+          "recognized_max": 127
+        }
+      ],
+      "description": "OFF, AMP, FILTER, PITCH, OSC (Oscillator)"
+    },
+    {
+      "name": "LFO Depth",
+      "address": [
+        48,
+        0,
+        3
+      ],
+      "size": 1,
+      "offset_in_block": 3,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "midi_cc": 77,
+      "description": "0 – 127"
+    },
+    {
+      "name": "LFO Speed",
+      "address": [
+        48,
+        0,
+        4
+      ],
+      "size": 1,
+      "offset_in_block": 4,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 64,
+      "midi_cc": 76,
+      "description": "0 – 127"
+    },
+    {
+      "name": "Portamento",
+      "address": [
+        48,
+        0,
+        5
+      ],
+      "size": 1,
+      "offset_in_block": 5,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "midi_cc": 20,
+      "cc_ranges": [
+        {
+          "value": 0,
+          "label": "Poly",
+          "transmitted": 0,
+          "recognized_min": 0,
+          "recognized_max": 0
+        },
+        {
+          "value": 1,
+          "label": "Mono with Portamento Time",
+          "transmitted": null,
+          "recognized_min": 1,
+          "recognized_max": 127
+        }
+      ],
+      "description": "0: Poly, 1 – 127: Mono with Portamento Time"
+    },
+    {
+      "name": "OSC Type",
+      "address": [
+        48,
+        0,
+        6
+      ],
+      "size": 1,
+      "offset_in_block": 6,
+      "min": 0,
+      "max": 4,
+      "reserved": false,
+      "control_kind": "enum",
+      "default": 0,
+      "enum_labels": {
+        "0": "Multi-saw",
+        "1": "Pulse",
+        "2": "Oscillator Sync",
+        "3": "Ring Modulation",
+        "4": "Frequency Modulation"
+      },
+      "midi_cc": 80,
+      "cc_ranges": [
+        {
+          "value": 0,
+          "label": "Multi-saw",
+          "transmitted": 0,
+          "recognized_min": 0,
+          "recognized_max": 25
+        },
+        {
+          "value": 1,
+          "label": "Pulse",
+          "transmitted": 32,
+          "recognized_min": 26,
+          "recognized_max": 51
+        },
+        {
+          "value": 2,
+          "label": "Oscillator Sync",
+          "transmitted": 64,
+          "recognized_min": 52,
+          "recognized_max": 76
+        },
+        {
+          "value": 3,
+          "label": "Ring Modulation",
+          "transmitted": 95,
+          "recognized_min": 77,
+          "recognized_max": 102
+        },
+        {
+          "value": 4,
+          "label": "Frequency Modulation",
+          "transmitted": 127,
+          "recognized_min": 103,
+          "recognized_max": 127
+        }
+      ],
+      "description": "Multi-saw, Pulse, Oscillator Sync, Ring Modulation, Frequency Modulation"
+    },
+    {
+      "name": "OSC Texture",
+      "address": [
+        48,
+        0,
+        7
+      ],
+      "size": 1,
+      "offset_in_block": 7,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "midi_cc": 81,
+      "description": "0 – 127"
+    },
+    {
+      "name": "OSC Mod (Modulation)",
+      "address": [
+        48,
+        0,
+        8
+      ],
+      "size": 1,
+      "offset_in_block": 8,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "midi_cc": 82,
+      "description": "0 – 127"
+    },
+    {
+      "name": "Filter Cutoff Frequency",
+      "address": [
+        48,
+        0,
+        9
+      ],
+      "size": 1,
+      "offset_in_block": 9,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 127,
+      "midi_cc": 74,
+      "description": "0 – 127"
+    },
+    {
+      "name": "Filter Resonance",
+      "address": [
+        48,
+        0,
+        10
+      ],
+      "size": 1,
+      "offset_in_block": 10,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "midi_cc": 71,
+      "description": "0 – 127"
+    },
+    {
+      "name": "EG Balance",
+      "address": [
+        48,
+        0,
+        11
+      ],
+      "size": 1,
+      "offset_in_block": 11,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "midi_cc": 83,
+      "description": "AEG max – FEG max"
+    },
+    {
+      "name": "EG A (attack time)",
+      "address": [
+        48,
+        0,
+        12
+      ],
+      "size": 1,
+      "offset_in_block": 12,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "midi_cc": 73,
+      "description": "0 – 127"
+    },
+    {
+      "name": "EG D (decay time)",
+      "address": [
+        48,
+        0,
+        13
+      ],
+      "size": 1,
+      "offset_in_block": 13,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 64,
+      "midi_cc": 75,
+      "description": "0 – 127"
+    },
+    {
+      "name": "EG S (sustain level)",
+      "address": [
+        48,
+        0,
+        14
+      ],
+      "size": 1,
+      "offset_in_block": 14,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 127,
+      "midi_cc": 79,
+      "description": "0 – 127"
+    },
+    {
+      "name": "EG R (release time)",
+      "address": [
+        48,
+        0,
+        15
+      ],
+      "size": 1,
+      "offset_in_block": 15,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 20,
+      "midi_cc": 72,
+      "description": "0 – 127"
+    },
+    {
+      "name": "Effect Type",
+      "address": [
+        48,
+        0,
+        16
+      ],
+      "size": 1,
+      "offset_in_block": 16,
+      "min": 0,
+      "max": 4,
+      "reserved": false,
+      "control_kind": "enum",
+      "default": 4,
+      "enum_labels": {
+        "0": "Distortion",
+        "1": "Chorus / Flanger",
+        "2": "Phaser",
+        "3": "Delay",
+        "4": "Off (Thru)"
+      },
+      "midi_cc": 17,
+      "cc_ranges": [
+        {
+          "value": 0,
+          "label": "Distortion",
+          "transmitted": 0,
+          "recognized_min": 0,
+          "recognized_max": 25
+        },
+        {
+          "value": 1,
+          "label": "Chorus / Flanger",
+          "transmitted": 32,
+          "recognized_min": 26,
+          "recognized_max": 51
+        },
+        {
+          "value": 2,
+          "label": "Phaser",
+          "transmitted": 64,
+          "recognized_min": 52,
+          "recognized_max": 76
+        },
+        {
+          "value": 3,
+          "label": "Delay",
+          "transmitted": 95,
+          "recognized_min": 77,
+          "recognized_max": 102
+        },
+        {
+          "value": 4,
+          "label": "Off (Thru)",
+          "transmitted": 127,
+          "recognized_min": 103,
+          "recognized_max": 127
+        }
+      ],
+      "description": "DIST, CHO/FLA, PHASER, DELAY, OFF (thru)"
+    },
+    {
+      "name": "Effect Depth",
+      "address": [
+        48,
+        0,
+        17
+      ],
+      "size": 1,
+      "offset_in_block": 17,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "midi_cc": 18,
+      "description": "0 – 127"
+    },
+    {
+      "name": "Effect Rate (*Note)",
+      "address": [
+        48,
+        0,
+        18
+      ],
+      "size": 1,
+      "offset_in_block": 18,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 64,
+      "midi_cc": 19,
+      "description": "0 – 127",
+      "notes": "DIST: tone CHO/FLA, PHASER: rate DELAY: delay time"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        48,
+        0,
+        19
+      ],
+      "size": 3,
+      "offset_in_block": 19,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    }
+  ],
+  "osc_type_labels": {
+    "0": {
+      "name": "Multi-saw",
+      "texture": "Sub-Osc Level",
+      "mod": "Detune / Layer",
+      "lfo_osc": "Osc Pitch (excl. Sub)"
+    },
+    "1": {
+      "name": "Pulse",
+      "texture": "Osc 2 Pitch",
+      "mod": "Pulse Width",
+      "lfo_osc": "Pulse Width Mod"
+    },
+    "2": {
+      "name": "Oscillator Sync",
+      "texture": "Osc 2 Tone / Pitch",
+      "mod": "Osc 2 Pitch Mod",
+      "lfo_osc": "Osc 2 Pitch"
+    },
+    "3": {
+      "name": "Ring Modulation",
+      "texture": "Osc 1 Pitch",
+      "mod": "Osc 2 Pitch",
+      "lfo_osc": "Osc 2 Pitch"
+    },
+    "4": {
+      "name": "Frequency Modulation",
+      "texture": "FM Depth",
+      "mod": "Modulator Pitch",
+      "lfo_osc": "FM Depth"
+    }
+  },
+  "effect_type_labels": {
+    "0": {
+      "name": "Distortion",
+      "depth": "Drive / Depth",
+      "rate": "Tone"
+    },
+    "1": {
+      "name": "Chorus / Flanger",
+      "depth": "Depth",
+      "rate": "Rate"
+    },
+    "2": {
+      "name": "Phaser",
+      "depth": "Depth",
+      "rate": "Rate"
+    },
+    "3": {
+      "name": "Delay",
+      "depth": "Depth / Feedback",
+      "rate": "Delay Time"
+    },
+    "4": {
+      "name": "Off (Thru)",
+      "depth": "Depth",
+      "rate": "Rate"
+    }
+  }
+}

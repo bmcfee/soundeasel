@@ -16,7 +16,7 @@ pub mod syx;
 pub mod telemetry;
 pub mod tempo;
 
-pub use device::{SyncScope, SynthDevice};
+pub use device::{IngestResult, SyncScope, SynthDevice};
 pub use learn::{
     BindingBadge, MidiAction, MidiBindingEntry, MidiBindingKey, MidiLearnEngine, MidiMappingTable,
     TakeoverState, DEFAULT_CONTEXT_BANK_CCS, SOFT_TAKEOVER_TOLERANCE_STEPS,
@@ -33,7 +33,7 @@ pub use scene::{
     DEFAULT_UNDO_COALESCE_MS, MAX_UNDO_HISTORY, NUM_SCENE_SLOTS,
 };
 pub use smf::{export_device_setup_smf, export_paced_smf, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN};
-pub use syx::{drain_syx_bytes, export_device_sync_syx};
+pub use syx::{drain_syx_bytes, export_device_sync_syx, split_syx_frames};
 pub use telemetry::{
     TelemetrySnapshot, VoiceActivityTracker, WireTelemetry, DIN_MIDI_MAX_BYTES_PER_SEC,
 };

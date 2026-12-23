@@ -17,7 +17,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use midi_host_core::{
-    AuditionScheduler, HostPersistedState, InputRouter, MidiAction, MidiLearnEngine,
+    AuditionScheduler, HostPersistedState, IngestResult, InputRouter, MidiAction, MidiLearnEngine,
     OutboundPacket, OutboundQueue, StemGate, SynthDevice, TelemetrySnapshot, VoiceActivityTracker,
     WireTelemetry, DEFAULT_SMF_BPM, MAX_PACKET_LEN,
 };
@@ -47,6 +47,7 @@ struct HostEngine<D: SynthDevice> {
     tx_channel_count: u64,
     tx_sysex_count: u64,
     consumed_cc_count: u64,
+    rx_hw_count: u64,
     last_error: Option<String>,
     last_learn_notice: Option<String>,
     egui_ctx: Option<egui::Context>,
@@ -79,6 +80,7 @@ impl<D: SynthDevice> HostEngine<D> {
             tx_channel_count: 0,
             tx_sysex_count: 0,
             consumed_cc_count: 0,
+            rx_hw_count: 0,
             last_error: None,
             last_learn_notice: None,
             egui_ctx: None,
@@ -145,6 +147,31 @@ impl<D: SynthDevice> HostEngine<D> {
             }
         }
         did_drain
+    }
+
+    /// Ingests MIDI/SysEx received from the connected synthesizer hardware port
+    /// (front-panel edits and Dump Request replies) into device state WITHOUT
+    /// echoing anything back to hardware (preventing MIDI feedback loops).
+    fn handle_hardware_incoming(&mut self, msg: &[u8]) {
+        if msg.is_empty() || msg[0] >= 0xF8 {
+            return;
+        }
+        match self
+            .device
+            .ingest_hardware_midi(&mut self.persisted.device_state, 0, msg)
+        {
+            IngestResult::StateChanged => {
+                self.rx_hw_count += 1;
+                self.persisted.active_scene = None;
+                self.learn.unlatch_all();
+                self.sync_routing_from_state();
+                self.last_learn_notice = Some("Synced state from hardware".to_string());
+                if let Some(ctx) = &self.egui_ctx {
+                    ctx.request_repaint();
+                }
+            }
+            IngestResult::Partial | IngestResult::Ignored => {}
+        }
     }
 
     /// Routes an incoming MIDI message from a hardware or virtual input port
@@ -214,6 +241,7 @@ impl<D: SynthDevice> HostEngine<D> {
 
 struct StandaloneApp<D: SynthDevice, U: SynthUi<D>> {
     device_name: &'static str,
+    supports_hardware_pull: bool,
     device_ui: U,
     toolbar: HostToolbarState,
     session: HostSessionState<D::State>,
@@ -227,6 +255,9 @@ struct StandaloneApp<D: SynthDevice, U: SynthUi<D>> {
     selected_out_port: Option<String>,
 
     in_ports: Vec<String>,
+    selected_synth_in_port: Option<String>,
+    synth_in_conn: Option<MidiInputConnection<()>>,
+
     selected_in_port: Option<String>,
     hw_in_conn: Option<MidiInputConnection<()>>,
 
@@ -248,6 +279,7 @@ impl<D: SynthDevice, U: SynthUi<D>> Drop for StandaloneApp<D, U> {
 impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
     fn new(device: D) -> Self {
         let device_name = device.name();
+        let supports_hardware_pull = device.supports_hardware_pull();
         let slug = device_name
             .to_lowercase()
             .chars()
@@ -287,6 +319,7 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
 
         let mut app = Self {
             device_name,
+            supports_hardware_pull,
             device_ui: U::default(),
             toolbar: HostToolbarState::for_device_slug(&slug),
             session: HostSessionState::new(),
@@ -297,6 +330,8 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
             out_ports: Vec::new(),
             selected_out_port: None,
             in_ports: Vec::new(),
+            selected_synth_in_port: None,
+            synth_in_conn: None,
             selected_in_port: None,
             hw_in_conn: None,
             #[cfg(unix)]
@@ -363,6 +398,48 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
             Err(err) => {
                 self.selected_out_port = None;
                 self.status_text = format!("Failed to open MIDI Out: {err}");
+            }
+        }
+    }
+
+    fn connect_synth_in_port(&mut self, target_name: Option<String>) {
+        self.synth_in_conn = None;
+        self.selected_synth_in_port = target_name.clone();
+        let Some(name) = target_name else {
+            self.status_text = "Synth Hardware In disconnected".to_string();
+            return;
+        };
+
+        let engine = Arc::clone(&self.engine);
+        let result = (|| -> Result<MidiInputConnection<()>, String> {
+            let midi_in = MidiInput::new(self.device_name).map_err(|e| e.to_string())?;
+            let port = midi_in
+                .ports()
+                .into_iter()
+                .find(|p| midi_in.port_name(p).ok().as_deref() == Some(name.as_str()))
+                .ok_or_else(|| format!("Synth input port not found: {name}"))?;
+            midi_in
+                .connect(
+                    &port,
+                    "synth-hw-in",
+                    move |_ts, msg, _| {
+                        if let Ok(mut guard) = engine.lock() {
+                            guard.handle_hardware_incoming(msg);
+                        }
+                    },
+                    (),
+                )
+                .map_err(|e| e.to_string())
+        })();
+
+        match result {
+            Ok(conn) => {
+                self.synth_in_conn = Some(conn);
+                self.status_text = format!("Connected Synth Hardware In: {name}");
+            }
+            Err(err) => {
+                self.selected_synth_in_port = None;
+                self.status_text = format!("Failed to open Synth Hardware In: {err}");
             }
         }
     }
@@ -492,6 +569,7 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
         let mut pending_cmds = Vec::new();
         let mut pending_actions = Vec::new();
         let mut port_actions_out: Option<Option<String>> = None;
+        let mut port_actions_synth_in: Option<Option<String>> = None;
         let mut port_actions_in: Option<Option<String>> = None;
         #[cfg(unix)]
         let mut toggle_virt: Option<bool> = None;
@@ -507,7 +585,9 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
         egui::Panel::top("host_toolbar").show(ui, |ui| {
             let out_ports = &self.out_ports;
             let in_ports = &self.in_ports;
+            let supports_pull = self.supports_hardware_pull;
             let selected_out = self.selected_out_port.as_deref();
+            let selected_synth_in = self.selected_synth_in_port.as_deref();
             let selected_in = self.selected_in_port.as_deref();
             #[cfg(unix)]
             let mut virt = self.virtual_in_enabled;
@@ -544,9 +624,10 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                         )
                         .on_hover_text("Manual tempo (BPM) for tempo-synced delay subdivisions");
                         ui.separator();
+                        let out_prefix = if supports_pull { "Synth Out" } else { "Out" };
                         egui::ComboBox::from_id_salt("standalone_midi_out")
-                            .selected_text(format!("Out: {}", selected_out.unwrap_or("(None)")))
-                            .width(180.0)
+                            .selected_text(format!("{out_prefix}: {}", selected_out.unwrap_or("(None)")))
+                            .width(175.0)
                             .show_ui(ui, |ui| {
                                 if ui.selectable_label(selected_out.is_none(), "(None)").clicked() {
                                     port_actions_out = Some(None);
@@ -561,8 +642,37 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                                 }
                             });
 
+                        if supports_pull {
+                            egui::ComboBox::from_id_salt("standalone_synth_hw_in")
+                                .selected_text(format!(
+                                    "Synth In: {}",
+                                    selected_synth_in.unwrap_or("(None)")
+                                ))
+                                .width(165.0)
+                                .show_ui(ui, |ui| {
+                                    if ui
+                                        .selectable_label(selected_synth_in.is_none(), "(None)")
+                                        .clicked()
+                                    {
+                                        port_actions_synth_in = Some(None);
+                                    }
+                                    for name in in_ports {
+                                        if ui
+                                            .selectable_label(
+                                                selected_synth_in == Some(name.as_str()),
+                                                name,
+                                            )
+                                            .clicked()
+                                        {
+                                            port_actions_synth_in = Some(Some(name.clone()));
+                                        }
+                                    }
+                                });
+                        }
+
+                        let in_prefix = if supports_pull { "Ctrl In" } else { "In" };
                         egui::ComboBox::from_id_salt("standalone_midi_in")
-                            .selected_text(format!("In: {}", selected_in.unwrap_or("(None)")))
+                            .selected_text(format!("{in_prefix}: {}", selected_in.unwrap_or("(None)")))
                             .width(150.0)
                             .show_ui(ui, |ui| {
                                 if ui.selectable_label(selected_in.is_none(), "(None)").clicked() {
@@ -614,6 +724,9 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
         }
         if let Some(target) = port_actions_out {
             self.connect_out_port(target);
+        }
+        if let Some(target) = port_actions_synth_in {
+            self.connect_synth_in_port(target);
         }
         if let Some(target) = port_actions_in {
             self.connect_in_port(target);

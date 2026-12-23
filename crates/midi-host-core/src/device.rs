@@ -21,6 +21,17 @@ pub enum SyncScope {
     DeviceSpecific(u8),
 }
 
+/// Outcome of ingesting an incoming hardware MIDI message into device state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum IngestResult {
+    /// Message was unrelated to this device (or realtime noise such as `0xFE` Active Sensing).
+    Ignored,
+    /// Message was accepted as part of a multi-frame transfer (e.g. Bulk Header or intermediate block).
+    Partial,
+    /// Device state was updated and UI/host mirrors should refresh without echoing back to hardware.
+    StateChanged,
+}
+
 /// Hardware synthesizer driver contract decoupled from GUI and MIDI I/O.
 pub trait SynthDevice: Send + Sync + 'static {
     /// Complete serializable snapshot of the hardware synthesizer state.
@@ -44,6 +55,27 @@ pub trait SynthDevice: Send + Sync + 'static {
     /// Default SysEx pacing cooldown in milliseconds for this device.
     fn default_sysex_cooldown_ms(&self) -> u32 {
         DEFAULT_SYSEX_COOLDOWN_MS
+    }
+
+    /// Whether this device supports bidirectional hardware state pull and
+    /// incoming SysEx/CC hardware ingestion.
+    fn supports_hardware_pull(&self) -> bool {
+        false
+    }
+
+    /// Enqueues SysEx dump request message(s) asking connected hardware to send
+    /// its current patch/edit buffer. Default is a no-op.
+    fn request_hardware_state(&self, _state: &Self::State, _out: &mut OutboundQueue) {}
+
+    /// Parses an incoming MIDI/SysEx message received from hardware and updates
+    /// `state` in place without emitting any outbound MIDI (preventing feedback loops).
+    fn ingest_hardware_midi(
+        &self,
+        _state: &mut Self::State,
+        _port: u8,
+        _raw_msg: &[u8],
+    ) -> IngestResult {
+        IngestResult::Ignored
     }
 
     /// Applies an edit command to `state` and enqueues the corresponding MIDI
