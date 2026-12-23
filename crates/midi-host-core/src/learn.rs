@@ -459,6 +459,38 @@ impl<P: Clone + Eq + Hash> MidiLearnEngine<P> {
         None
     }
 
+    /// Variant of [`Self::handle_incoming_midi_with_scenes`] that also returns
+    /// `Some(recalled_slot)` whenever a MIDI scene trigger recalled a scene slot
+    /// (even if that slot was already the active scene).
+    pub fn handle_incoming_midi_with_scenes_ex<D>(
+        &mut self,
+        device: &D,
+        persisted: &mut HostPersistedState<D>,
+        active_tab_id: u8,
+        raw_msg: &[u8],
+        out: &mut OutboundQueue,
+    ) -> (MidiAction, Option<u8>)
+    where
+        D: SynthDevice<ParamId = P>,
+    {
+        if !self.is_armed() {
+            if let Some(slot) = persisted.scene_trigger.match_incoming_midi(raw_msg) {
+                if persisted.recall_scene(device, slot as u8, out).is_some() {
+                    self.unlatch_all();
+                    return (MidiAction::Consumed, Some(slot as u8));
+                }
+            }
+        }
+        let action = self.handle_incoming_midi(
+            device,
+            &mut persisted.device_state,
+            active_tab_id,
+            raw_msg,
+            out,
+        );
+        (action, None)
+    }
+
     /// Processes a raw incoming MIDI message with optional scene-trigger recall
     /// via `persisted.scene_trigger` before delegating to [`Self::handle_incoming_midi`].
     ///
@@ -477,21 +509,7 @@ impl<P: Clone + Eq + Hash> MidiLearnEngine<P> {
     where
         D: SynthDevice<ParamId = P>,
     {
-        if !self.is_armed() {
-            if let Some(slot) = persisted.scene_trigger.match_incoming_midi(raw_msg) {
-                if persisted.recall_scene(device, slot as u8, out).is_some() {
-                    self.unlatch_all();
-                    return MidiAction::Consumed;
-                }
-            }
-        }
-        self.handle_incoming_midi(
-            device,
-            &mut persisted.device_state,
-            active_tab_id,
-            raw_msg,
-            out,
-        )
+        self.handle_incoming_midi_with_scenes_ex(device, persisted, active_tab_id, raw_msg, out).0
     }
 
     /// Processes a raw incoming MIDI message:

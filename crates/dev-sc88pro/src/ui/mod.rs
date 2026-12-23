@@ -23,6 +23,7 @@ pub(crate) enum Sc88ProTab {
     Browser = 1,
     PartSynth = 2,
     Efx = 3,
+    GlobalRevCho = 4,
     GlobalDelayEq = 5,
 }
 
@@ -76,6 +77,7 @@ impl SynthUi<Sc88Pro> for Sc88ProUi {
             Sc88ProTab::Browser => self.render_browser_tab(ui, ctx),
             Sc88ProTab::PartSynth => self.render_part_synth_tab(ui, device, ctx),
             Sc88ProTab::Efx => self.render_efx_tab(ui, device, ctx),
+            Sc88ProTab::GlobalRevCho => self.render_global_rev_cho_tab(ui, device, ctx),
             Sc88ProTab::GlobalDelayEq => self.render_global_delay_eq_tab(ui, device, ctx),
         }
     }
@@ -107,6 +109,7 @@ impl Sc88ProUi {
                 (Sc88ProTab::Browser, "Browser"),
                 (Sc88ProTab::PartSynth, "Part Synth"),
                 (Sc88ProTab::Efx, "EFX"),
+                (Sc88ProTab::GlobalRevCho, "Rev & Cho"),
                 (Sc88ProTab::GlobalDelayEq, "Delay & EQ"),
             ] {
                 let is_active = self.active_tab == tab;
@@ -822,6 +825,267 @@ impl Sc88ProUi {
                     ui.add_space(6.0);
                     render_right_col(ui, viewport_w, ctx);
                 }
+            });
+    }
+
+    fn render_global_rev_cho_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        device: &Sc88Pro,
+        ctx: &mut HostUiContext<'_, Sc88Pro>,
+    ) {
+        let state = ctx.device_state().clone();
+        let viewport_w = (ui.available_width() - 16.0).max(240.0);
+
+        egui::ScrollArea::both()
+            .id_salt("global_rev_cho_scroll")
+            .min_scrolled_height(48.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_max_width(viewport_w);
+
+                // 1. Global Reverb (40 01 30..37)
+                hardware_module_frame(
+                    ui,
+                    "GLOBAL REVERB (40 01 30..37)",
+                    Color32::from_rgb(135, 165, 250),
+                    |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            let macros: &[(u8, &str)] = &[
+                                (0, "Room 1"),
+                                (1, "Room 2"),
+                                (2, "Room 3"),
+                                (3, "Hall 1"),
+                                (4, "Hall 2"),
+                                (5, "Plate"),
+                                (6, "Delay"),
+                                (7, "Panning Delay"),
+                            ];
+                            ui.label("Macro:");
+                            let mut mac = state.reverb.r#macro;
+                            if ctx.learnable_combo(
+                                ui,
+                                device,
+                                "global_rev_macro",
+                                Sc88ProParamId::ReverbMacro,
+                                &mut mac,
+                                macros,
+                                4,
+                                120.0,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::ReverbMacro,
+                                    value: mac,
+                                });
+                            }
+
+                            ui.separator();
+                            ui.label("Char:");
+                            let mut ch = state.reverb.character;
+                            if ctx.learnable_combo(
+                                ui,
+                                device,
+                                "global_rev_char",
+                                Sc88ProParamId::ReverbCharacter,
+                                &mut ch,
+                                macros,
+                                4,
+                                120.0,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::ReverbCharacter,
+                                    value: ch,
+                                });
+                            }
+                        });
+
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            let mut lvl = state.reverb.level;
+                            let lvl_d = format!("{lvl}");
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::ReverbLevel,
+                                "Level",
+                                &mut lvl,
+                                0..=127,
+                                64,
+                                false,
+                                Color32::from_rgb(135, 165, 250),
+                                42.0,
+                                &lvl_d,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::ReverbLevel,
+                                    value: lvl,
+                                });
+                            }
+
+                            let mut tm = state.reverb.time;
+                            let tm_d = format!("{tm}");
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::ReverbTime,
+                                "Time",
+                                &mut tm,
+                                0..=127,
+                                64,
+                                false,
+                                Color32::from_rgb(135, 165, 250),
+                                42.0,
+                                &tm_d,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::ReverbTime,
+                                    value: tm,
+                                });
+                            }
+
+                            let mut lpf = state.reverb.pre_lpf;
+                            let lpf_d = format!("{lpf}");
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::ReverbPreLpf,
+                                "Pre-LPF",
+                                &mut lpf,
+                                0..=7,
+                                0,
+                                false,
+                                Color32::from_rgb(135, 165, 250),
+                                42.0,
+                                &lpf_d,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::ReverbPreLpf,
+                                    value: lpf,
+                                });
+                            }
+
+                            let mut fb = state.reverb.delay_feedback;
+                            let fb_d = format!("{fb}");
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::ReverbDelayFeedback,
+                                "Dly Fbk",
+                                &mut fb,
+                                0..=127,
+                                0,
+                                false,
+                                Color32::from_rgb(135, 165, 250),
+                                42.0,
+                                &fb_d,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::ReverbDelayFeedback,
+                                    value: fb,
+                                });
+                            }
+
+                            let mut pre = state.reverb.predelay_time;
+                            let pre_d = format!("{pre} ms");
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::ReverbPredelayTime,
+                                "Pre-Dly",
+                                &mut pre,
+                                0..=127,
+                                0,
+                                false,
+                                Color32::from_rgb(135, 165, 250),
+                                42.0,
+                                &pre_d,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::ReverbPredelayTime,
+                                    value: pre,
+                                });
+                            }
+                        });
+                    },
+                );
+
+                ui.add_space(6.0);
+
+                // 2. Global Chorus (40 01 38..40)
+                hardware_module_frame(
+                    ui,
+                    "GLOBAL CHORUS (40 01 38..40)",
+                    Color32::from_rgb(95, 215, 225),
+                    |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            let macros: &[(u8, &str)] = &[
+                                (0, "Chorus 1"),
+                                (1, "Chorus 2"),
+                                (2, "Chorus 3"),
+                                (3, "Chorus 4"),
+                                (4, "Feedback Chorus"),
+                                (5, "Flanger"),
+                                (6, "Short Delay"),
+                                (7, "Short Delay FB"),
+                            ];
+                            ui.label("Macro:");
+                            let mut mac = state.chorus.r#macro;
+                            if ctx.learnable_combo(
+                                ui,
+                                device,
+                                "global_cho_macro",
+                                Sc88ProParamId::ChorusMacro,
+                                &mut mac,
+                                macros,
+                                2,
+                                140.0,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::ChorusMacro,
+                                    value: mac,
+                                });
+                            }
+                        });
+
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            let accent = Color32::from_rgb(95, 215, 225);
+                            for (id, label, mut val, max_v, def_v) in [
+                                (Sc88ProParamId::ChorusLevel, "Level", state.chorus.level, 127, 64),
+                                (Sc88ProParamId::ChorusRate, "Rate", state.chorus.rate, 127, 3),
+                                (Sc88ProParamId::ChorusDepth, "Depth", state.chorus.depth, 127, 19),
+                                (Sc88ProParamId::ChorusFeedback, "Feedback", state.chorus.feedback, 127, 8),
+                                (Sc88ProParamId::ChorusDelay, "Delay", state.chorus.delay, 127, 80),
+                                (Sc88ProParamId::ChorusPreLpf, "Pre-LPF", state.chorus.pre_lpf, 7, 0),
+                                (Sc88ProParamId::ChorusSendToReverb, "To Rev", state.chorus.send_to_reverb, 127, 0),
+                                (Sc88ProParamId::ChorusSendToDelay, "To Dly", state.chorus.send_to_delay, 127, 0),
+                            ] {
+                                let d = format!("{val}");
+                                if ctx.learnable_knob(
+                                    ui,
+                                    device,
+                                    id,
+                                    label,
+                                    &mut val,
+                                    0..=max_v,
+                                    def_v,
+                                    false,
+                                    accent,
+                                    40.0,
+                                    &d,
+                                    None,
+                                ) {
+                                    ctx.push_cmd(Sc88ProCmd::SetParamRaw { id, value: val });
+                                }
+                            }
+                        });
+                    },
+                );
             });
     }
 
@@ -1595,7 +1859,11 @@ mod tests {
             ui.active_tab = Sc88ProTab::PartSynth;
             assert_fits_viewport("PartSynth", vp, &mut ui, &mut persisted);
 
-            // 3b. Global Delay & 2-band EQ
+            // 3b. Global Reverb & Chorus
+            ui.active_tab = Sc88ProTab::GlobalRevCho;
+            assert_fits_viewport("GlobalRevCho", vp, &mut ui, &mut persisted);
+
+            // 3c. Global Delay & 2-band EQ
             ui.active_tab = Sc88ProTab::GlobalDelayEq;
             assert_fits_viewport("GlobalDelayEq", vp, &mut ui, &mut persisted);
 

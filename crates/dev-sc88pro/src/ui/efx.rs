@@ -110,93 +110,100 @@ impl Sc88ProUi {
         let active_algo = cat.find_efx_by_type(state.efx.type_msb, state.efx.type_lsb);
         let active_family = active_algo.map(short_efx_group);
         let searching = !self.efx_search.trim().is_empty();
+        let compact_viewport = ui.available_height() < 260.0 || ui.available_width() < 600.0;
 
-        // 1. Pinned compact Effect Family selector + Prev/Next stepper + Search bar
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("EFX:").strong());
+        let render_efx_family_bar =
+            |ui: &mut egui::Ui, efx_search: &mut String, ctx: &mut HostUiContext<'_, Sc88Pro>| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("EFX:").strong());
 
-            let cur_pos: usize = active_algo.map_or(0, |a| usize::from(a.index));
-            let total_slots = cat.efx.algorithms.len() + 1;
-            if ui
-                .button("◀")
-                .on_hover_text("Previous EFX algorithm")
-                .clicked()
-            {
-                let next_pos = if cur_pos == 0 {
-                    total_slots - 1
-                } else {
-                    cur_pos - 1
-                };
-                self.efx_search.clear();
-                select_efx_by_slot(next_pos, ctx);
-            }
-            if ui
-                .button("▶")
-                .on_hover_text("Next EFX algorithm")
-                .clicked()
-            {
-                let next_pos = (cur_pos + 1) % total_slots;
-                self.efx_search.clear();
-                select_efx_by_slot(next_pos, ctx);
-            }
+                    let cur_pos: usize = active_algo.map_or(0, |a| usize::from(a.index));
+                    let total_slots = cat.efx.algorithms.len() + 1;
+                    if ui
+                        .button("◀")
+                        .on_hover_text("Previous EFX algorithm")
+                        .clicked()
+                    {
+                        let next_pos = if cur_pos == 0 {
+                            total_slots - 1
+                        } else {
+                            cur_pos - 1
+                        };
+                        efx_search.clear();
+                        select_efx_by_slot(next_pos, ctx);
+                    }
+                    if ui
+                        .button("▶")
+                        .on_hover_text("Next EFX algorithm")
+                        .clicked()
+                    {
+                        let next_pos = (cur_pos + 1) % total_slots;
+                        efx_search.clear();
+                        select_efx_by_slot(next_pos, ctx);
+                    }
 
-            let is_thru = active_algo.is_none();
-            if ui
-                .add(
-                    egui::Button::new(RichText::new("00 Thru").strong().size(11.5))
-                        .selected(is_thru && !searching),
-                )
-                .clicked()
-            {
-                self.efx_search.clear();
-                if !is_thru {
-                    select_efx_by_slot(0, ctx);
-                }
-            }
-
-            for &family in EFX_FAMILIES {
-                let is_sel = !searching && active_family == Some(family);
-                let accent = family_accent(family);
-                let lbl = if is_sel {
-                    RichText::new(family).strong().size(11.5).color(Color32::WHITE)
-                } else {
-                    RichText::new(family).size(11.5).color(accent)
-                };
-                if ui.add(egui::Button::new(lbl).selected(is_sel)).clicked() {
-                    self.efx_search.clear();
-                    if active_family != Some(family) {
-                        if let Some(first) = cat
-                            .efx
-                            .algorithms
-                            .iter()
-                            .find(|a| short_efx_group(a) == family)
-                        {
-                            ctx.push_cmd(Sc88ProCmd::SetEfxType {
-                                type_msb: first.type_msb,
-                                type_lsb: first.type_lsb,
-                            });
-                            ctx.unlatch_context_bank();
-                            ctx.set_status(format!(
-                                "EFX set to {:02}: {} ({:02X} {:02X})",
-                                first.index, first.name, first.type_msb, first.type_lsb
-                            ));
+                    let is_thru = active_algo.is_none();
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("00 Thru").strong().size(11.5))
+                                .selected(is_thru && !searching),
+                        )
+                        .clicked()
+                    {
+                        efx_search.clear();
+                        if !is_thru {
+                            select_efx_by_slot(0, ctx);
                         }
                     }
-                }
-            }
 
-            ui.separator();
-            ui.add(
-                egui::TextEdit::singleline(&mut self.efx_search)
-                    .hint_text("Search EFX...")
-                    .desired_width(130.0),
-            );
-            if searching && ui.button("✕").clicked() {
-                self.efx_search.clear();
-            }
-        });
+                    for &family in EFX_FAMILIES {
+                        let is_sel = !searching && active_family == Some(family);
+                        let accent = family_accent(family);
+                        let lbl = if is_sel {
+                            RichText::new(family).strong().size(11.5).color(Color32::WHITE)
+                        } else {
+                            RichText::new(family).size(11.5).color(accent)
+                        };
+                        if ui.add(egui::Button::new(lbl).selected(is_sel)).clicked() {
+                            efx_search.clear();
+                            if active_family != Some(family) {
+                                if let Some(first) = cat
+                                    .efx
+                                    .algorithms
+                                    .iter()
+                                    .find(|a| short_efx_group(a) == family)
+                                {
+                                    ctx.push_cmd(Sc88ProCmd::SetEfxType {
+                                        type_msb: first.type_msb,
+                                        type_lsb: first.type_lsb,
+                                    });
+                                    ctx.unlatch_context_bank();
+                                    ctx.set_status(format!(
+                                        "EFX set to {:02}: {} ({:02X} {:02X})",
+                                        first.index, first.name, first.type_msb, first.type_lsb
+                                    ));
+                                }
+                            }
+                        }
+                    }
 
-        ui.separator();
+                    ui.separator();
+                    ui.add(
+                        egui::TextEdit::singleline(efx_search)
+                            .hint_text("Search EFX...")
+                            .desired_width(130.0),
+                    );
+                    if searching && ui.button("✕").clicked() {
+                        efx_search.clear();
+                    }
+                });
+                ui.separator();
+            };
+
+        if !compact_viewport {
+            // 1. Pinned compact Effect Family selector + Prev/Next stepper + Search bar
+            render_efx_family_bar(ui, &mut self.efx_search, ctx);
+        }
 
         let viewport_w = (ui.available_width() - 14.0).max(260.0);
 
@@ -206,6 +213,10 @@ impl Sc88ProUi {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.set_max_width(viewport_w);
+
+                if compact_viewport {
+                    render_efx_family_bar(ui, &mut self.efx_search, ctx);
+                }
 
                 // 2. Inline Algorithm selector bar
                 let visible_algos: Vec<&EfxAlgorithm> = if searching {
@@ -2598,46 +2609,71 @@ pub fn is_efx_delay_time_ms(param: &EfxParameter) -> bool {
     name_lower.contains("dly") || name_lower.contains("delay")
 }
 
-/// Parses the millisecond value of `param` at raw Roland byte `raw`, if numeric.
-fn efx_param_ms_value(param: &EfxParameter, raw: u8) -> Option<f64> {
-    if let Some(tid) = param.data_table_id {
-        let tbl = catalog().efx.data_tables.get(&tid.to_string())?;
-        let s = tbl.values.get(&raw.to_string())?;
-        return s.parse::<f64>().ok();
-    }
-    match param.display_formula.as_deref() {
-        Some("(value + 1) * 5") => Some(f64::from(raw) * 5.0 + 5.0),
-        _ => None,
-    }
+/// Pre-parsed `(raw_byte, ms)` lookup tables for `data/sc88pro/efx.json` data tables
+/// so BPM-to-ms delay subdivision buttons perform zero per-frame heap allocations.
+fn parsed_efx_ms_tables() -> &'static HashMap<u8, Vec<(u8, f64)>> {
+    static TABLES: OnceLock<HashMap<u8, Vec<(u8, f64)>>> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let mut map = HashMap::new();
+        for (tid_str, tbl) in &catalog().efx.data_tables {
+            if let Ok(tid) = tid_str.parse::<u8>() {
+                let mut pairs: Vec<(u8, f64)> = tbl
+                    .values
+                    .iter()
+                    .filter_map(|(k, v)| Some((k.parse::<u8>().ok()?, v.parse::<f64>().ok()?)))
+                    .collect();
+                pairs.sort_unstable_by_key(|&(b, _)| b);
+                if !pairs.is_empty() {
+                    map.insert(tid, pairs);
+                }
+            }
+        }
+        map
+    })
 }
 
 /// Maps `target_ms` (clamped to `param`'s valid hardware ms range) to the nearest
-/// valid Roland byte value in `param.min..=param.max`.
+/// valid Roland byte value in `param.min..=param.max` with zero heap allocations.
 pub fn nearest_efx_delay_byte(param: &EfxParameter, target_ms: f64) -> Option<u8> {
-    let mut min_ms = f64::INFINITY;
-    let mut max_ms = f64::NEG_INFINITY;
-    for b in param.min..=param.max {
-        if let Some(ms) = efx_param_ms_value(param, b) {
-            min_ms = min_ms.min(ms);
-            max_ms = max_ms.max(ms);
-        }
-    }
-    if !min_ms.is_finite() || !max_ms.is_finite() {
-        return None;
-    }
-    let clamped = target_ms.clamp(min_ms, max_ms);
-    let mut best_byte = None;
-    let mut best_err = f64::INFINITY;
-    for b in param.min..=param.max {
-        if let Some(ms) = efx_param_ms_value(param, b) {
-            let err = (ms - clamped).abs();
-            if err < best_err {
-                best_err = err;
-                best_byte = Some(b);
+    if let Some(tid) = param.data_table_id {
+        let entries = parsed_efx_ms_tables().get(&tid)?;
+        let mut min_ms = f64::INFINITY;
+        let mut max_ms = f64::NEG_INFINITY;
+        for &(b, ms) in entries {
+            if b >= param.min && b <= param.max {
+                min_ms = min_ms.min(ms);
+                max_ms = max_ms.max(ms);
             }
         }
+        if !min_ms.is_finite() || !max_ms.is_finite() {
+            return None;
+        }
+        let clamped = target_ms.clamp(min_ms, max_ms);
+        let mut best_byte = None;
+        let mut best_err = f64::INFINITY;
+        for &(b, ms) in entries {
+            if b >= param.min && b <= param.max {
+                let err = (ms - clamped).abs();
+                if err < best_err {
+                    best_err = err;
+                    best_byte = Some(b);
+                }
+            }
+        }
+        return best_byte;
     }
-    best_byte
+
+    if param.display_formula.as_deref() == Some("(value + 1) * 5") {
+        let min_ms = f64::from(param.min) * 5.0 + 5.0;
+        let max_ms = f64::from(param.max) * 5.0 + 5.0;
+        let clamped = target_ms.clamp(min_ms, max_ms);
+        let raw = ((clamped - 5.0) / 5.0)
+            .round()
+            .clamp(f64::from(param.min), f64::from(param.max)) as u8;
+        return Some(raw);
+    }
+
+    None
 }
 
 #[allow(clippy::too_many_arguments)]

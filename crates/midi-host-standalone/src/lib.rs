@@ -107,7 +107,8 @@ impl<D: SynthDevice> HostEngine<D> {
     }
 
     /// Advances pacing, audition, and telemetry timers by elapsed wall-clock time and transmits ready packets.
-    fn tick_and_drain(&mut self) {
+    /// Returns `true` if any packets were drained/transmitted.
+    fn tick_and_drain(&mut self) -> bool {
         let now = Instant::now();
         let elapsed = now.saturating_duration_since(self.last_tick);
         let elapsed_us = elapsed.as_micros().min(u128::from(u64::MAX)) as u64;
@@ -121,6 +122,7 @@ impl<D: SynthDevice> HostEngine<D> {
 
         let mut ready = Vec::new();
         self.queue.drain_ready(|pkt| ready.push(pkt));
+        let did_drain = !ready.is_empty();
 
         for pkt in ready {
             self.telemetry.record_tx(pkt.as_slice().len());
@@ -142,10 +144,11 @@ impl<D: SynthDevice> HostEngine<D> {
                 }
             }
         }
+        did_drain
     }
 
     /// Routes an incoming MIDI message from a hardware or virtual input port
-    /// through [`MidiLearnEngine::handle_incoming_midi`] and forwards
+    /// through [`MidiLearnEngine::handle_incoming_midi_with_scenes_ex`] and forwards
     /// [`MidiAction::PassThrough`] packets to the hardware output queue.
     fn handle_incoming(&mut self, msg: &[u8]) {
         if msg.is_empty() || msg.len() > MAX_PACKET_LEN {
@@ -157,8 +160,7 @@ impl<D: SynthDevice> HostEngine<D> {
         }
 
         let was_armed = self.learn.is_armed();
-        let active_scene_before = self.persisted.active_scene;
-        let action = self.learn.handle_incoming_midi_with_scenes(
+        let (action, recalled_slot) = self.learn.handle_incoming_midi_with_scenes_ex(
             &self.device,
             &mut self.persisted,
             self.active_tab_id,
@@ -169,11 +171,8 @@ impl<D: SynthDevice> HostEngine<D> {
         match action {
             MidiAction::Consumed => {
                 self.consumed_cc_count += 1;
-                if self.persisted.active_scene != active_scene_before {
-                    if let Some(slot) = self.persisted.active_scene {
-                        self.last_learn_notice =
-                            Some(format!("MIDI recalled Scene {}", slot + 1));
-                    }
+                if let Some(slot) = recalled_slot {
+                    self.last_learn_notice = Some(format!("MIDI recalled Scene {}", slot + 1));
                     self.sync_routing_from_state();
                 } else if was_armed && !self.learn.is_armed() {
                     self.persisted.midi_learn = self.learn.table.clone();
@@ -205,6 +204,9 @@ impl<D: SynthDevice> HostEngine<D> {
                     });
                 }
                 self.tick_and_drain();
+                if let Some(ctx) = &self.egui_ctx {
+                    ctx.request_repaint();
+                }
             }
         }
     }
@@ -255,15 +257,26 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
         let engine = Arc::new(Mutex::new(HostEngine::new(device)));
         let pacer_stop = Arc::new(AtomicBool::new(false));
 
-        // Background pacer keeps SysEx draining on schedule even when the window is unfocused
+        // Background pacer keeps SysEx & audition Note Offs draining even when unfocused
         let thread_engine = Arc::clone(&engine);
         let thread_stop = Arc::clone(&pacer_stop);
         let pacer_thread = thread::spawn(move || {
             while !thread_stop.load(Ordering::Relaxed) {
                 let sleep_ms = {
                     if let Ok(mut guard) = thread_engine.lock() {
-                        guard.tick_and_drain();
-                        guard.queue.next_ready_in_ms().map_or(10, |ms| ms.clamp(1, 10))
+                        if guard.tick_and_drain() {
+                            if let Some(ctx) = &guard.egui_ctx {
+                                ctx.request_repaint();
+                            }
+                        }
+                        let next = match (
+                            guard.queue.next_ready_in_ms(),
+                            guard.audition.next_due_in_ms(),
+                        ) {
+                            (Some(a), Some(b)) => Some(a.min(b)),
+                            (a, b) => a.or(b),
+                        };
+                        next.map_or(10, |ms| ms.clamp(1, 10))
                     } else {
                         10
                     }
@@ -687,14 +700,18 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                 self.session
                     .history
                     .push_undo_checkpoint(persisted.device_state.clone());
+                persisted.active_scene = None;
             }
             for cmd in pending_cmds {
                 device.apply_edit(&mut persisted.device_state, cmd, queue);
             }
+            let port = device.output_port(&persisted.device_state);
             for action in pending_actions {
                 match action {
                     HostUiAction::SetFollowActivePart(enabled) => {
-                        router.enabled = enabled;
+                        router.set_enabled(enabled, |rel| {
+                            queue.push(OutboundPacket::channel(port, rel));
+                        });
                     }
                     HostUiAction::TriggerAudition(req) => {
                         audition.trigger_request(req, queue);

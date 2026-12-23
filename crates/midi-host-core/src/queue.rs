@@ -210,8 +210,9 @@ impl OutboundQueue {
         self.advance_us(elapsed_us);
     }
 
+    /// Pops the next unblocked channel MIDI packet (ignoring SysEx pacing).
     #[inline]
-    fn pop_ready_channel(&mut self) -> Option<OutboundPacket> {
+    pub fn pop_ready_channel(&mut self) -> Option<OutboundPacket> {
         if let Some(front) = self.channel_fifo.front() {
             if front.wait_sysex_seq <= self.sysex_emitted_seq {
                 return self.channel_fifo.pop_front().map(|q| q.packet);

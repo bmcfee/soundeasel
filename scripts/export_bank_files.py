@@ -12,6 +12,7 @@ Generates:
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import sys
@@ -305,17 +306,44 @@ def validate_outputs(reabank_path: Path, midnam_path: Path) -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify exports/sc88pro.{reabank,midnam} are up to date and valid without rewriting.",
+    )
+    args = parser.parse_args()
+
     with (DATA_DIR / "tones.json").open("r", encoding="utf-8") as f:
         tones_data = json.load(f)
     with (DATA_DIR / "drums.json").open("r", encoding="utf-8") as f:
         drums_data = json.load(f)
 
-    EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    reabank_text = build_reabank(tones_data, drums_data)
+    midnam_text = build_midnam(tones_data, drums_data)
+
     reabank_path = EXPORTS_DIR / "sc88pro.reabank"
     midnam_path = EXPORTS_DIR / "sc88pro.midnam"
 
-    reabank_path.write_text(build_reabank(tones_data, drums_data), encoding="utf-8")
-    midnam_path.write_text(build_midnam(tones_data, drums_data), encoding="utf-8")
+    if args.check:
+        for path, expected in [(reabank_path, reabank_text), (midnam_path, midnam_text)]:
+            if not path.exists():
+                print(f"ERROR: Missing exported bank file: {path}", file=sys.stderr)
+                return 1
+            actual = path.read_text(encoding="utf-8")
+            if actual != expected:
+                print(
+                    f"ERROR: {path.relative_to(ROOT)} is out of sync with data/sc88pro/*.json; "
+                    "re-run `python3 scripts/export_bank_files.py`",
+                    file=sys.stderr,
+                )
+                return 1
+        validate_outputs(reabank_path, midnam_path)
+        return 0
+
+    EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    reabank_path.write_text(reabank_text, encoding="utf-8")
+    midnam_path.write_text(midnam_text, encoding="utf-8")
 
     validate_outputs(reabank_path, midnam_path)
     return 0

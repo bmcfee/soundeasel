@@ -14,14 +14,15 @@
 
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle, Thread};
 use std::time::Duration;
 
 use egui::RichText;
 use midi_host_core::{
     AuditionScheduler, AuditionTrigger, HostPersistedState, InputRouter, MidiAction,
-    MidiBindingKey, MidiLearnEngine, MidiMappingTable, OutboundPacket, OutboundQueue,
+    MidiBindingKey, MidiLearnEngine, MidiMappingTable, OutboundPacket, OutboundQueue, SceneSlot,
     SceneTriggerConfig, StemGate, SynthDevice, TelemetrySnapshot, VoiceActivityTracker,
     WireTelemetry, DIN_MIDI_MAX_BYTES_PER_SEC, MAX_PACKET_LEN, NUM_SCENE_SLOTS,
 };
@@ -500,18 +501,112 @@ enum AudioToUi<D: SynthDevice> {
     BankTakeoverSnapshot([bool; 8]),
     /// Mirrors an explicit binding's soft-takeover latch state to GUI badges.
     ExplicitLatched { param: D::ParamId, latched: bool },
-    /// Requests the non-RT control side to recall scene `slot` (`0..16`) via `device.diff_states()`.
-    RecallScene(u8),
     /// Heap-allocated device state swapped out of audio thread for safe GUI-thread drop.
     DropOldState(Box<D::State>),
     /// Heap-allocated mapping table swapped out of audio thread for safe GUI-thread drop.
     DropOldTable(Box<MidiMappingTable<D::ParamId>>),
 }
 
+/// Non-RT scene snapshot store shared between `activate()`, the lazy scene worker,
+/// and `MidiHostEditor`. Never accessed from the RT audio thread (`process()`).
+struct SharedScenes<S> {
+    scenes: Vec<Option<SceneSlot<S>>>,
+    live_state: S,
+    active_scene: Option<u8>,
+    last_recalled_name: String,
+    last_diff_count: usize,
+}
+
+impl<S: Default> SharedScenes<S> {
+    fn new(scenes: Vec<Option<SceneSlot<S>>>, live_state: S) -> Self {
+        Self {
+            scenes,
+            live_state,
+            active_scene: None,
+            last_recalled_name: String::new(),
+            last_diff_count: 0,
+        }
+    }
+}
+
+/// Non-RT worker components that service `scene_select` automation and MIDI scene
+/// triggers even when the CLAP editor window is closed.
+struct SceneWorkerParts<D: SynthDevice> {
+    device: D,
+    shared_scenes: Arc<Mutex<SharedScenes<D::State>>>,
+    persist_sync: Arc<SharedPersistSync>,
+    repaint_notifier: RepaintNotifier,
+    scene_req_rx: rtrb::Consumer<u8>,
+    worker_to_audio_tx: rtrb::Producer<UiToAudio<D>>,
+}
+
+impl<D: SynthDevice> SceneWorkerParts<D> {
+    fn drain_once(&mut self) -> bool {
+        let mut handled_any = false;
+        while let Ok(slot) = self.scene_req_rx.pop() {
+            let recalled = {
+                let Ok(mut guard) = self.shared_scenes.lock() else {
+                    continue;
+                };
+                let idx = usize::from(slot);
+                let Some(Some(scene)) = guard.scenes.get(idx) else {
+                    continue;
+                };
+                let next_state = scene.state.clone();
+                let scene_name = scene.name.clone();
+                let old_state = std::mem::replace(&mut guard.live_state, next_state.clone());
+                guard.active_scene = Some(slot);
+                guard.last_recalled_name = scene_name;
+                Some((old_state, next_state))
+            };
+
+            if let Some((old_state, next_state)) = recalled {
+                let mut diff_q = OutboundQueue::new(0);
+                self.device.diff_states(&old_state, &next_state, &mut diff_q);
+                let ordered_pkts = diff_q.drain_all_ordered();
+                let pkt_count = ordered_pkts.len();
+                if let Ok(mut guard) = self.shared_scenes.lock() {
+                    guard.last_diff_count = pkt_count;
+                }
+
+                // Update lock-free routing atomics (active part channel & StemGate)
+                let active_ch = self.device.active_part_channel(&next_state);
+                let (muted, soloed) = self.device.stem_gate_masks(&next_state);
+                let mut gate = StemGate::new();
+                gate.set_masks(muted, soloed);
+                self.persist_sync.store_active_part_channel(active_ch);
+                self.persist_sync.store_stem_gate(gate);
+
+                for pkt in ordered_pkts {
+                    let min_post = pkt.post_delay_us.div_ceil(1_000);
+                    let _ = self.worker_to_audio_tx.push(UiToAudio::Outbound {
+                        packet: pkt,
+                        ordered: !pkt.is_sysex,
+                        min_post_cooldown_ms: min_post,
+                    });
+                }
+                let _ = self
+                    .worker_to_audio_tx
+                    .push(UiToAudio::SyncState(Box::new(next_state)));
+                let _ = self.worker_to_audio_tx.push(UiToAudio::UnlatchAll);
+
+                self.persist_sync
+                    .worker_recall_gen
+                    .fetch_add(1, Ordering::Release);
+                self.repaint_notifier.request_repaint();
+                handled_any = true;
+            }
+        }
+        handled_any
+    }
+}
+
 /// Lock-free atomic state shared between GUI / `activate()` and RT `process()`.
 struct SharedPersistSync {
     /// Incremented whenever `activate()` applies a host-loaded state so GUI reloads it.
     applied_host_gen: AtomicU64,
+    /// Incremented whenever the background scene worker recalls a scene so GUI mirrors it.
+    worker_recall_gen: AtomicU64,
     /// Active part's 0-indexed MIDI channel (`0..=15`, or `0xFF` when OFF).
     active_part_channel: AtomicU8,
     /// Packed 16 mute + 16 solo channel bits (`StemGate::to_atomic_bits`).
@@ -532,6 +627,7 @@ impl SharedPersistSync {
     fn new(active_part_ch: Option<u8>, stem_gate: StemGate) -> Self {
         Self {
             applied_host_gen: AtomicU64::new(0),
+            worker_recall_gen: AtomicU64::new(0),
             active_part_channel: AtomicU8::new(active_part_ch.unwrap_or(0xFF)),
             stem_gate_bits: AtomicU32::new(stem_gate.to_atomic_bits()),
             follow_config_bits: AtomicU16::new(InputRouter::new().config_to_atomic_bits()),
@@ -671,11 +767,36 @@ where
     audio_last_active_ch: Option<u8>,
     audio_applied_host_gen: u64,
     from_gui_rx: rtrb::Consumer<UiToAudio<D>>,
+    from_worker_rx: rtrb::Consumer<UiToAudio<D>>,
     to_gui_tx: rtrb::Producer<AudioToUi<D>>,
+    scene_req_tx: rtrb::Producer<u8>,
+
+    // Non-RT background scene worker (lazily spawned in activate_host(), joined in Drop)
+    shared_scenes: Arc<Mutex<SharedScenes<D::State>>>,
+    worker_parts: Option<SceneWorkerParts<D>>,
+    worker_stop: Arc<AtomicBool>,
+    worker_thread: Option<Thread>,
+    worker_handle: Option<JoinHandle<()>>,
 
     // Transferred once into `create_egui_editor`
     initial_editor: Option<MidiHostEditor<D, U>>,
     _ui_marker: PhantomData<U>,
+}
+
+impl<D, U> Drop for MidiHostClap<D, U>
+where
+    D: SynthDevice + 'static,
+    U: SynthUi<D> + Default + Send + 'static,
+{
+    fn drop(&mut self) {
+        self.worker_stop.store(true, Ordering::Release);
+        if let Some(t) = self.worker_thread.take() {
+            t.unpark();
+        }
+        if let Some(handle) = self.worker_handle.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 impl<D, U> Default for MidiHostClap<D, U>
@@ -699,7 +820,9 @@ where
         let repaint_notifier = RepaintNotifier::new();
 
         let (to_audio_tx, from_gui_rx) = rtrb::RingBuffer::new(UI_TO_AUDIO_CAPACITY);
+        let (worker_to_audio_tx, from_worker_rx) = rtrb::RingBuffer::new(UI_TO_AUDIO_CAPACITY);
         let (to_gui_tx, from_audio_rx) = rtrb::RingBuffer::new(AUDIO_TO_UI_CAPACITY);
+        let (scene_req_tx, scene_req_rx) = rtrb::RingBuffer::new(64);
 
         let default_persisted = HostPersistedState::for_device(&device, D::State::default());
         let cooldown = default_persisted.sysex_cooldown_ms;
@@ -711,6 +834,18 @@ where
         let mut default_gate = StemGate::new();
         default_gate.set_masks(def_muted, def_soloed);
         let persist_sync = Arc::new(SharedPersistSync::new(default_active_ch, default_gate));
+        let shared_scenes = Arc::new(Mutex::new(SharedScenes::new(
+            default_persisted.scenes.clone(),
+            default_persisted.device_state.clone(),
+        )));
+        let worker_parts = SceneWorkerParts {
+            device: D::default(),
+            shared_scenes: Arc::clone(&shared_scenes),
+            persist_sync: Arc::clone(&persist_sync),
+            repaint_notifier: repaint_notifier.clone(),
+            scene_req_rx,
+            worker_to_audio_tx,
+        };
 
         let mut audio_learn = MidiLearnEngine::new(default_persisted.midi_learn.clone());
         audio_learn.preallocate(AUDIO_LEARN_PREALLOC_CAP);
@@ -733,7 +868,9 @@ where
             device_ui: U::default(),
             params: Arc::clone(&params),
             persist_sync: Arc::clone(&persist_sync),
+            shared_scenes: Arc::clone(&shared_scenes),
             seen_host_gen: 0,
+            seen_worker_recall_gen: 0,
             persisted: default_persisted.clone(),
             learn: MidiLearnEngine::new(default_persisted.midi_learn),
             toolbar: HostToolbarState::for_device_slug(&slug),
@@ -775,9 +912,51 @@ where
             audio_last_active_ch: default_active_ch,
             audio_applied_host_gen: 0,
             from_gui_rx,
+            from_worker_rx,
             to_gui_tx,
+            scene_req_tx,
+            shared_scenes,
+            worker_parts: Some(worker_parts),
+            worker_stop: Arc::new(AtomicBool::new(false)),
+            worker_thread: None,
+            worker_handle: None,
             initial_editor: Some(editor_app),
             _ui_marker: PhantomData,
+        }
+    }
+
+    /// Spawns the non-RT scene worker thread lazily (called from `activate_host()`).
+    fn ensure_scene_worker_started(&mut self) {
+        if self.worker_handle.is_some() {
+            return;
+        }
+        let Some(mut parts) = self.worker_parts.take() else {
+            return;
+        };
+        let stop = Arc::clone(&self.worker_stop);
+        let handle = thread::Builder::new()
+            .name("soundeasel-scene-worker".to_string())
+            .spawn(move || {
+                while !stop.load(Ordering::Acquire) {
+                    if !parts.drain_once() {
+                        thread::park_timeout(Duration::from_millis(5));
+                    }
+                }
+            });
+        if let Ok(h) = handle {
+            self.worker_thread = Some(h.thread().clone());
+            self.worker_handle = Some(h);
+        }
+    }
+
+    /// Synchronous test helper to process pending scene-worker recalls when `activate_host()`
+    /// was not called to spawn the background thread.
+    #[cfg(test)]
+    fn drain_scene_worker_once(&mut self) -> bool {
+        if let Some(parts) = self.worker_parts.as_mut() {
+            parts.drain_once()
+        } else {
+            false
         }
     }
 
@@ -805,6 +984,11 @@ where
 
         self.audio_scene_trigger = loaded.scene_trigger;
         self.audio_scene_populated = loaded.scene_populated_flags();
+        if let Ok(mut guard) = self.shared_scenes.lock() {
+            guard.scenes = loaded.scenes.clone();
+            guard.live_state = loaded.device_state.clone();
+            guard.active_scene = loaded.active_scene;
+        }
         self.audio_state = loaded.device_state;
         let active_ch = self.device.active_part_channel(&self.audio_state);
         let (muted, soloed) = self.device.stem_gate_masks(&self.audio_state);
@@ -872,123 +1056,142 @@ where
             need_repaint = true;
         }
 
-        // 1. Drain lock-free UI -> Audio SPSC ring buffer.
+        // 1. Drain lock-free UI -> Audio AND Scene-Worker -> Audio SPSC ring buffers.
         //    Never pop a heap-carrying swap message unless `to_gui_tx` has room to return
         //    the old Box back to the GUI thread (zero RT `free()`).
-        while let Ok(peeked) = self.from_gui_rx.peek() {
-            let needs_return_slot = matches!(
-                peeked,
-                UiToAudio::SyncState(_) | UiToAudio::SyncLearnTable(_)
-            );
-            if needs_return_slot && self.to_gui_tx.is_full() {
-                break;
-            }
-            let Ok(msg) = self.from_gui_rx.pop() else {
-                break;
-            };
-            match msg {
-                UiToAudio::Outbound {
-                    packet,
-                    ordered,
-                    min_post_cooldown_ms,
-                } => {
-                    if min_post_cooldown_ms > 0 {
-                        self.audio_queue
-                            .push_sysex_with_min_cooldown(packet, min_post_cooldown_ms);
-                    } else if ordered {
-                        self.audio_queue.push_ordered(packet);
-                    } else {
-                        self.audio_queue.push(packet);
+        for ring_idx in 0..2 {
+            loop {
+                let rx = if ring_idx == 0 {
+                    &mut self.from_gui_rx
+                } else {
+                    &mut self.from_worker_rx
+                };
+                let Ok(peeked) = rx.peek() else {
+                    break;
+                };
+                let needs_return_slot = matches!(
+                    peeked,
+                    UiToAudio::SyncState(_) | UiToAudio::SyncLearnTable(_)
+                );
+                if needs_return_slot && self.to_gui_tx.is_full() {
+                    break;
+                }
+                let Ok(msg) = rx.pop() else {
+                    break;
+                };
+                match msg {
+                    UiToAudio::Outbound {
+                        packet,
+                        ordered,
+                        min_post_cooldown_ms,
+                    } => {
+                        if min_post_cooldown_ms > 0 {
+                            self.audio_queue
+                                .push_sysex_with_min_cooldown(packet, min_post_cooldown_ms);
+                        } else if ordered {
+                            self.audio_queue.push_ordered(packet);
+                        } else {
+                            self.audio_queue.push(packet);
+                        }
                     }
-                }
-                UiToAudio::ClearQueue => {
-                    self.audio_queue.clear();
-                }
-                UiToAudio::SetCooldownMs(ms) => {
-                    self.audio_queue.set_cooldown_ms(ms);
-                }
-                UiToAudio::SetActiveTab(tab) => {
-                    self.audio_active_tab = tab;
-                    self.audio_learn.unlatch_context_bank();
-                    self.last_macros = self.params.macro_values();
-                }
-                UiToAudio::UnlatchAll => {
-                    self.audio_learn.unlatch_all();
-                }
-                UiToAudio::UnlatchContextBank => {
-                    self.audio_learn.unlatch_context_bank();
-                }
-                UiToAudio::UnlatchParam(param) => {
-                    self.audio_learn.unlatch_param_in_context(
-                        &self.device,
-                        &self.audio_state,
-                        self.audio_active_tab,
-                        &param,
-                    );
-                }
-                UiToAudio::ArmLearn(param) => {
-                    self.audio_learn.arm_learn(param);
-                }
-                UiToAudio::CancelLearn => {
-                    self.audio_learn.cancel_learn();
-                }
-                UiToAudio::SetContextBankEnabled(enabled) => {
-                    self.audio_learn.table.context_bank_enabled = enabled;
-                    self.audio_learn.unlatch_context_bank();
-                }
-                UiToAudio::ClearParamBinding(param) => {
-                    self.audio_learn.clear_param(&param);
-                }
-                UiToAudio::SyncState(mut boxed_state) => {
-                    std::mem::swap(&mut self.audio_state, &mut *boxed_state);
-                    // Guaranteed slot available from check above -> old Box dropped on GUI thread
-                    let _ = self.to_gui_tx.push(AudioToUi::DropOldState(boxed_state));
-                    self.audio_applied_host_gen = self.params.state_json.host_load_gen();
-                }
-                UiToAudio::SyncLearnTable(mut boxed_table) => {
-                    std::mem::swap(&mut self.audio_learn.table, &mut *boxed_table);
-                    self.audio_learn.unlatch_all();
-                    let _ = self.to_gui_tx.push(AudioToUi::DropOldTable(boxed_table));
-                }
-                UiToAudio::SyncSceneMeta { trigger, populated } => {
-                    self.audio_scene_trigger = trigger;
-                    self.audio_scene_populated = populated;
-                }
-                UiToAudio::Audition(req) => {
-                    self.audio_audition.trigger_request(req, &mut self.audio_queue);
-                }
-                UiToAudio::ResetRoutingAndAudition => {
-                    self.audio_audition.clear();
-                    self.audio_router.reset_active_tracking();
+                    UiToAudio::ClearQueue => {
+                        self.audio_queue.clear();
+                    }
+                    UiToAudio::SetCooldownMs(ms) => {
+                        self.audio_queue.set_cooldown_ms(ms);
+                    }
+                    UiToAudio::SetActiveTab(tab) => {
+                        self.audio_active_tab = tab;
+                        self.audio_learn.unlatch_context_bank();
+                        self.last_macros = self.params.macro_values();
+                    }
+                    UiToAudio::UnlatchAll => {
+                        self.audio_learn.unlatch_all();
+                    }
+                    UiToAudio::UnlatchContextBank => {
+                        self.audio_learn.unlatch_context_bank();
+                    }
+                    UiToAudio::UnlatchParam(param) => {
+                        self.audio_learn.unlatch_param_in_context(
+                            &self.device,
+                            &self.audio_state,
+                            self.audio_active_tab,
+                            &param,
+                        );
+                    }
+                    UiToAudio::ArmLearn(param) => {
+                        self.audio_learn.arm_learn(param);
+                    }
+                    UiToAudio::CancelLearn => {
+                        self.audio_learn.cancel_learn();
+                    }
+                    UiToAudio::SetContextBankEnabled(enabled) => {
+                        self.audio_learn.table.context_bank_enabled = enabled;
+                        self.audio_learn.unlatch_context_bank();
+                    }
+                    UiToAudio::ClearParamBinding(param) => {
+                        self.audio_learn.clear_param(&param);
+                    }
+                    UiToAudio::SyncState(mut boxed_state) => {
+                        std::mem::swap(&mut self.audio_state, &mut *boxed_state);
+                        // Guaranteed slot available from check above -> old Box dropped on GUI thread
+                        let _ = self.to_gui_tx.push(AudioToUi::DropOldState(boxed_state));
+                        self.audio_applied_host_gen = self.params.state_json.host_load_gen();
+                    }
+                    UiToAudio::SyncLearnTable(mut boxed_table) => {
+                        std::mem::swap(&mut self.audio_learn.table, &mut *boxed_table);
+                        self.audio_learn.unlatch_all();
+                        let _ = self.to_gui_tx.push(AudioToUi::DropOldTable(boxed_table));
+                    }
+                    UiToAudio::SyncSceneMeta { trigger, populated } => {
+                        self.audio_scene_trigger = trigger;
+                        self.audio_scene_populated = populated;
+                    }
+                    UiToAudio::Audition(req) => {
+                        self.audio_audition.trigger_request(req, &mut self.audio_queue);
+                    }
+                    UiToAudio::ResetRoutingAndAudition => {
+                        self.audio_audition.clear();
+                        self.audio_router.reset_active_tracking();
+                    }
                 }
             }
         }
 
         // 1a. Lock-free atomic refresh of Follow-Active-Part, active part channel, and StemGate
-        self.audio_router.apply_config_atomic_bits(
-            self.persist_sync.follow_config_bits.load(Ordering::Acquire),
-        );
+        let port_for_sustain = self.device.output_port(&self.audio_state);
+        {
+            let queue = &mut self.audio_queue;
+            self.audio_router.apply_config_atomic_bits_releasing(
+                self.persist_sync.follow_config_bits.load(Ordering::Acquire),
+                |rel| {
+                    queue.push(OutboundPacket::channel(port_for_sustain, rel));
+                },
+            );
+        }
         let active_part_ch = self.persist_sync.load_active_part_channel();
         let stem_gate = self.persist_sync.load_stem_gate();
         if active_part_ch != self.audio_last_active_ch {
             self.audio_last_active_ch = active_part_ch;
-            let port = self.device.output_port(&self.audio_state);
             let queue = &mut self.audio_queue;
             self.audio_router
                 .on_active_part_changed(active_part_ch, |rel| {
-                    queue.push(OutboundPacket::channel(port, rel));
+                    queue.push(OutboundPacket::channel(port_for_sustain, rel));
                 });
         }
 
-        // 1b. Forward CLAP `scene_select` automation changes (1..=16) over rtrb with zero RT allocs
+        // 1b. Forward CLAP `scene_select` automation changes (1..=16) to the non-RT scene worker
+        //     via lock-free `rtrb` (works even when the CLAP editor window is closed!).
         let cur_scene_select = self.params.scene_select.value();
         if cur_scene_select != self.last_scene_select {
             self.last_scene_select = cur_scene_select;
-            if (1..=16).contains(&cur_scene_select) && !self.to_gui_tx.is_full() {
-                let _ = self
-                    .to_gui_tx
-                    .push(AudioToUi::RecallScene((cur_scene_select - 1) as u8));
-                need_repaint = true;
+            if (1..=16).contains(&cur_scene_select) {
+                let slot = (cur_scene_select - 1) as u8;
+                if self.scene_req_tx.push(slot).is_ok() {
+                    if let Some(t) = &self.worker_thread {
+                        t.unpark();
+                    }
+                }
             }
         }
 
@@ -1079,10 +1282,11 @@ where
                     let raw_msg = [0xC0 | (channel & 0x0F), program & 0x7F];
                     if let Some(slot) = self.audio_scene_trigger.match_incoming_midi(&raw_msg) {
                         if self.audio_scene_populated[slot] {
-                            if !self.to_gui_tx.is_full() {
-                                let _ = self.to_gui_tx.push(AudioToUi::RecallScene(slot as u8));
+                            if self.scene_req_tx.push(slot as u8).is_ok() {
+                                if let Some(t) = &self.worker_thread {
+                                    t.unpark();
+                                }
                             }
-                            need_repaint = true;
                             continue;
                         }
                     }
@@ -1104,11 +1308,11 @@ where
                     if !self.audio_learn.is_armed() {
                         if let Some(slot) = self.audio_scene_trigger.match_incoming_midi(&raw_msg) {
                             if self.audio_scene_populated[slot] {
-                                if !self.to_gui_tx.is_full() {
-                                    let _ =
-                                        self.to_gui_tx.push(AudioToUi::RecallScene(slot as u8));
+                                if self.scene_req_tx.push(slot as u8).is_ok() {
+                                    if let Some(t) = &self.worker_thread {
+                                        t.unpark();
+                                    }
                                 }
-                                need_repaint = true;
                                 continue;
                             }
                         }
@@ -1253,7 +1457,7 @@ where
         if num_samples > 0 && self.audio_audition.has_active() {
             self.audio_audition
                 .step_samples(num_samples, self.sample_rate_hz, &mut self.audio_queue);
-            while let Some(pkt) = self.audio_queue.pop_ready() {
+            while let Some(pkt) = self.audio_queue.pop_ready_channel() {
                 if let Some(ev) = packet_to_note_event(max_timing, &pkt) {
                     io.send_event(ev);
                 }
@@ -1295,12 +1499,14 @@ where
         )
     }
 
-    /// Non-RT activation hook: records sample rate, refreshes macros, and restores persisted state.
+    /// Non-RT activation hook: records sample rate, refreshes macros, restores persisted state,
+    /// and lazily starts the non-RT scene recall worker thread.
     pub fn activate_host(&mut self, buffer_config: &BufferConfig) -> bool {
         self.sample_rate_hz = f64::from(buffer_config.sample_rate).max(1.0);
         self.last_macros = self.params.macro_values();
         self.last_scene_select = self.params.scene_select.value();
         self.restore_state_from_params_if_needed();
+        self.ensure_scene_worker_started();
         true
     }
 
@@ -1468,7 +1674,9 @@ where
     device_ui: U,
     params: Arc<HostClapParams>,
     persist_sync: Arc<SharedPersistSync>,
+    shared_scenes: Arc<Mutex<SharedScenes<D::State>>>,
     seen_host_gen: u64,
+    seen_worker_recall_gen: u64,
     persisted: HostPersistedState<D>,
     learn: MidiLearnEngine<D::ParamId>,
     toolbar: HostToolbarState,
@@ -1500,6 +1708,42 @@ where
         gate.set_masks(muted, soloed);
         self.persist_sync.store_active_part_channel(active_ch);
         self.persist_sync.store_stem_gate(gate);
+    }
+
+    fn sync_shared_scenes(&self) {
+        if let Ok(mut guard) = self.shared_scenes.lock() {
+            guard.scenes = self.persisted.scenes.clone();
+            guard.live_state = self.persisted.device_state.clone();
+            guard.active_scene = self.persisted.active_scene;
+        }
+    }
+
+    /// Adopts any scene recall performed by the background scene worker while GUI was open or closed.
+    fn sync_from_scene_worker(&mut self) -> bool {
+        let gen_now = self.persist_sync.worker_recall_gen.load(Ordering::Acquire);
+        if gen_now == self.seen_worker_recall_gen {
+            return false;
+        }
+        self.seen_worker_recall_gen = gen_now;
+        if let Ok(guard) = self.shared_scenes.lock() {
+            let old = std::mem::replace(
+                &mut self.persisted.device_state,
+                guard.live_state.clone(),
+            );
+            self.session.history.push_undo_checkpoint_forced(old);
+            self.persisted.active_scene = guard.active_scene;
+            self.learn.unlatch_all();
+            if let Some(slot) = guard.active_scene {
+                self.status_text = format!(
+                    "Recalled Scene {} ({}) via automation/MIDI ({} diff packet(s))",
+                    slot + 1,
+                    guard.last_recalled_name,
+                    guard.last_diff_count
+                );
+            }
+            return true;
+        }
+        false
     }
 
     fn persist_state_to_params(&mut self) {
@@ -1546,6 +1790,7 @@ where
         self.session.history.clear();
         self.session.ab.clear();
         self.sync_routing_atomics();
+        self.sync_shared_scenes();
         self.status_text = if auto_sync {
             "Restored project patch & queued hardware sync".to_string()
         } else {
@@ -1590,19 +1835,14 @@ where
     }
 
     fn forward_queue_to_audio(&mut self, q: &mut OutboundQueue, ordered_channel: bool) {
-        q.set_cooldown_ms(0);
-        q.drain_ready(|pkt| {
-            let min_post = if pkt.is_sysex && pkt.coalesce_key.is_none() {
-                50
-            } else {
-                0
-            };
+        for pkt in q.drain_all_ordered() {
+            let min_post = pkt.post_delay_us.div_ceil(1_000);
             let _ = self.to_audio_tx.push(UiToAudio::Outbound {
                 packet: pkt,
                 ordered: ordered_channel && !pkt.is_sysex,
                 min_post_cooldown_ms: min_post,
             });
-        });
+        }
     }
 
     fn drain_audio_notifications(&mut self) -> bool {
@@ -1640,34 +1880,6 @@ where
                 AudioToUi::ExplicitLatched { param, latched } => {
                     self.learn.set_explicit_latched(&param, latched);
                 }
-                AudioToUi::RecallScene(slot) => {
-                    let mut diff_q = OutboundQueue::new(0);
-                    if let Some(old_state) =
-                        self.persisted.recall_scene(&self.device, slot, &mut diff_q)
-                    {
-                        self.session.history.push_undo_checkpoint_forced(old_state);
-                        self.learn.unlatch_all();
-                        self.sync_routing_atomics();
-                        let pkt_count = diff_q.sysex_len() + diff_q.channel_len();
-                        self.forward_queue_to_audio(&mut diff_q, true);
-                        let _ = self.to_audio_tx.push(UiToAudio::SyncState(Box::new(
-                            self.persisted.device_state.clone(),
-                        )));
-                        let _ = self.to_audio_tx.push(UiToAudio::UnlatchAll);
-                        let scene_name = self
-                            .persisted
-                            .scenes
-                            .get(usize::from(slot))
-                            .and_then(|s| s.as_ref())
-                            .map(|s| s.name.as_str())
-                            .unwrap_or("");
-                        self.status_text = format!(
-                            "Recalled Scene {} ({scene_name}) via automation/MIDI ({pkt_count} diff packet(s))",
-                            slot + 1
-                        );
-                        dirty = true;
-                    }
-                }
                 AudioToUi::DropOldState(old) => {
                     drop(old);
                 }
@@ -1703,7 +1915,8 @@ where
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
         self.reload_if_host_restored();
-        let mut state_dirty = self.drain_audio_notifications();
+        let mut state_dirty = self.sync_from_scene_worker();
+        state_dirty |= self.drain_audio_notifications();
 
         let tab_before = self.device_ui.active_tab_id();
         let table_before = self.learn.table.clone();
@@ -1715,6 +1928,7 @@ where
         let mut unlatched_context_bank = false;
         let mut unlatched_all = false;
         let mut toolbar_state_replaced = false;
+        let mut clear_queue_requested = false;
 
         let host_bpm = self.persist_sync.load_host_bpm();
         let telemetry = self.persist_sync.load_telemetry();
@@ -1752,6 +1966,7 @@ where
             unlatched_context_bank |= host_ctx.unlatched_context_bank;
             unlatched_all |= host_ctx.unlatched_all;
             toolbar_state_replaced |= host_ctx.state_replaced;
+            clear_queue_requested |= host_ctx.clear_queue_requested;
         });
 
         // Bottom status bar
@@ -1790,14 +2005,8 @@ where
             unlatched_all |= host_ctx.unlatched_all;
         });
 
-        // Forward toolbar actions (Reset / Sync Hardware / Load & Sync): clear stale queue first
-        let had_toolbar_out = !toolbar_out_queue.is_empty();
-        if had_toolbar_out {
-            let _ = self.to_audio_tx.push(UiToAudio::ClearQueue);
-            self.forward_queue_to_audio(&mut toolbar_out_queue, true);
-        }
-
         // Handle toolbar & browser routing / audition / panic actions lock-free
+        let mut had_panic = false;
         for action in pending_actions {
             match action {
                 HostUiAction::SetFollowActivePart(enabled) => {
@@ -1807,10 +2016,22 @@ where
                     let _ = self.to_audio_tx.push(UiToAudio::Audition(req));
                 }
                 HostUiAction::Panic => {
+                    had_panic = true;
                     let _ = self.to_audio_tx.push(UiToAudio::ResetRoutingAndAudition);
                 }
                 _ => {}
             }
+        }
+
+        // Forward toolbar actions:
+        // - Only clear stale SysEx queue on Reset / Load Patch / Sync Full (NEVER on Panic or partial syncs).
+        // - Forward Panic CCs via immediate unthrottled fast-path (`ordered_channel = false`).
+        let had_toolbar_out = !toolbar_out_queue.is_empty();
+        if clear_queue_requested {
+            let _ = self.to_audio_tx.push(UiToAudio::ClearQueue);
+        }
+        if had_toolbar_out {
+            self.forward_queue_to_audio(&mut toolbar_out_queue, !had_panic);
         }
 
         // Apply UI edit commands locally and emit outbound MIDI packets over SPSC
@@ -1820,6 +2041,7 @@ where
             self.session
                 .history
                 .push_undo_checkpoint(self.persisted.device_state.clone());
+            self.persisted.active_scene = None;
         }
         for cmd in pending_cmds {
             self.device
@@ -1943,15 +2165,16 @@ where
             }
         }
 
-        // Sync full state snapshot & mirror exact soft-takeover unlatches + routing atomics to the audio thread
-        if had_cmds || had_toolbar_out || unlatched_all || toolbar_state_replaced {
+        // Sync full state snapshot & mirror exact soft-takeover unlatches + routing atomics to audio & scene worker
+        if had_cmds || toolbar_state_replaced {
             self.sync_routing_atomics();
+            self.sync_shared_scenes();
             let _ = self.to_audio_tx.push(UiToAudio::SyncState(Box::new(
                 self.persisted.device_state.clone(),
             )));
             state_dirty = true;
         }
-        if had_toolbar_out || unlatched_all {
+        if unlatched_all {
             let _ = self.to_audio_tx.push(UiToAudio::UnlatchAll);
         } else {
             if unlatched_context_bank {
@@ -2364,6 +2587,7 @@ mod tests {
             channel: Some(0),
             trigger_kind: midi_host_core::SceneTriggerKind::ProgramChange,
         };
+        editor.sync_shared_scenes();
         editor
             .to_audio_tx
             .push(UiToAudio::SyncState(Box::new(
@@ -2383,7 +2607,7 @@ mod tests {
         plugin.process_rt_step(256, &mut io0);
         assert!(io0.emitted.is_empty());
 
-        // Automate `scene_select` to 1 (Scene 1 -> slot 0): 1 / 16 normalized
+        // Automate `scene_select` to 1 (Scene 1 -> slot 0): works EVEN WITH GUI CLOSED!
         unsafe {
             plugin
                 .params
@@ -2393,14 +2617,12 @@ mod tests {
         assert_eq!(plugin.params.scene_select.value(), 1);
         assert_eq!(plugin.params.scene_select.to_string(), "Scene 1");
 
-        // Audio thread forwards RecallScene(0) over rtrb with zero allocations
+        // Audio thread forwards slot 0 over rtrb to the scene worker with zero allocations
         let mut io1 = TestEventIo::new(Vec::new());
         plugin.process_rt_step(256, &mut io1);
 
-        // Control side drains RecallScene(0) -> calls diff_states -> queues ONLY param 2 = 30
-        assert!(editor.drain_audio_notifications());
-        assert_eq!(editor.persisted.device_state.vals, [10, 20, 30, 40]);
-        assert_eq!(editor.persisted.active_scene, Some(0));
+        // Non-RT scene worker runs diff_states WITHOUT needing the GUI open!
+        assert!(plugin.drain_scene_worker_once());
 
         // Next audio block emits the single diff SysEx packet and adopts new audio_state
         let mut io2 = TestEventIo::new(Vec::new());
@@ -2414,7 +2636,12 @@ mod tests {
         }
         assert_eq!(plugin.audio_state.vals, [10, 20, 30, 40]);
 
-        // Also test incoming MIDI Program Change 1 on Ch 0 triggering Scene 2 (slot 1)
+        // When GUI eventually refreshes, it mirrors the worker-recalled scene cleanly
+        assert!(editor.sync_from_scene_worker());
+        assert_eq!(editor.persisted.device_state.vals, [10, 20, 30, 40]);
+        assert_eq!(editor.persisted.active_scene, Some(0));
+
+        // Also test incoming MIDI Program Change 1 on Ch 0 triggering Scene 2 (slot 1) with GUI closed
         let mut io3 = TestEventIo::new(vec![NoteEvent::MidiProgramChange {
             timing: 4,
             channel: 0,
@@ -2423,7 +2650,11 @@ mod tests {
         plugin.process_rt_step(256, &mut io3);
         // Consumed (not passed through raw)
         assert!(io3.emitted.is_empty());
-        assert!(editor.drain_audio_notifications());
+        assert!(plugin.drain_scene_worker_once());
+        let mut io4 = TestEventIo::new(Vec::new());
+        plugin.process_rt_step(256, &mut io4);
+        assert_eq!(plugin.audio_state.vals, [10, 20, 99, 40]);
+        assert!(editor.sync_from_scene_worker());
         assert_eq!(editor.persisted.device_state.vals, [10, 20, 99, 40]);
         assert_eq!(editor.persisted.active_scene, Some(1));
     }

@@ -147,6 +147,35 @@ impl InputRouter {
         self.source_channel = if low < 16 { Some(low) } else { None };
     }
 
+    /// Applies `(enabled, source_channel)` decoded from [`Self::config_to_atomic_bits`],
+    /// releasing any held sustain pedals if Follow-Active-Part transitions from enabled to disabled.
+    #[inline]
+    pub fn apply_config_atomic_bits_releasing<F: FnMut(&[u8])>(&mut self, bits: u16, mut emit: F) {
+        let was_enabled = self.enabled;
+        self.apply_config_atomic_bits(bits);
+        if was_enabled && !self.enabled {
+            self.release_all_held_sustain(&mut emit);
+        }
+    }
+
+    /// Toggles Follow-Active-Part and releases any held sustain pedals when disabling.
+    pub fn set_enabled<F: FnMut(&[u8])>(&mut self, enabled: bool, mut emit: F) {
+        let was_enabled = self.enabled;
+        self.enabled = enabled;
+        if was_enabled && !enabled {
+            self.release_all_held_sustain(&mut emit);
+        }
+    }
+
+    /// Releases CC 64 (Sustain = 0) on every channel where sustain is currently held.
+    pub fn release_all_held_sustain<F: FnMut(&[u8])>(&mut self, mut emit: F) {
+        for slot in &mut self.sustain_held_dest {
+            if let Some(old_ch) = slot.take() {
+                emit(&[0xB0 | old_ch, 64, 0]);
+            }
+        }
+    }
+
     /// Clears active note and sustain tracking (call after Panic).
     pub fn reset_active_tracking(&mut self) {
         self.active_note_dest = [[None; 128]; 16];
@@ -193,7 +222,7 @@ impl InputRouter {
         let src_ch = usize::from(status & 0x0F);
 
         // Even if Follow-Active-Part was toggled off or source_channel changed while
-        // keys were held, always release tracked active notes on their original channel!
+        // keys or sustain were held, always release tracked active notes & sustain on their original channel!
         if !self.enabled
             || self
                 .source_channel
@@ -209,6 +238,18 @@ impl InputRouter {
                 let note = usize::from(msg[1] & 0x7F);
                 if let Some(orig_ch) = self.active_note_dest[src_ch][note].take() {
                     emit(&[0x90 | orig_ch, msg[1] & 0x7F, 0]);
+                    return;
+                }
+            } else if kind == 0xB0
+                && msg.len() >= 3
+                && (msg[1] & 0x7F) == 64
+                && (msg[2] & 0x7F) < 64
+            {
+                if let Some(orig_ch) = self.sustain_held_dest[src_ch].take() {
+                    emit(&[0xB0 | orig_ch, 64, msg[2] & 0x7F]);
+                    if usize::from(orig_ch) != src_ch {
+                        emit(msg);
+                    }
                     return;
                 }
             }
@@ -603,6 +644,14 @@ mod tests {
         router.route_message(&[0x90, 64, 90], Some(5), |m| out.push(m.to_vec()));
         router.route_message(&[0x90, 64, 0], Some(7), |m| out.push(m.to_vec()));
         assert_eq!(out, vec![vec![0x95, 64, 90], vec![0x95, 64, 0]]);
+
+        // Hold sustain on Ch 5 then disable Follow Part -> releases sustain on Ch 5 cleanly
+        out.clear();
+        router.route_message(&[0xB0, 64, 127], Some(5), |m| out.push(m.to_vec()));
+        assert_eq!(out, vec![vec![0xB5, 64, 127]]);
+        out.clear();
+        router.set_enabled(false, |m| out.push(m.to_vec()));
+        assert_eq!(out, vec![vec![0xB5, 64, 0]]);
     }
 
     #[test]

@@ -121,6 +121,9 @@ pub struct VoiceActivityTracker {
     pub held_per_channel: [u16; 16],
     pub total_held_voices: u16,
     pub decay_intensity: [f32; 16],
+    /// Per-channel 128-key active note bitmap so duplicate Note Ons on the same
+    /// pitch never inflate held-voice counts.
+    active_notes: [[bool; 128]; 16],
 }
 
 impl Default for VoiceActivityTracker {
@@ -136,6 +139,7 @@ impl VoiceActivityTracker {
             held_per_channel: [0; 16],
             total_held_voices: 0,
             decay_intensity: [0.0; 16],
+            active_notes: [[false; 128]; 16],
         }
     }
 
@@ -146,6 +150,20 @@ impl VoiceActivityTracker {
         self.held_per_channel[ch] = self.held_per_channel[ch].saturating_add(1);
         self.total_held_voices = self.total_held_voices.saturating_add(1);
         self.decay_intensity[ch] = 1.0;
+    }
+
+    /// Records a Note On for a specific `(channel, note)` pair without double-counting
+    /// overlapping legato triggers on the same pitch.
+    #[inline]
+    pub fn note_on_key(&mut self, channel: u8, note: u8) {
+        let ch = usize::from(channel & 0x0F);
+        let k = usize::from(note & 0x7F);
+        self.decay_intensity[ch] = 1.0;
+        if !self.active_notes[ch][k] {
+            self.active_notes[ch][k] = true;
+            self.held_per_channel[ch] = self.held_per_channel[ch].saturating_add(1);
+            self.total_held_voices = self.total_held_voices.saturating_add(1);
+        }
     }
 
     /// Records a Note Off on 0-indexed MIDI `channel` (`0..=15`), clamping at `0`
@@ -159,10 +177,25 @@ impl VoiceActivityTracker {
         }
     }
 
+    /// Records a Note Off for a specific `(channel, note)` pair, clamping safely at `0`.
+    #[inline]
+    pub fn note_off_key(&mut self, channel: u8, note: u8) {
+        let ch = usize::from(channel & 0x0F);
+        let k = usize::from(note & 0x7F);
+        if self.active_notes[ch][k] {
+            self.active_notes[ch][k] = false;
+            if self.held_per_channel[ch] > 0 {
+                self.held_per_channel[ch] -= 1;
+                self.total_held_voices = self.total_held_voices.saturating_sub(1);
+            }
+        }
+    }
+
     /// Clears held voice count on a single MIDI channel (e.g. CC 120 / CC 123).
     #[inline]
     pub fn all_notes_off_channel(&mut self, channel: u8) {
         let ch = usize::from(channel & 0x0F);
+        self.active_notes[ch] = [false; 128];
         let prev = self.held_per_channel[ch];
         self.held_per_channel[ch] = 0;
         self.total_held_voices = self.total_held_voices.saturating_sub(prev);
@@ -170,6 +203,7 @@ impl VoiceActivityTracker {
 
     /// Clears all held voice counts across all 16 channels (e.g. Panic).
     pub fn all_notes_off(&mut self) {
+        self.active_notes = [[false; 128]; 16];
         self.held_per_channel = [0; 16];
         self.total_held_voices = 0;
     }
@@ -185,13 +219,14 @@ impl VoiceActivityTracker {
         let ch = status & 0x0F;
         match kind {
             0x90 => {
+                let note = msg[1] & 0x7F;
                 if (msg[2] & 0x7F) > 0 {
-                    self.note_on(ch);
+                    self.note_on_key(ch, note);
                 } else {
-                    self.note_off(ch);
+                    self.note_off_key(ch, note);
                 }
             }
-            0x80 => self.note_off(ch),
+            0x80 => self.note_off_key(ch, msg[1] & 0x7F),
             0xB0 => {
                 let cc = msg[1] & 0x7F;
                 if cc == 120 || cc == 123 {
@@ -301,6 +336,15 @@ mod tests {
         // CC 123 (All Notes Off) clears Ch 2
         v.observe_midi(&[0xB2, 123, 0]);
         assert_eq!(v.held_per_channel[2], 0);
+        assert_eq!(v.total_held_voices, 0);
+
+        // Duplicate Note Ons on the same (ch, note) must not inflate held count
+        v.observe_midi(&[0x90, 60, 100]);
+        v.observe_midi(&[0x90, 60, 110]);
+        assert_eq!(v.held_per_channel[0], 1);
+        assert_eq!(v.total_held_voices, 1);
+        v.observe_midi(&[0x80, 60, 0]);
+        assert_eq!(v.held_per_channel[0], 0);
         assert_eq!(v.total_held_voices, 0);
     }
 }

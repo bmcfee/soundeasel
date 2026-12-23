@@ -129,6 +129,9 @@ pub struct HostUiContext<'a, D: SynthDevice> {
     /// Set to `true` when a toolbar action directly mutated persisted state
     /// (Undo/Redo, A/B, Scene capture/recall/rename/clear, Trigger config, Load/Reset).
     pub state_replaced: bool,
+    /// Set to `true` when stale queued SysEx should be cleared before transmitting
+    /// new toolbar packets (Reset, Load Patch, Sync Full — NOT Panic or partial syncs).
+    pub clear_queue_requested: bool,
     /// Specific parameters whose soft-takeover state was unlatched by manual UI edits.
     pub unlatched_params: Vec<D::ParamId>,
     /// Whether the 8-knob Context Bank soft-takeover state was unlatched this frame.
@@ -157,6 +160,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             pending_actions: Vec::new(),
             session: None,
             state_replaced: false,
+            clear_queue_requested: false,
             unlatched_params: Vec::new(),
             unlatched_context_bank: false,
             unlatched_all: false,
@@ -1400,6 +1404,7 @@ pub fn render_host_toolbar<D: SynthDevice>(
             device.reset_messages(&ctx.persisted.device_state, out);
             ctx.persisted.active_scene = None;
             ctx.state_replaced = true;
+            ctx.clear_queue_requested = true;
             ctx.unlatch_all();
             let added = out.sysex_len() + out.channel_len();
             ctx.set_status(format!("Reset state and queued hardware reset ({added} packet(s))"));
@@ -1531,6 +1536,7 @@ pub fn render_host_toolbar<D: SynthDevice>(
         {
             let before = out.sysex_len() + out.channel_len();
             device.sync_scope(&ctx.persisted.device_state, SyncScope::Full, out);
+            ctx.clear_queue_requested = true;
             ctx.push_action(HostUiAction::SyncScope(SyncScope::Full));
             let added = (out.sysex_len() + out.channel_len()).saturating_sub(before);
             if added == 0 {
@@ -2282,6 +2288,7 @@ fn render_file_modal<D: SynthDevice>(
                                 *ctx.persisted = loaded;
                                 ctx.learn.replace_table(ctx.persisted.midi_learn.clone());
                                 ctx.state_replaced = true;
+                                ctx.clear_queue_requested = true;
                                 ctx.unlatch_all();
                                 out.clear();
                                 out.set_cooldown_ms(ctx.persisted.sysex_cooldown_ms);
