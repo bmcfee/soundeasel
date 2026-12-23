@@ -26,8 +26,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 midir = "0.10"
 rtrb = "0.4.0"
-# Pinned to exact egui version used by RustAudio/nice-plug (formerly BillyDM/nih-plug) nice-plug-egui
-egui = "=0.37.0"
+# Pinned to exact egui version used by RustAudio/nice-plug (formerly BillyDM/nih-plug) nice-plug-egui.
+# NOTE: egui 0.37 has `default = []`, so `default_fonts` must be enabled explicitly for CLAP targets
+# (which do not pull in eframe).
+egui = { version = "=0.37.0", features = ["default_fonts"] }
 eframe = { version = "=0.37.0", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 nice-plug = { version = "0.4.2", default-features = false, features = ["editor", "tracing-subscriber"] }
 nice-plug-egui = "0.6.0"

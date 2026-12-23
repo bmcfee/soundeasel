@@ -1223,6 +1223,15 @@ mod tests {
     }
 
     #[test]
+    fn clap_target_embeds_egui_default_fonts() {
+        let fonts = egui::FontDefinitions::default();
+        assert!(
+            !fonts.font_data.is_empty(),
+            "egui default_fonts feature must be enabled for CLAP builds so text does not render as empty boxes"
+        );
+    }
+
+    #[test]
     fn fixed_sysex_and_packet_conversion_roundtrip() {
         let raw_sx = [0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7F, 0x00, 0x41, 0xF7];
         let sx = FixedSysEx::from_buffer(&raw_sx).unwrap();
