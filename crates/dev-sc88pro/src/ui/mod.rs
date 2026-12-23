@@ -156,8 +156,10 @@ impl Sc88ProUi {
                 });
 
             if let Some(id) = new_dev_id {
-                ctx.push_cmd(Sc88ProCmd::SetDeviceId { device_id: id });
-                ctx.set_status(format!("Roland Device ID set to {} (0x{id:02X})", id + 1));
+                if id != current_dev_id {
+                    ctx.push_cmd(Sc88ProCmd::SetDeviceId { device_id: id });
+                    ctx.set_status(format!("Roland Device ID set to {} (0x{id:02X})", id + 1));
+                }
             }
         });
     }
@@ -232,6 +234,7 @@ impl Sc88ProUi {
                                             "OFF".to_string()
                                         };
                                         if ui.selectable_label(p.midi_channel == ch, lbl).clicked()
+                                            && p.midi_channel != ch
                                         {
                                             ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                                 id: Sc88ProParamId::PartRxChannel(part_idx),

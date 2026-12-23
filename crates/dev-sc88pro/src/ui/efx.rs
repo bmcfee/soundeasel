@@ -1169,11 +1169,13 @@ fn render_board_panel(
         });
 
     let rect = frame_resp.response.rect;
-    let pressed_inside = ui.input(|i| {
-        i.pointer.primary_pressed()
-            && i.pointer
-                .interact_pos()
-                .is_some_and(|pos| rect.contains(pos))
+    let press_pos = if egui::Popup::is_any_open(ui.ctx()) {
+        None
+    } else {
+        ui.input(|i| i.pointer.primary_pressed().then(|| i.pointer.interact_pos()).flatten())
+    };
+    let pressed_inside = press_pos.is_some_and(|pos| {
+        rect.contains(pos) && ui.ctx().memory(|m| m.layer_id_at(pos)) == Some(ui.layer_id())
     });
     (rect, drag_started, drag_delta, drag_stopped, pressed_inside)
 }

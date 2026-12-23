@@ -343,8 +343,12 @@ enum UiToAudio<D: SynthDevice> {
     SetCooldownMs(u32),
     /// Active UI tab changed (updates Context Bank & unlatches bank slots).
     SetActiveTab(u8),
-    /// Unlatch all soft-takeover states (e.g. hardware reset or UI edits).
+    /// Unlatch all soft-takeover states (e.g. hardware reset or patch load).
     UnlatchAll,
+    /// Unlatch the 8-knob Context Bank soft-takeover slots (e.g. part or EFX switch).
+    UnlatchContextBank,
+    /// Unlatch soft-takeover for a single manually edited parameter (explicit + matching bank slot).
+    UnlatchParam(D::ParamId),
     /// Arm MIDI Learn for `param` on the audio thread.
     ArmLearn(D::ParamId),
     /// Cancel MIDI Learn on the audio thread.
@@ -556,8 +560,11 @@ where
     ) -> ProcessStatus {
         let mut need_repaint = false;
 
-        // If host called `state.load()` while active, wake GUI to reload & resync
-        if self.params.state_json.host_load_gen() != self.audio_applied_host_gen {
+        // If host called `state.load()` while active, wake GUI once to reload & resync
+        let host_gen = self.params.state_json.host_load_gen();
+        if host_gen != self.audio_applied_host_gen
+            && host_gen != self.persist_sync.applied_host_gen.load(Ordering::Acquire)
+        {
             need_repaint = true;
         }
 
@@ -603,6 +610,17 @@ where
                 }
                 UiToAudio::UnlatchAll => {
                     self.audio_learn.unlatch_all();
+                }
+                UiToAudio::UnlatchContextBank => {
+                    self.audio_learn.unlatch_context_bank();
+                }
+                UiToAudio::UnlatchParam(param) => {
+                    self.audio_learn.unlatch_param_in_context(
+                        &self.device,
+                        &self.audio_state,
+                        self.audio_active_tab,
+                        &param,
+                    );
                 }
                 UiToAudio::ArmLearn(param) => {
                     self.audio_learn.arm_learn(param);
@@ -1034,9 +1052,15 @@ where
 
         let json = self.params.state_json.read_clone();
         if json.trim().is_empty() {
+            self.persist_sync
+                .applied_host_gen
+                .store(host_gen, Ordering::Release);
             return;
         }
         let Ok(mut loaded) = serde_json::from_str::<HostPersistedState<D>>(&json) else {
+            self.persist_sync
+                .applied_host_gen
+                .store(host_gen, Ordering::Release);
             return;
         };
         loaded.sanitize();
@@ -1171,6 +1195,9 @@ where
         let mut toolbar_out_queue = OutboundQueue::new(0);
         let mut cmd_out_queue = OutboundQueue::new(0);
         let mut pending_cmds = Vec::new();
+        let mut unlatched_params = Vec::new();
+        let mut unlatched_context_bank = false;
+        let mut unlatched_all = false;
 
         // Top toolbar reusing midi_host_ui::render_host_toolbar (no standalone port pickers)
         egui::Panel::top("clap_host_toolbar").show(ui, |ui| {
@@ -1195,6 +1222,9 @@ where
                 },
             );
             pending_cmds.extend(host_ctx.pending_cmds);
+            unlatched_params.extend(host_ctx.unlatched_params);
+            unlatched_context_bank |= host_ctx.unlatched_context_bank;
+            unlatched_all |= host_ctx.unlatched_all;
         });
 
         // Bottom status bar
@@ -1226,6 +1256,9 @@ where
             );
             self.device_ui.ui(ui, &self.device, &mut host_ctx);
             pending_cmds.extend(host_ctx.pending_cmds);
+            unlatched_params.extend(host_ctx.unlatched_params);
+            unlatched_context_bank |= host_ctx.unlatched_context_bank;
+            unlatched_all |= host_ctx.unlatched_all;
         });
 
         // Forward toolbar actions (Reset / Sync Hardware / Load & Sync): clear stale queue first
@@ -1236,13 +1269,14 @@ where
         }
 
         // Apply UI edit commands locally and emit outbound MIDI packets over SPSC
+        // (ordered_channel = true ensures UI CCs wait for preceding UI SysEx mode changes)
         let had_cmds = !pending_cmds.is_empty();
         for cmd in pending_cmds {
             self.device
                 .apply_edit(&mut self.persisted.device_state, cmd, &mut cmd_out_queue);
         }
         if !cmd_out_queue.is_empty() {
-            self.forward_queue_to_audio(&mut cmd_out_queue, false);
+            self.forward_queue_to_audio(&mut cmd_out_queue, true);
         }
 
         // Sync tab changes
@@ -1334,13 +1368,22 @@ where
             state_dirty = true;
         }
 
-        // Sync full state snapshot & unlatch audio takeover whenever UI edited or Reset/Loaded
+        // Sync full state snapshot & mirror exact soft-takeover unlatches to the audio thread
         if had_cmds || had_toolbar_out {
             let _ = self.to_audio_tx.push(UiToAudio::SyncState(Box::new(
                 self.persisted.device_state.clone(),
             )));
-            let _ = self.to_audio_tx.push(UiToAudio::UnlatchAll);
             state_dirty = true;
+        }
+        if had_toolbar_out || unlatched_all {
+            let _ = self.to_audio_tx.push(UiToAudio::UnlatchAll);
+        } else {
+            if unlatched_context_bank {
+                let _ = self.to_audio_tx.push(UiToAudio::UnlatchContextBank);
+            }
+            for param in unlatched_params {
+                let _ = self.to_audio_tx.push(UiToAudio::UnlatchParam(param));
+            }
         }
 
         if state_dirty {

@@ -58,6 +58,12 @@ pub struct HostUiContext<'a, D: SynthDevice> {
     pub active_tab_id: u8,
     /// Edit commands produced by UI controls during the current frame.
     pub pending_cmds: Vec<D::EditCmd>,
+    /// Specific parameters whose soft-takeover state was unlatched by manual UI edits.
+    pub unlatched_params: Vec<D::ParamId>,
+    /// Whether the 8-knob Context Bank soft-takeover state was unlatched this frame.
+    pub unlatched_context_bank: bool,
+    /// Whether all soft-takeover states (explicit + Context Bank) were unlatched this frame.
+    pub unlatched_all: bool,
     /// Transient status line displayed in the host footer/toolbar.
     pub status_text: &'a mut String,
 }
@@ -75,6 +81,9 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             learn,
             active_tab_id,
             pending_cmds: Vec::new(),
+            unlatched_params: Vec::new(),
+            unlatched_context_bank: false,
+            unlatched_all: false,
             status_text,
         }
     }
@@ -108,12 +117,14 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
     #[inline]
     pub fn unlatch_context_bank(&mut self) {
         self.learn.unlatch_context_bank();
+        self.unlatched_context_bank = true;
     }
 
     /// Unlatches all explicit and Context Bank soft-takeover slots.
     #[inline]
     pub fn unlatch_all(&mut self) {
         self.learn.unlatch_all();
+        self.unlatched_all = true;
     }
 
     /// Renders a learnable `egui::Slider` for `param_id` with a Vital-style
@@ -738,18 +749,41 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
                 let track_bot = rect.bottom() - 8.0;
                 let track_h = (track_bot - track_top).max(1.0);
 
+                let norm = (f32::from((*value).clamp(min_v, max_v).saturating_sub(min_v)) / span)
+                    .clamp(0.0, 1.0);
+
                 if resp.double_clicked() {
                     *value = default_val;
+                    ui.ctx().data_mut(|d| d.remove_temp::<f32>(resp.id));
                     changed = true;
+                } else if resp.drag_started() {
+                    ui.ctx().data_mut(|d| d.insert_temp(resp.id, norm));
                 } else if resp.dragged() {
-                    if let Some(pos) = resp.interact_pointer_pos() {
-                        let new_norm = ((track_bot - pos.y) / track_h).clamp(0.0, 1.0);
+                    let fine = ui.input(|i| i.modifiers.shift);
+                    let new_norm = if fine {
+                        let acc = ui
+                            .ctx()
+                            .data(|d| d.get_temp::<f32>(resp.id))
+                            .unwrap_or(norm);
+                        let next = (acc - resp.drag_delta().y * 0.002).clamp(0.0, 1.0);
+                        ui.ctx().data_mut(|d| d.insert_temp(resp.id, next));
+                        Some(next)
+                    } else {
+                        resp.interact_pointer_pos().map(|pos| {
+                            let next = ((track_bot - pos.y) / track_h).clamp(0.0, 1.0);
+                            ui.ctx().data_mut(|d| d.insert_temp(resp.id, next));
+                            next
+                        })
+                    };
+                    if let Some(new_norm) = new_norm {
                         let new_raw = min_v + (new_norm * span).round() as u8;
                         if new_raw != *value {
                             *value = new_raw;
                             changed = true;
                         }
                     }
+                } else if resp.drag_stopped() {
+                    ui.ctx().data_mut(|d| d.remove_temp::<f32>(resp.id));
                 } else if resp.hovered() && ui.input(|i| i.modifiers.alt) {
                     let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
                     if scroll_y.abs() > 0.5 {
@@ -911,6 +945,9 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
                 self.active_tab_id,
                 param_id,
             );
+            if !self.unlatched_params.contains(param_id) {
+                self.unlatched_params.push(param_id.clone());
+            }
         }
     }
 }
@@ -939,24 +976,29 @@ fn attach_param_context_menu(
     clear_clicked: &mut bool,
     reset_clicked: &mut bool,
 ) {
-    resp.context_menu(|ui| {
-        if ui.button("Learn MIDI").clicked() {
-            *learn_clicked = true;
-            ui.close();
-        }
-        if ui
-            .add_enabled(has_explicit_mapping, egui::Button::new("Clear MIDI Mapping"))
-            .clicked()
-        {
-            *clear_clicked = true;
-            ui.close();
-        }
-        ui.separator();
-        if ui.button("Reset to Default").clicked() {
-            *reset_clicked = true;
-            ui.close();
-        }
-    });
+    // Use an explicit popup ID distinct from `resp.id.with("popup")` (which `egui::ComboBox`
+    // uses for its own dropdown menu). Without a distinct ID, left-clicking a ComboBox
+    // immediately closes the dropdown via `Popup::context_menu`'s left-click close command.
+    egui::Popup::context_menu(resp)
+        .id(resp.id.with("midi_learn_ctx_menu"))
+        .show(|ui| {
+            if ui.button("Learn MIDI").clicked() {
+                *learn_clicked = true;
+                ui.close();
+            }
+            if ui
+                .add_enabled(has_explicit_mapping, egui::Button::new("Clear MIDI Mapping"))
+                .clicked()
+            {
+                *clear_clicked = true;
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Reset to Default").clicked() {
+                *reset_clicked = true;
+                ui.close();
+            }
+        });
 }
 
 fn render_binding_badge(ui: &mut egui::Ui, badge: BindingBadge) -> egui::Response {
@@ -1312,7 +1354,7 @@ fn render_file_modal<D: SynthDevice>(
                 ui.text_edit_singleline(&mut toolbar.patch_path);
                 if !toolbar.discovered_patches.is_empty() {
                     ui.separator();
-                    ui.label("Patches in ./patches/:");
+                    ui.label(format!("Saved patches ({}):", toolbar.patches_dir.display()));
                     egui::ScrollArea::vertical()
                         .max_height(140.0)
                         .show(ui, |ui| {
@@ -1410,4 +1452,191 @@ fn write_bytes_creating_parents(path: &Path, bytes: &[u8]) -> Result<(), String>
         }
     }
     fs::write(path, bytes).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+    struct DummyState;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    enum DummyParam {
+        AmpType,
+    }
+
+    struct DummyDevice;
+
+    impl SynthDevice for DummyDevice {
+        type State = DummyState;
+        type ParamId = DummyParam;
+        type EditCmd = ();
+
+        fn name(&self) -> &'static str {
+            "Dummy"
+        }
+        fn clap_id(&self) -> &'static str {
+            "com.soundeasel.dummy"
+        }
+        fn vendor(&self) -> &'static str {
+            "SoundEasel"
+        }
+        fn apply_edit(&self, _state: &mut Self::State, _cmd: Self::EditCmd, _out: &mut OutboundQueue) {}
+        fn get_param_norm(&self, _state: &Self::State, _id: &Self::ParamId) -> Option<f32> {
+            Some(0.0)
+        }
+        fn set_param_norm(
+            &self,
+            _state: &mut Self::State,
+            _id: &Self::ParamId,
+            _norm: f32,
+            _out: &mut OutboundQueue,
+        ) {
+        }
+        fn context_bank(&self, _state: &Self::State, _tab_id: u8) -> [Option<Self::ParamId>; 8] {
+            [None; 8]
+        }
+        fn reset_messages(&self, _state: &Self::State, _out: &mut OutboundQueue) {}
+        fn sync_diff(&self, _state: &Self::State, _out: &mut OutboundQueue) {}
+    }
+
+    #[test]
+    fn learnable_combo_left_click_opens_dropdown_and_right_click_opens_context_menu() {
+        let device = DummyDevice;
+        let mut persisted = HostPersistedState::for_device(&device, DummyState);
+        let mut learn = MidiLearnEngine::default();
+        let mut status = String::new();
+        let mut value = 0u8;
+        let options: &[(u8, &str)] = &[(0, "Small"), (1, "Built-In"), (2, "2-Stack"), (3, "3-Stack")];
+
+        let egui_ctx = egui::Context::default();
+        let vp = Vec2::new(400.0, 300.0);
+        let mut combo_rect = Rect::NOTHING;
+
+        let run_step = |events: Vec<egui::Event>,
+                        time: f64,
+                        value: &mut u8,
+                        persisted: &mut HostPersistedState<DummyDevice>,
+                        learn: &mut MidiLearnEngine<DummyParam>,
+                        status: &mut String,
+                        combo_rect: &mut Rect| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(persisted, learn, 0, status);
+                    let r = ui
+                        .scope(|ui| {
+                            hctx.learnable_combo(
+                                ui,
+                                &device,
+                                "test_amp_type",
+                                DummyParam::AmpType,
+                                value,
+                                options,
+                                0,
+                                100.0,
+                            );
+                        })
+                        .response
+                        .rect;
+                    *combo_rect = r;
+                });
+            });
+            out.textures_delta.clear();
+        };
+
+        // Initial layout pass
+        run_step(
+            vec![],
+            0.0,
+            &mut value,
+            &mut persisted,
+            &mut learn,
+            &mut status,
+            &mut combo_rect,
+        );
+        assert!(!egui::Popup::is_any_open(&egui_ctx));
+
+        let click_pos = combo_rect.center();
+        // Left-click the ComboBox -> dropdown must open and stay open!
+        run_step(
+            vec![
+                egui::Event::PointerMoved(click_pos),
+                egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            0.05,
+            &mut value,
+            &mut persisted,
+            &mut learn,
+            &mut status,
+            &mut combo_rect,
+        );
+        run_step(
+            vec![egui::Event::PointerButton {
+                pos: click_pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            0.08,
+            &mut value,
+            &mut persisted,
+            &mut learn,
+            &mut status,
+            &mut combo_rect,
+        );
+        assert!(
+            egui::Popup::is_any_open(&egui_ctx),
+            "left-clicking learnable_combo must open its dropdown popup"
+        );
+
+        // Right-click the ComboBox -> MIDI Learn context menu should open independently
+        run_step(
+            vec![
+                egui::Event::PointerMoved(click_pos),
+                egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            0.15,
+            &mut value,
+            &mut persisted,
+            &mut learn,
+            &mut status,
+            &mut combo_rect,
+        );
+        run_step(
+            vec![egui::Event::PointerButton {
+                pos: click_pos,
+                button: egui::PointerButton::Secondary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            0.18,
+            &mut value,
+            &mut persisted,
+            &mut learn,
+            &mut status,
+            &mut combo_rect,
+        );
+        assert!(
+            egui::Popup::is_any_open(&egui_ctx),
+            "right-clicking learnable_combo should open MIDI Learn context menu"
+        );
+    }
 }
