@@ -1391,7 +1391,7 @@ pub fn render_host_toolbar<D: SynthDevice>(
         ui.separator();
         port_controls(ui);
         ui.separator();
-        render_telemetry_strip(ui, &ctx.telemetry);
+        render_telemetry_strip(ui, &ctx.telemetry, device.max_polyphony());
     });
 
     ui.add_space(1.0);
@@ -1828,7 +1828,7 @@ pub fn render_host_toolbar<D: SynthDevice>(
     render_scene_modals(ui, ctx, toolbar);
 }
 
-fn render_telemetry_strip(ui: &mut egui::Ui, telemetry: &TelemetrySnapshot) {
+fn render_telemetry_strip(ui: &mut egui::Ui, telemetry: &TelemetrySnapshot, max_polyphony: u16) {
     let util = telemetry.utilization.clamp(0.0, 1.0);
     let bar_color = if telemetry.utilization > 0.85 {
         Color32::from_rgb(235, 75, 65)
@@ -1880,7 +1880,8 @@ fn render_telemetry_strip(ui: &mut egui::Ui, telemetry: &TelemetrySnapshot) {
     )
     .on_hover_text("Pending paced SysEx packets in OutboundQueue");
 
-    let v_color = if telemetry.total_held_voices >= 56 {
+    let warn_voices = ((u32::from(max_polyphony) * 7) / 8).max(1) as u16;
+    let v_color = if telemetry.total_held_voices >= warn_voices {
         Color32::from_rgb(235, 95, 75)
     } else if telemetry.total_held_voices > 0 {
         Color32::from_rgb(130, 215, 170)
@@ -1888,12 +1889,12 @@ fn render_telemetry_strip(ui: &mut egui::Ui, telemetry: &TelemetrySnapshot) {
         Color32::from_gray(165)
     };
     ui.label(
-        RichText::new(format!("V:{}/64", telemetry.total_held_voices))
+        RichText::new(format!("V:{}/{}", telemetry.total_held_voices, max_polyphony))
             .monospace()
             .size(10.0)
             .color(v_color),
     )
-    .on_hover_text("Active held MIDI voices (SC-88Pro 64-voice polyphony reference)");
+    .on_hover_text(format!("Active held MIDI voices ({max_polyphony}-voice polyphony reference)"));
 }
 
 fn render_scene_strip<D: SynthDevice>(

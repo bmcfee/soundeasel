@@ -17,6 +17,39 @@ pub struct RefaceDxUi {
     copy_dst_op: u8,
     name_draft: String,
     last_synced_name: String,
+    #[cfg(test)]
+    last_layout_rects: DxLayoutRects,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+struct DxLayoutRects {
+    algo_card: Rect,
+    algo_btn_8: Rect,
+    op_strip: Rect,
+    mode_lfo: Rect,
+    pitch_eg: Rect,
+    effects: Rect,
+    op_freq_card: Rect,
+    op_out_card: Rect,
+    op_eg_card: Rect,
+}
+
+#[cfg(test)]
+impl Default for DxLayoutRects {
+    fn default() -> Self {
+        Self {
+            algo_card: Rect::NOTHING,
+            algo_btn_8: Rect::NOTHING,
+            op_strip: Rect::NOTHING,
+            mode_lfo: Rect::NOTHING,
+            pitch_eg: Rect::NOTHING,
+            effects: Rect::NOTHING,
+            op_freq_card: Rect::NOTHING,
+            op_out_card: Rect::NOTHING,
+            op_eg_card: Rect::NOTHING,
+        }
+    }
 }
 
 impl Default for RefaceDxUi {
@@ -27,6 +60,8 @@ impl Default for RefaceDxUi {
             copy_dst_op: 1,
             name_draft: "Init Voice".to_string(),
             last_synced_name: "Init Voice".to_string(),
+            #[cfg(test)]
+            last_layout_rects: DxLayoutRects::default(),
         }
     }
 }
@@ -181,77 +216,108 @@ impl RefaceDxUi {
             st.param(RefaceDxParamId::OpEnabled(3)) != 0,
         ];
 
-        // Row 1: Interactive 12-Algorithm Selector + 4-Operator Compact Strip
-        ui.horizontal_top(|ui| {
-            // Algorithm section
-            section_frame(Color32::from_rgb(22, 26, 34), Color32::from_rgb(76, 136, 205)).show(
-                ui,
-                |ui| {
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "FM ALGORITHM — {} ({})",
-                                    active_algo.name, active_algo.description
-                                ))
-                                .strong()
-                                .size(11.5)
-                                .color(Color32::from_rgb(135, 200, 255)),
-                            );
-                        });
-                        ui.add_space(4.0);
-
-                        ui.horizontal_top(|ui| {
-                            // Large active algorithm vector diagram
-                            draw_algorithm_diagram(
-                                ui,
-                                active_algo,
-                                Vec2::new(150.0, 128.0),
-                                true,
-                                Some(fb_levels),
-                                Some(fb_types),
-                                Some(op_on),
-                                true,
-                            );
-
-                            ui.add_space(6.0);
-
-                            // 6x2 clickable selector grid for all 12 algorithms
-                            egui::Grid::new("dx_algo_grid")
-                                .spacing(Vec2::new(4.0, 4.0))
-                                .show(ui, |ui| {
-                                    for (idx, algo) in algos.algorithms.iter().enumerate() {
-                                        let selected = idx == active_algo_idx;
-                                        let resp = draw_algorithm_diagram(
-                                            ui,
-                                            algo,
-                                            Vec2::new(62.0, 60.0),
-                                            selected,
-                                            None,
-                                            None,
-                                            None,
-                                            false,
-                                        );
-                                        if resp.clicked() && !selected {
-                                            ctx.push_cmd(RefaceDxCmd::SetAlgorithm(idx as u8));
-                                        }
-                                        if idx == 5 {
-                                            ui.end_row();
-                                        }
-                                    }
-                                });
-                        });
+        // Row 1: Interactive 12-Algorithm Selector
+        let algo_card_resp = section_frame(Color32::from_rgb(22, 26, 34), Color32::from_rgb(76, 136, 205))
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "FM ALGORITHM - {} ({})",
+                                active_algo.name, active_algo.description
+                            ))
+                            .strong()
+                            .size(11.5)
+                            .color(Color32::from_rgb(135, 200, 255)),
+                        );
+                        ui.add_space(6.0);
+                        let mut algo_val = active_algo_idx as u8;
+                        let algo_opts: &[(u8, &str)] = &[
+                            (0, "ALGO 1"),
+                            (1, "ALGO 2"),
+                            (2, "ALGO 3"),
+                            (3, "ALGO 4"),
+                            (4, "ALGO 5"),
+                            (5, "ALGO 6"),
+                            (6, "ALGO 7"),
+                            (7, "ALGO 8"),
+                            (8, "ALGO 9"),
+                            (9, "ALGO 10"),
+                            (10, "ALGO 11"),
+                            (11, "ALGO 12"),
+                        ];
+                        if ctx.learnable_combo(
+                            ui,
+                            device,
+                            "dx_algo_learn_combo",
+                            RefaceDxParamId::Algorithm,
+                            &mut algo_val,
+                            algo_opts,
+                            0,
+                            86.0,
+                        ) {
+                            ctx.push_cmd(RefaceDxCmd::SetAlgorithm(algo_val));
+                        }
                     });
-                },
-            );
-        });
+                    ui.add_space(4.0);
+
+                    ui.horizontal_top(|ui| {
+                        // Large active algorithm vector diagram
+                        draw_algorithm_diagram(
+                            ui,
+                            active_algo,
+                            Vec2::new(150.0, 128.0),
+                            true,
+                            Some(fb_levels),
+                            Some(fb_types),
+                            Some(op_on),
+                            true,
+                        );
+
+                        ui.add_space(6.0);
+
+                        // 6x2 clickable selector grid for all 12 algorithms
+                        egui::Grid::new("dx_algo_grid")
+                            .spacing(Vec2::new(4.0, 4.0))
+                            .show(ui, |ui| {
+                                for (idx, algo) in algos.algorithms.iter().enumerate() {
+                                    let selected = idx == active_algo_idx;
+                                    let resp = draw_algorithm_diagram(
+                                        ui,
+                                        algo,
+                                        Vec2::new(62.0, 60.0),
+                                        selected,
+                                        None,
+                                        None,
+                                        None,
+                                        false,
+                                    );
+                                    #[cfg(test)]
+                                    if idx == 7 {
+                                        self.last_layout_rects.algo_btn_8 = resp.rect;
+                                    }
+                                    if resp.clicked() && !selected {
+                                        ctx.push_cmd(RefaceDxCmd::SetAlgorithm(idx as u8));
+                                    }
+                                    if idx == 5 {
+                                        ui.end_row();
+                                    }
+                                }
+                            });
+                    });
+                });
+            });
+        #[cfg(test)]
+        {
+            self.last_layout_rects.algo_card = algo_card_resp.response.rect;
+        }
+        let _ = algo_card_resp;
 
         ui.add_space(6.0);
 
         // Row 2: 4-Operator Compact Strip
-        section_frame(Color32::from_rgb(23, 27, 32), Color32::from_rgb(80, 165, 130)).show(
-            ui,
-            |ui| {
+        let op_strip_resp = section_frame(Color32::from_rgb(23, 27, 32), Color32::from_rgb(80, 165, 130))
+            .show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.label(
                         RichText::new("4-OPERATOR MIX & QUICK ACCESS")
@@ -404,17 +470,28 @@ impl RefaceDxUi {
                         }
                     });
                 });
-            },
-        );
+            });
+        #[cfg(test)]
+        {
+            self.last_layout_rects.op_strip = op_strip_resp.response.rect;
+        }
+        let _ = op_strip_resp;
 
         ui.add_space(6.0);
 
         // Row 3: Voice Common (Play Mode + LFO + Pitch EG + Effect 1 + Effect 2)
-        ui.horizontal_top(|ui| {
+        let mut mode_lfo_rect = Rect::NOTHING;
+        let mut pitch_eg_rect = Rect::NOTHING;
+        let mut effects_rect = Rect::NOTHING;
+        let wide_common = ui.available_width() >= 860.0;
+        let draw_common_row = |ui: &mut egui::Ui,
+                               ctx: &mut HostUiContext<'_, RefaceDx>,
+                               mode_lfo_rect: &mut Rect,
+                               pitch_eg_rect: &mut Rect,
+                               effects_rect: &mut Rect| {
             // Play Mode & LFO
-            section_frame(Color32::from_rgb(25, 25, 34), Color32::from_rgb(155, 115, 220)).show(
-                ui,
-                |ui| {
+            let r_mode = section_frame(Color32::from_rgb(25, 25, 34), Color32::from_rgb(155, 115, 220))
+                .show(ui, |ui| {
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("VOICE MODE & LFO")
@@ -569,13 +646,12 @@ impl RefaceDxUi {
                             }
                         });
                     });
-                },
-            );
+                });
+            *mode_lfo_rect = r_mode.response.rect;
 
             // Pitch EG section + live vector plot
-            section_frame(Color32::from_rgb(24, 30, 30), Color32::from_rgb(80, 185, 185)).show(
-                ui,
-                |ui| {
+            let r_peg = section_frame(Color32::from_rgb(24, 30, 30), Color32::from_rgb(80, 185, 185))
+                .show(ui, |ui| {
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("PITCH EG")
@@ -645,13 +721,13 @@ impl RefaceDxUi {
                             }
                         });
                     });
-                },
-            );
+                });
+            *pitch_eg_rect = r_peg.response.rect;
 
-            // Effect 1 & Effect 2 section
-            section_frame(Color32::from_rgb(32, 26, 24), Color32::from_rgb(225, 130, 75)).show(
-                ui,
-                |ui| {
+            // Effect 1 & Effect 2 section (bounded width so FX divider never expands horizontally)
+            let r_fx = section_frame(Color32::from_rgb(32, 26, 24), Color32::from_rgb(225, 130, 75))
+                .show(ui, |ui| {
+                    ui.set_max_width(225.0);
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("EFFECT 1 & EFFECT 2")
@@ -690,7 +766,7 @@ impl RefaceDxUi {
                             let p2_lbl = meta.map_or("Param 2", |m| m.param2.as_str());
 
                             if slot > 0 {
-                                ui.separator();
+                                ui.add_space(4.0);
                             }
                             let mut t_val = fx_t;
                             ui.horizontal(|ui| {
@@ -772,9 +848,38 @@ impl RefaceDxUi {
                             }
                         }
                     });
-                },
-            );
-        });
+                });
+            *effects_rect = r_fx.response.rect;
+        };
+
+        if wide_common {
+            ui.horizontal_top(|ui| {
+                draw_common_row(
+                    ui,
+                    ctx,
+                    &mut mode_lfo_rect,
+                    &mut pitch_eg_rect,
+                    &mut effects_rect,
+                )
+            });
+        } else {
+            ui.vertical(|ui| {
+                draw_common_row(
+                    ui,
+                    ctx,
+                    &mut mode_lfo_rect,
+                    &mut pitch_eg_rect,
+                    &mut effects_rect,
+                )
+            });
+        }
+        #[cfg(test)]
+        {
+            self.last_layout_rects.mode_lfo = mode_lfo_rect;
+            self.last_layout_rects.pitch_eg = pitch_eg_rect;
+            self.last_layout_rects.effects = effects_rect;
+        }
+        let _ = (mode_lfo_rect, pitch_eg_rect, effects_rect);
     }
 
     fn render_tab_operator(
@@ -798,8 +903,8 @@ impl RefaceDxUi {
                         let is_car = active_algo.is_carrier(idx + 1);
                         let on = st.param(RefaceDxParamId::OpEnabled(idx)) != 0;
                         let tag = if is_car { "CAR" } else { "MOD" };
-                        let state_sym = if on { "●" } else { "○" };
-                        let lbl = format!("{state_sym} OP {} ({tag})", idx + 1);
+                        let state_sym = if on { "ON" } else { "OFF" };
+                        let lbl = format!("OP {} [{tag}|{state_sym}]", idx + 1);
                         if ui.selectable_label(op == idx, lbl).clicked() && op != idx {
                             ctx.push_cmd(RefaceDxCmd::SelectActiveOp(idx));
                             ctx.unlatch_context_bank();
@@ -845,11 +950,16 @@ impl RefaceDxUi {
         ui.add_space(6.0);
 
         // Row 1: Pitch / Frequency / Feedback + Output / Velocity / Modulation / Key Scaling
-        ui.horizontal_top(|ui| {
+        let mut op_freq_rect = Rect::NOTHING;
+        let mut op_out_rect = Rect::NOTHING;
+        let wide_op = ui.available_width() >= 820.0;
+        let draw_op_row = |ui: &mut egui::Ui,
+                           ctx: &mut HostUiContext<'_, RefaceDx>,
+                           op_freq_rect: &mut Rect,
+                           op_out_rect: &mut Rect| {
             // Oscillator, Frequency & Feedback
-            section_frame(Color32::from_rgb(24, 30, 38), Color32::from_rgb(90, 160, 235)).show(
-                ui,
-                |ui| {
+            let r_freq = section_frame(Color32::from_rgb(24, 30, 38), Color32::from_rgb(90, 160, 235))
+                .show(ui, |ui| {
                     ui.vertical(|ui| {
                         let role = if active_algo.is_carrier(op + 1) {
                             "CARRIER"
@@ -857,7 +967,7 @@ impl RefaceDxUi {
                             "MODULATOR"
                         };
                         ui.label(
-                            RichText::new(format!("OP {} ({role}) — FREQUENCY & FEEDBACK", op + 1))
+                            RichText::new(format!("OP {} ({role}) - FREQUENCY & FEEDBACK", op + 1))
                                 .strong()
                                 .size(11.5)
                                 .color(Color32::from_rgb(135, 200, 255)),
@@ -1026,13 +1136,12 @@ impl RefaceDxUi {
                             }
                         });
                     });
-                },
-            );
+                });
+            *op_freq_rect = r_freq.response.rect;
 
             // Output, Velocity, AMS, Key Scaling
-            section_frame(Color32::from_rgb(24, 30, 28), Color32::from_rgb(80, 185, 145)).show(
-                ui,
-                |ui| {
+            let r_out = section_frame(Color32::from_rgb(24, 30, 28), Color32::from_rgb(80, 185, 145))
+                .show(ui, |ui| {
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("OUTPUT, VELOCITY, MODULATION & KEY SCALING")
@@ -1233,19 +1342,24 @@ impl RefaceDxUi {
                             }
                         });
                     });
-                },
-            );
-        });
+                });
+            *op_out_rect = r_out.response.rect;
+        };
+
+        if wide_op {
+            ui.horizontal_top(|ui| draw_op_row(ui, ctx, &mut op_freq_rect, &mut op_out_rect));
+        } else {
+            ui.vertical(|ui| draw_op_row(ui, ctx, &mut op_freq_rect, &mut op_out_rect));
+        }
 
         ui.add_space(6.0);
 
         // Row 2: 4-Stage Rate/Level Operator EG + live vector envelope plot
-        section_frame(Color32::from_rgb(24, 28, 34), Color32::from_rgb(80, 195, 165)).show(
-            ui,
-            |ui| {
+        let eg_resp = section_frame(Color32::from_rgb(24, 28, 34), Color32::from_rgb(80, 195, 165))
+            .show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new(format!("OP {} — 4-STAGE RATE / LEVEL ENVELOPE GENERATOR", op + 1))
+                        RichText::new(format!("OP {} - 4-STAGE RATE / LEVEL ENVELOPE GENERATOR", op + 1))
                             .strong()
                             .size(11.5)
                             .color(Color32::from_rgb(115, 230, 195)),
@@ -1318,8 +1432,14 @@ impl RefaceDxUi {
                         });
                     });
                 });
-            },
-        );
+            });
+        #[cfg(test)]
+        {
+            self.last_layout_rects.op_freq_card = op_freq_rect;
+            self.last_layout_rects.op_out_card = op_out_rect;
+            self.last_layout_rects.op_eg_card = eg_resp.response.rect;
+        }
+        let _ = (op_freq_rect, op_out_rect, eg_resp);
     }
 }
 
@@ -1330,10 +1450,12 @@ impl SynthUi<RefaceDx> for RefaceDxUi {
 
     fn ui(&mut self, ui: &mut egui::Ui, device: &RefaceDx, ctx: &mut HostUiContext<'_, RefaceDx>) {
         self.render_header(ui, ctx);
+        ctx.active_tab_id = self.active_tab;
         ui.add_space(6.0);
 
         egui::ScrollArea::both()
             .id_salt(("dx_tab_scroll", self.active_tab))
+            .auto_shrink([false, false])
             .show(ui, |ui| match self.active_tab {
                 0 => self.render_tab_overview(ui, device, ctx),
                 _ => self.render_tab_operator(ui, device, ctx),
@@ -1658,30 +1780,115 @@ mod tests {
     use midi_host_core::{HostPersistedState, MidiLearnEngine};
 
     #[test]
-    fn reface_dx_ui_renders_both_tabs_across_viewports() {
+    fn reface_dx_ui_controls_visible_non_overlapping_and_interactive() {
         let dev = RefaceDx::new();
         let mut ui_state = RefaceDxUi::default();
         let mut persisted = HostPersistedState::for_device(&dev, RefaceDxState::default());
         let mut learn = MidiLearnEngine::default();
         let mut status = String::new();
         let egui_ctx = egui::Context::default();
+        let vp = Vec2::new(1220.0, 780.0);
 
-        for tab in [0u8, 1u8] {
-            ui_state.active_tab = tab;
-            for (w, h) in [(1220.0, 760.0), (880.0, 620.0), (640.0, 480.0)] {
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h))),
-                    ..Default::default()
-                };
-                let mut out = egui_ctx.run_ui(input, |ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        let mut hctx =
-                            HostUiContext::new(&mut persisted, &mut learn, tab, &mut status);
-                        ui_state.ui(ui, &dev, &mut hctx);
-                    });
+        // Tab 0 layout verification
+        ui_state.active_tab = 0;
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
                 });
-                out.textures_delta.clear();
-            }
+            });
+            out.textures_delta.clear();
+        }
+        let r0 = ui_state.last_layout_rects;
+        for (name, rect) in [
+            ("ALGO_CARD", r0.algo_card),
+            ("OP_STRIP", r0.op_strip),
+            ("MODE_LFO", r0.mode_lfo),
+            ("PITCH_EG", r0.pitch_eg),
+            ("EFFECTS", r0.effects),
+        ] {
+            assert!(
+                rect.width() >= 180.0 && rect.height() >= 120.0,
+                "{name} collapsed: {rect:?}"
+            );
+            assert!(
+                rect.right() <= vp.x + 1.0,
+                "{name} overflowed right of 1220px viewport: {rect:?}"
+            );
+        }
+        assert!(!r0.mode_lfo.shrink(1.0).intersects(r0.pitch_eg.shrink(1.0)));
+        assert!(!r0.pitch_eg.shrink(1.0).intersects(r0.effects.shrink(1.0)));
+
+        // Click Algorithm 8 diagram card -> must emit SetAlgorithm(7)
+        let click_pos = r0.algo_btn_8.center();
+        let mut emitted = Vec::new();
+        for (t, events) in [
+            (
+                0.10,
+                vec![
+                    egui::Event::PointerMoved(click_pos),
+                    egui::Event::PointerButton {
+                        pos: click_pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            ),
+            (
+                0.15,
+                vec![egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    emitted.extend(hctx.pending_cmds);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(
+            emitted.contains(&RefaceDxCmd::SetAlgorithm(7)),
+            "clicking ALGO 8 diagram must emit SetAlgorithm(7), got {emitted:?}"
+        );
+
+        // Tab 1 layout verification across viewports
+        ui_state.active_tab = 1;
+        for (w, h) in [(1220.0, 780.0), (880.0, 620.0), (640.0, 480.0)] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h))),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 1, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                });
+            });
+            out.textures_delta.clear();
+            let r1 = ui_state.last_layout_rects;
+            assert!(r1.op_freq_card.width() >= 250.0);
+            assert!(r1.op_out_card.width() >= 250.0);
+            assert!(r1.op_eg_card.width() >= 300.0);
+            assert!(!r1.op_freq_card.shrink(1.0).intersects(r1.op_out_card.shrink(1.0)));
         }
     }
 }

@@ -28,8 +28,37 @@ pub struct RefaceCsUi {
     bank_initialized: bool,
     save_as_syx: bool,
     receive_ch_choice: u8,
-    pending_pull_save: Option<[u8; CS_TG_LEN]>,
+    pending_pull_save_seq: Option<u64>,
     show_bank_sidebar: bool,
+    #[cfg(test)]
+    last_layout_rects: CsLayoutRects,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+struct CsLayoutRects {
+    sidebar: Option<Rect>,
+    signal_path: Rect,
+    osc: Rect,
+    lfo: Rect,
+    filter_eg: Rect,
+    effect: Rect,
+    cutoff_knob: Rect,
+}
+
+#[cfg(test)]
+impl Default for CsLayoutRects {
+    fn default() -> Self {
+        Self {
+            sidebar: None,
+            signal_path: Rect::NOTHING,
+            osc: Rect::NOTHING,
+            lfo: Rect::NOTHING,
+            filter_eg: Rect::NOTHING,
+            effect: Rect::NOTHING,
+            cutoff_knob: Rect::NOTHING,
+        }
+    }
 }
 
 impl Default for RefaceCsUi {
@@ -43,8 +72,10 @@ impl Default for RefaceCsUi {
             bank_initialized: false,
             save_as_syx: false,
             receive_ch_choice: 0,
-            pending_pull_save: None,
+            pending_pull_save_seq: None,
             show_bank_sidebar: true,
+            #[cfg(test)]
+            last_layout_rects: CsLayoutRects::default(),
         }
     }
 }
@@ -239,15 +270,17 @@ impl RefaceCsUi {
         ui: &mut egui::Ui,
         device: &RefaceCs,
         ctx: &mut HostUiContext<'_, RefaceCs>,
+        max_width: f32,
     ) {
         if !self.bank_initialized {
             self.refresh_bank();
         }
 
-        // Complete pending Pull+Save automatically as soon as hardware bulk dump arrives
-        if let Some(prev_tg) = self.pending_pull_save {
-            if ctx.device_state().tg_bytes != prev_tg {
-                self.pending_pull_save = None;
+        // Complete pending Pull+Save only when an actual hardware Bulk Dump commits
+        // (immune to identical-patch stalls and local UI knob tweaks).
+        if let Some(armed_seq) = self.pending_pull_save_seq {
+            if ctx.device_state().bulk_ingest_seq > armed_seq {
+                self.pending_pull_save_seq = None;
                 let snap = ctx.persisted.clone();
                 match self.save_current_to_bank(device, &snap, self.save_as_syx) {
                     Ok(p) => ctx.set_status(format!("Pulled from hardware & saved to {}", p.display())),
@@ -256,10 +289,11 @@ impl RefaceCsUi {
             }
         }
 
-        section_frame(Color32::from_rgb(20, 23, 29), Color32::from_rgb(52, 60, 74)).show(
-            ui,
-            |ui| {
-                ui.set_min_width(215.0);
+        let inner_w = (max_width - 22.0).max(160.0);
+        let frame_resp = section_frame(Color32::from_rgb(20, 23, 29), Color32::from_rgb(52, 60, 74))
+            .show(ui, |ui| {
+                ui.set_min_width(inner_w);
+                ui.set_max_width(inner_w);
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("LOCAL PATCH BANK")
@@ -277,7 +311,7 @@ impl RefaceCsUi {
                 ui.horizontal(|ui| {
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut self.bank_dir_draft)
-                            .desired_width(155.0)
+                            .desired_width((inner_w - 42.0).max(100.0))
                             .font(egui::TextStyle::Monospace),
                     );
                     if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -308,13 +342,13 @@ impl RefaceCsUi {
                         .on_hover_text("Send Dump Request to Reface CS and save received voice to bank")
                         .clicked()
                     {
-                        self.pending_pull_save = Some(ctx.device_state().tg_bytes);
+                        self.pending_pull_save_seq = Some(ctx.device_state().bulk_ingest_seq);
                         ctx.push_cmd(RefaceCsCmd::RequestHardwareState);
-                        ctx.set_status("Requested live CS patch — will auto-save on arrival...");
+                        ctx.set_status("Requested live CS patch - will auto-save on arrival...");
                     }
                 });
 
-                if self.pending_pull_save.is_some() {
+                if self.pending_pull_save_seq.is_some() {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new("Waiting for bulk dump...")
@@ -322,7 +356,7 @@ impl RefaceCsUi {
                                 .color(Color32::from_rgb(245, 195, 75)),
                         );
                         if ui.small_button("Cancel").clicked() {
-                            self.pending_pull_save = None;
+                            self.pending_pull_save_seq = None;
                         }
                     });
                 }
@@ -373,8 +407,12 @@ impl RefaceCsUi {
                         Err(e) => ctx.set_status(format!("Load failed: {e}")),
                     }
                 }
-            },
-        );
+            });
+        #[cfg(test)]
+        {
+            self.last_layout_rects.sidebar = Some(frame_resp.response.rect);
+        }
+        let _ = frame_resp;
     }
 
     fn render_signal_path(
@@ -397,12 +435,22 @@ impl RefaceCsUi {
         let fx_depth_label = fx_meta.map_or("Depth", |m| m.depth.as_str());
         let fx_rate_label = fx_meta.map_or("Rate", |m| m.rate.as_str());
 
+        let mut osc_rect = Rect::NOTHING;
+        let mut lfo_rect = Rect::NOTHING;
+        let mut filter_eg_rect = Rect::NOTHING;
+        let mut effect_rect = Rect::NOTHING;
+        let mut cutoff_knob_rect = Rect::NOTHING;
+
+        let wide_rows = ui.available_width() >= 680.0;
+
         // Row 1: OSCILLATOR + LFO
-        ui.horizontal_top(|ui| {
+        let draw_row1 = |ui: &mut egui::Ui,
+                         ctx: &mut HostUiContext<'_, RefaceCs>,
+                         osc_rect: &mut Rect,
+                         lfo_rect: &mut Rect| {
             // 1. OSCILLATOR section
-            section_frame(Color32::from_rgb(24, 30, 38), Color32::from_rgb(72, 132, 195)).show(
-                ui,
-                |ui| {
+            let r_osc = section_frame(Color32::from_rgb(24, 30, 38), Color32::from_rgb(72, 132, 195))
+                .show(ui, |ui| {
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("OSCILLATOR")
@@ -534,13 +582,12 @@ impl RefaceCsUi {
                             }
                         });
                     });
-                },
-            );
+                });
+            *osc_rect = r_osc.response.rect;
 
             // 2. LFO section
-            section_frame(Color32::from_rgb(26, 26, 36), Color32::from_rgb(145, 110, 215)).show(
-                ui,
-                |ui| {
+            let r_lfo = section_frame(Color32::from_rgb(26, 26, 36), Color32::from_rgb(145, 110, 215))
+                .show(ui, |ui| {
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("LFO")
@@ -632,18 +679,27 @@ impl RefaceCsUi {
                             }
                         });
                     });
-                },
-            );
-        });
+                });
+            *lfo_rect = r_lfo.response.rect;
+        };
+
+        if wide_rows {
+            ui.horizontal_top(|ui| draw_row1(ui, ctx, &mut osc_rect, &mut lfo_rect));
+        } else {
+            ui.vertical(|ui| draw_row1(ui, ctx, &mut osc_rect, &mut lfo_rect));
+        }
 
         ui.add_space(6.0);
 
         // Row 2: FILTER + ENVELOPE GENERATOR (with live ADSR/Balance vector plot) + EFFECT
-        ui.horizontal_top(|ui| {
+        let draw_row2 = |ui: &mut egui::Ui,
+                         ctx: &mut HostUiContext<'_, RefaceCs>,
+                         filter_eg_rect: &mut Rect,
+                         effect_rect: &mut Rect,
+                         cutoff_knob_rect: &mut Rect| {
             // 3. FILTER & EG section
-            section_frame(Color32::from_rgb(24, 30, 28), Color32::from_rgb(75, 180, 140)).show(
-                ui,
-                |ui| {
+            let r_flt = section_frame(Color32::from_rgb(24, 30, 28), Color32::from_rgb(75, 180, 140))
+                .show(ui, |ui| {
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("FILTER (24dB LPF) & ENVELOPE GENERATOR")
@@ -656,25 +712,28 @@ impl RefaceCsUi {
                         ui.horizontal(|ui| {
                             let mut cutoff = st.param(RefaceCsParamId::Cutoff);
                             let cut_txt = format!("{cutoff}");
-                            if ctx.learnable_knob(
-                                ui,
-                                device,
-                                RefaceCsParamId::Cutoff,
-                                "Cutoff",
-                                &mut cutoff,
-                                0..=127,
-                                RefaceCsParamId::Cutoff.default_value(),
-                                false,
-                                Color32::from_rgb(80, 220, 160),
-                                48.0,
-                                &cut_txt,
-                                None,
-                            ) {
-                                ctx.push_cmd(RefaceCsCmd::SetParam {
-                                    param: RefaceCsParamId::Cutoff,
-                                    value: cutoff,
-                                });
-                            }
+                            let cut_scope = ui.scope(|ui| {
+                                if ctx.learnable_knob(
+                                    ui,
+                                    device,
+                                    RefaceCsParamId::Cutoff,
+                                    "Cutoff",
+                                    &mut cutoff,
+                                    0..=127,
+                                    RefaceCsParamId::Cutoff.default_value(),
+                                    false,
+                                    Color32::from_rgb(80, 220, 160),
+                                    48.0,
+                                    &cut_txt,
+                                    None,
+                                ) {
+                                    ctx.push_cmd(RefaceCsCmd::SetParam {
+                                        param: RefaceCsParamId::Cutoff,
+                                        value: cutoff,
+                                    });
+                                }
+                            });
+                            *cutoff_knob_rect = cut_scope.response.rect;
 
                             let mut res = st.param(RefaceCsParamId::Resonance);
                             let res_txt = format!("{res}");
@@ -766,13 +825,12 @@ impl RefaceCsUi {
                             }
                         });
                     });
-                },
-            );
+                });
+            *filter_eg_rect = r_flt.response.rect;
 
             // 4. EFFECT section
-            section_frame(Color32::from_rgb(32, 26, 24), Color32::from_rgb(225, 130, 75)).show(
-                ui,
-                |ui| {
+            let r_fx = section_frame(Color32::from_rgb(32, 26, 24), Color32::from_rgb(225, 130, 75))
+                .show(ui, |ui| {
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("EFFECT")
@@ -873,9 +931,41 @@ impl RefaceCsUi {
                             );
                         }
                     });
-                },
-            );
-        });
+                });
+            *effect_rect = r_fx.response.rect;
+        };
+
+        if wide_rows {
+            ui.horizontal_top(|ui| {
+                draw_row2(
+                    ui,
+                    ctx,
+                    &mut filter_eg_rect,
+                    &mut effect_rect,
+                    &mut cutoff_knob_rect,
+                )
+            });
+        } else {
+            ui.vertical(|ui| {
+                draw_row2(
+                    ui,
+                    ctx,
+                    &mut filter_eg_rect,
+                    &mut effect_rect,
+                    &mut cutoff_knob_rect,
+                )
+            });
+        }
+
+        #[cfg(test)]
+        {
+            self.last_layout_rects.osc = osc_rect;
+            self.last_layout_rects.lfo = lfo_rect;
+            self.last_layout_rects.filter_eg = filter_eg_rect;
+            self.last_layout_rects.effect = effect_rect;
+            self.last_layout_rects.cutoff_knob = cutoff_knob_rect;
+        }
+        let _ = (osc_rect, lfo_rect, filter_eg_rect, effect_rect, cutoff_knob_rect);
     }
 }
 
@@ -885,29 +975,66 @@ impl SynthUi<RefaceCs> for RefaceCsUi {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, device: &RefaceCs, ctx: &mut HostUiContext<'_, RefaceCs>) {
+        #[cfg(test)]
+        {
+            self.last_layout_rects = CsLayoutRects::default();
+        }
         self.render_header(ui, ctx);
         ui.add_space(6.0);
 
-        if self.show_bank_sidebar && ui.available_width() >= 760.0 {
+        let avail = ui.available_size();
+        if self.show_bank_sidebar && avail.x >= 760.0 {
+            let sidebar_w = 240.0f32;
+            let main_w = (avail.x - sidebar_w - 8.0).max(200.0);
+            let body_h = avail.y.max(200.0);
             ui.horizontal_top(|ui| {
-                self.render_bank_sidebar(ui, device, ctx);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(sidebar_w, body_h),
+                    egui::Layout::top_down(egui::Align::LEFT),
+                    |ui| {
+                        ui.set_min_width(sidebar_w);
+                        ui.set_max_width(sidebar_w);
+                        self.render_bank_sidebar(ui, device, ctx, sidebar_w);
+                    },
+                );
                 ui.add_space(6.0);
-                egui::ScrollArea::both()
-                    .id_salt("cs_main_scroll")
-                    .show(ui, |ui| {
-                        self.render_signal_path(ui, device, ctx);
-                    });
+                let main_resp = ui.allocate_ui_with_layout(
+                    Vec2::new(main_w, body_h),
+                    egui::Layout::top_down(egui::Align::LEFT),
+                    |ui| {
+                        ui.set_min_width(main_w);
+                        ui.set_max_width(main_w);
+                        egui::ScrollArea::both()
+                            .id_salt("cs_main_scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                self.render_signal_path(ui, device, ctx);
+                            });
+                    },
+                );
+                #[cfg(test)]
+                {
+                    self.last_layout_rects.signal_path = main_resp.response.rect;
+                }
+                let _ = main_resp;
             });
         } else {
-            egui::ScrollArea::both()
+            let full_w = avail.x.max(200.0);
+            let main_resp = egui::ScrollArea::both()
                 .id_salt("cs_main_scroll_compact")
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
                     self.render_signal_path(ui, device, ctx);
                     if self.show_bank_sidebar {
                         ui.add_space(8.0);
-                        self.render_bank_sidebar(ui, device, ctx);
+                        self.render_bank_sidebar(ui, device, ctx, full_w);
                     }
                 });
+            #[cfg(test)]
+            {
+                self.last_layout_rects.signal_path = main_resp.inner_rect;
+            }
+            let _ = main_resp;
         }
     }
 }
@@ -1037,16 +1164,160 @@ mod tests {
     use midi_host_core::{HostPersistedState, MidiLearnEngine};
 
     #[test]
-    fn reface_cs_ui_renders_cleanly_across_viewports() {
+    fn reface_cs_ui_controls_visible_non_overlapping_and_interactive() {
+        use midi_host_core::OutboundQueue;
+        use midi_host_ui::{render_host_toolbar, HostToolbarState};
+
         let dev = RefaceCs::new();
         let mut ui_state = RefaceCsUi::default();
-        ui_state.bank_initialized = true; // Avoid filesystem scan in test
+        ui_state.bank_initialized = true;
         let mut persisted = HostPersistedState::for_device(&dev, RefaceCsState::default());
         let mut learn = MidiLearnEngine::default();
+        let mut toolbar = HostToolbarState::for_device_slug("reface_cs");
+        let mut queue = OutboundQueue::new(20);
         let mut status = String::new();
         let egui_ctx = egui::Context::default();
 
-        for (w, h) in [(1220.0, 760.0), (880.0, 620.0), (640.0, 480.0)] {
+        // 1. Exact standalone layout (Top host toolbar + Bottom status bar + CentralPanel)
+        //    at 1220x780: sidebar + ALL 4 synth sections must be visible, non-overlapping,
+        //    and inside the viewport!
+        let vp = Vec2::new(1220.0, 780.0);
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::Panel::top("test_cs_toolbar").show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    render_host_toolbar(ui, &dev, &mut hctx, &mut queue, &mut toolbar, |ui| {
+                        ui.label("Synth Out: reface CS");
+                        ui.label("Synth In: reface CS");
+                        ui.label("Ctrl In: Launchkey");
+                    });
+                });
+                egui::Panel::bottom("test_cs_status").show(ui, |ui| {
+                    ui.label("Ready");
+                });
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                });
+            });
+            out.textures_delta.clear();
+        }
+
+        let r = ui_state.last_layout_rects;
+        let sb = r.sidebar.expect("sidebar must render at 1220x780");
+        assert!(
+            sb.width() >= 200.0 && sb.width() <= 250.0,
+            "sidebar must stay bounded around 240px, got {:?}",
+            sb
+        );
+        assert!(
+            r.signal_path.width() >= 700.0 && r.signal_path.left() >= sb.right(),
+            "signal path must occupy main area to the right of sidebar: sb={sb:?} main={:?}",
+            r.signal_path
+        );
+        for (name, rect) in [
+            ("OSCILLATOR", r.osc),
+            ("LFO", r.lfo),
+            ("FILTER_EG", r.filter_eg),
+            ("EFFECT", r.effect),
+        ] {
+            assert!(
+                rect.width() >= 160.0 && rect.height() >= 120.0,
+                "{name} card collapsed: {rect:?}"
+            );
+            assert!(
+                rect.left() >= sb.right() && rect.right() <= vp.x + 1.0 && rect.bottom() <= vp.y + 1.0,
+                "{name} card clipped or overlapped sidebar at 1220x780: {rect:?} (sb={sb:?})"
+            );
+        }
+        assert!(!r.osc.shrink(1.0).intersects(r.lfo.shrink(1.0)));
+        assert!(!r.filter_eg.shrink(1.0).intersects(r.effect.shrink(1.0)));
+        assert!(!r.osc.shrink(1.0).intersects(r.filter_eg.shrink(1.0)));
+
+        // 2. Interactive drag test on Cutoff knob -> must emit SetParam(Cutoff, <127)!
+        let knob_center = Pos2::new(r.cutoff_knob.center().x, r.cutoff_knob.top() + 42.0);
+        let mut emitted = Vec::new();
+        let drag_steps = [
+            (
+                0.10,
+                vec![
+                    egui::Event::PointerMoved(knob_center),
+                    egui::Event::PointerButton {
+                        pos: knob_center,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            ),
+            (
+                0.13,
+                vec![egui::Event::PointerMoved(Pos2::new(
+                    knob_center.x,
+                    knob_center.y + 12.0,
+                ))],
+            ),
+            (
+                0.16,
+                vec![egui::Event::PointerMoved(Pos2::new(
+                    knob_center.x,
+                    knob_center.y + 60.0,
+                ))],
+            ),
+            (
+                0.20,
+                vec![egui::Event::PointerButton {
+                    pos: Pos2::new(knob_center.x, knob_center.y + 60.0),
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ),
+        ];
+        for (t, events) in drag_steps {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::Panel::top("test_cs_toolbar").show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    render_host_toolbar(ui, &dev, &mut hctx, &mut queue, &mut toolbar, |ui| {
+                        ui.label("Synth Out: reface CS");
+                        ui.label("Synth In: reface CS");
+                        ui.label("Ctrl In: Launchkey");
+                    });
+                });
+                egui::Panel::bottom("test_cs_status").show(ui, |ui| {
+                    ui.label("Ready");
+                });
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    emitted.extend(hctx.pending_cmds);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(
+            emitted.iter().any(|c| matches!(
+                c,
+                RefaceCsCmd::SetParam {
+                    param: RefaceCsParamId::Cutoff,
+                    value
+                } if *value < 127
+            )),
+            "dragging Cutoff knob must emit SetParam(Cutoff, <127), got {emitted:?}"
+        );
+
+        // 3. Compact viewports render cleanly without collapsing signal path
+        for (w, h) in [(880.0, 620.0), (640.0, 480.0)] {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h))),
                 ..Default::default()
@@ -1058,6 +1329,8 @@ mod tests {
                 });
             });
             out.textures_delta.clear();
+            assert!(ui_state.last_layout_rects.osc.width() >= 160.0);
+            assert!(ui_state.last_layout_rects.filter_eg.width() >= 160.0);
         }
     }
 }

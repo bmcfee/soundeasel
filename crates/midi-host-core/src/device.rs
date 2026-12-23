@@ -57,6 +57,12 @@ pub trait SynthDevice: Send + Sync + 'static {
         DEFAULT_SYSEX_COOLDOWN_MS
     }
 
+    /// Reference polyphony count for the host telemetry voice meter (e.g. `64` for SC-88Pro,
+    /// `8` for Yamaha Reface CS/DX).
+    fn max_polyphony(&self) -> u16 {
+        64
+    }
+
     /// Whether this device supports bidirectional hardware state pull and
     /// incoming SysEx/CC hardware ingestion.
     fn supports_hardware_pull(&self) -> bool {

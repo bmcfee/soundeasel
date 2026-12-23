@@ -570,6 +570,10 @@ struct SceneWorkerParts<D: SynthDevice> {
     worker_param_rx: rtrb::Consumer<(D::ParamId, f32)>,
     worker_drop_rx: rtrb::Consumer<Box<D::State>>,
     worker_to_audio_tx: rtrb::Producer<UiToAudio<D>>,
+    /// Dedicated staging state for multi-frame hardware Bulk Dumps so concurrent
+    /// GUI `sync_shared_scenes()` calls can never clobber an in-flight `bulk_buffer`.
+    hw_ingest_state: D::State,
+    in_hw_bulk: bool,
 }
 
 impl<D: SynthDevice> SceneWorkerParts<D> {
@@ -623,18 +627,32 @@ impl<D: SynthDevice> SceneWorkerParts<D> {
 
         // Process incoming hardware SysEx / front-panel CCs on the control worker
         // WITHOUT echoing any Parameter Change / Bulk Dump back to hardware.
+        // Uses `hw_ingest_state` + `in_hw_bulk` so concurrent GUI edits never clobber
+        // an in-flight multi-frame Bulk Dump buffer.
         let mut hw_ingested_state: Option<(D::State, Vec<Option<SceneSlot<D::State>>>)> = None;
         while let Ok(pkt) = self.hw_ingest_rx.pop() {
             handled_any = true;
-            if let Ok(mut guard) = self.shared_scenes.lock() {
-                if self
-                    .device
-                    .ingest_hardware_midi(&mut guard.live_state, 0, pkt.as_slice())
-                    == IngestResult::StateChanged
-                {
-                    guard.active_scene = None;
-                    hw_ingested_state = Some((guard.live_state.clone(), guard.scenes.clone()));
+            if !self.in_hw_bulk {
+                if let Ok(guard) = self.shared_scenes.lock() {
+                    self.hw_ingest_state = guard.live_state.clone();
                 }
+            }
+            match self
+                .device
+                .ingest_hardware_midi(&mut self.hw_ingest_state, 0, pkt.as_slice())
+            {
+                IngestResult::Partial => {
+                    self.in_hw_bulk = true;
+                }
+                IngestResult::StateChanged => {
+                    self.in_hw_bulk = false;
+                    if let Ok(mut guard) = self.shared_scenes.lock() {
+                        guard.live_state = self.hw_ingest_state.clone();
+                        guard.active_scene = None;
+                        hw_ingested_state = Some((guard.live_state.clone(), guard.scenes.clone()));
+                    }
+                }
+                IngestResult::Ignored => {}
             }
         }
         if let Some((next_state, scenes_snapshot)) = hw_ingested_state {
@@ -1008,6 +1026,8 @@ where
             worker_param_rx,
             worker_drop_rx,
             worker_to_audio_tx,
+            hw_ingest_state: default_persisted.device_state.clone(),
+            in_hw_bulk: false,
         };
 
         let mut audio_learn = MidiLearnEngine::new(default_persisted.midi_learn.clone());
@@ -1990,7 +2010,11 @@ where
         }
         self.seen_hw_ingest_gen = gen_now;
         if let Ok(guard) = self.shared_scenes.lock() {
-            self.persisted.device_state = guard.live_state.clone();
+            let old = std::mem::replace(
+                &mut self.persisted.device_state,
+                guard.live_state.clone(),
+            );
+            self.session.history.push_undo_checkpoint_forced(old);
             self.persisted.active_scene = guard.active_scene;
             self.learn.unlatch_all();
             self.status_text = "Synced state from hardware".to_string();

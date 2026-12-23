@@ -9,7 +9,7 @@ name = "soundeasel-reface-cs"
 path = "src/main.rs"
 
 [[bin]]
-name = "smoke_test"
+name = "reface-cs-smoke-test"
 path = "src/bin/smoke_test.rs"
 
 [dependencies]

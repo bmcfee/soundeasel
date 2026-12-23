@@ -47,7 +47,6 @@ pub struct RefaceParamEntry {
 pub struct CsOscLabels {
     pub name: String,
     pub texture: String,
-    pub mod_label: Option<String>,
     #[serde(rename = "mod")]
     pub mod_text: String,
     pub lfo_osc: String,

@@ -5,12 +5,15 @@
 //! - Bulk Dump (`F0 43 0n 7F 1C <bh> <bl> <model> <ah> <am> <al> <data...> <checksum> F7`)
 //! - Dump Request (`F0 43 2n 7F 1C <model> <ah> <am> <al> F7`)
 //!
+//! All [`OutboundPacket`] builders encode directly into stack buffers with zero heap
+//! allocations so they are safe to call on real-time CLAP audio threads.
+//!
 //! Erratum handling: Bulk Header (`0E 0F 00`) and Bulk Footer (`0F 0F 00`) always transmit
 //! byte count `00 04` (model + 3 address bytes), never `00 00`. On reception, both `00 04`
 //! and `00 00` are defensively accepted on Header/Footer frames.
 
 use midi_host_core::checksum::yamaha_7bit;
-use midi_host_core::OutboundPacket;
+use midi_host_core::{OutboundPacket, MAX_PACKET_LEN};
 
 /// Yamaha SysEx Manufacturer ID (`0x43`).
 pub const YAMAHA_MANUFACTURER_ID: u8 = 0x43;
@@ -51,32 +54,8 @@ pub enum YamahaMessage<'a> {
     },
 }
 
-/// Encodes a Yamaha Reface Parameter Change SysEx frame (NO byte count, NO checksum):
-/// `F0 43 (0x10 | dev) 7F 1C <model> <ah> <am> <al> <data...> F7`.
-pub fn encode_param_change(
-    device_id: u8,
-    model_id: u8,
-    addr: [u8; 3],
-    data: &[u8],
-) -> Vec<u8> {
-    let mut out = Vec::with_capacity(10 + data.len());
-    out.push(0xF0);
-    out.push(YAMAHA_MANUFACTURER_ID);
-    out.push(0x10 | (device_id & 0x0F));
-    out.push(REFACE_GROUP_HIGH);
-    out.push(REFACE_GROUP_LOW);
-    out.push(model_id & 0x7F);
-    out.push(addr[0] & 0x7F);
-    out.push(addr[1] & 0x7F);
-    out.push(addr[2] & 0x7F);
-    for &b in data {
-        out.push(b & 0x7F);
-    }
-    out.push(0xF7);
-    out
-}
-
-/// Builds a coalesced [`OutboundPacket`] for a Yamaha Reface Parameter Change.
+/// Builds a coalesced [`OutboundPacket`] for a Yamaha Reface Parameter Change with zero heap allocations:
+/// `F0 43 (0x10 | dev) 7F 1C <model> <ah> <am> <al> <data...> F7` (NO byte count, NO checksum).
 ///
 /// Uses coalesce key `[0, ah, am, al]` so rapid knob drags collapse in place.
 pub fn param_change_packet(
@@ -86,54 +65,46 @@ pub fn param_change_packet(
     addr: [u8; 3],
     data: &[u8],
 ) -> OutboundPacket {
-    let bytes = encode_param_change(device_id, model_id, addr, data);
-    OutboundPacket::sysex(
-        port,
-        &bytes,
-        Some([0, addr[0] & 0x7F, addr[1] & 0x7F, addr[2] & 0x7F]),
-    )
+    let total_len = 10 + data.len();
+    assert!(
+        total_len <= MAX_PACKET_LEN,
+        "Yamaha Parameter Change length {total_len} exceeds MAX_PACKET_LEN ({MAX_PACKET_LEN})"
+    );
+    let mut buf = [0u8; MAX_PACKET_LEN];
+    buf[0] = 0xF0;
+    buf[1] = YAMAHA_MANUFACTURER_ID;
+    buf[2] = 0x10 | (device_id & 0x0F);
+    buf[3] = REFACE_GROUP_HIGH;
+    buf[4] = REFACE_GROUP_LOW;
+    buf[5] = model_id & 0x7F;
+    buf[6] = addr[0] & 0x7F;
+    buf[7] = addr[1] & 0x7F;
+    buf[8] = addr[2] & 0x7F;
+    for (i, &b) in data.iter().enumerate() {
+        buf[9 + i] = b & 0x7F;
+    }
+    buf[9 + data.len()] = 0xF7;
+
+    OutboundPacket::sysex(port, &buf[..total_len], Some([0, buf[6], buf[7], buf[8]]))
 }
 
-/// Encodes a Yamaha Reface Bulk Dump SysEx frame:
-/// `F0 43 (0x00 | dev) 7F 1C <bh> <bl> <model> <ah> <am> <al> <data...> <checksum> F7`.
-///
-/// Byte count is always `4 + data.len()` (model ID + 3 address bytes + data bytes),
-/// so Bulk Header (`0E 0F 00`) and Bulk Footer (`0F 0F 00`) encode `00 04`.
-pub fn encode_bulk_dump(
+/// Encodes a Yamaha Reface Parameter Change SysEx frame into a `Vec<u8>`.
+pub fn encode_param_change(
     device_id: u8,
     model_id: u8,
     addr: [u8; 3],
     data: &[u8],
 ) -> Vec<u8> {
-    let byte_count = 4 + data.len();
-    let bh = ((byte_count >> 7) & 0x7F) as u8;
-    let bl = (byte_count & 0x7F) as u8;
-
-    let mut payload = Vec::with_capacity(byte_count);
-    payload.push(model_id & 0x7F);
-    payload.push(addr[0] & 0x7F);
-    payload.push(addr[1] & 0x7F);
-    payload.push(addr[2] & 0x7F);
-    for &b in data {
-        payload.push(b & 0x7F);
-    }
-    let checksum = yamaha_7bit(&payload);
-
-    let mut out = Vec::with_capacity(9 + payload.len());
-    out.push(0xF0);
-    out.push(YAMAHA_MANUFACTURER_ID);
-    out.push(device_id & 0x0F);
-    out.push(REFACE_GROUP_HIGH);
-    out.push(REFACE_GROUP_LOW);
-    out.push(bh);
-    out.push(bl);
-    out.extend_from_slice(&payload);
-    out.push(checksum);
-    out.push(0xF7);
-    out
+    param_change_packet(0, device_id, model_id, addr, data)
+        .as_slice()
+        .to_vec()
 }
 
-/// Builds a strictly FIFO (non-coalescing) [`OutboundPacket`] for a Bulk Dump frame.
+/// Builds a strictly FIFO (non-coalescing) [`OutboundPacket`] for a Bulk Dump frame with zero heap allocations:
+/// `F0 43 (0x00 | dev) 7F 1C <bh> <bl> <model> <ah> <am> <al> <data...> <checksum> F7`.
+///
+/// Byte count is always `4 + data.len()` (model ID + 3 address bytes + data bytes),
+/// so Bulk Header (`0E 0F 00`) and Bulk Footer (`0F 0F 00`) encode `00 04`.
 pub fn bulk_dump_packet(
     port: u8,
     device_id: u8,
@@ -141,14 +112,56 @@ pub fn bulk_dump_packet(
     addr: [u8; 3],
     data: &[u8],
 ) -> OutboundPacket {
-    let bytes = encode_bulk_dump(device_id, model_id, addr, data);
-    OutboundPacket::sysex(port, &bytes, None)
+    let byte_count = 4 + data.len();
+    let total_len = 9 + byte_count;
+    assert!(
+        total_len <= MAX_PACKET_LEN,
+        "Yamaha Bulk Dump length {total_len} exceeds MAX_PACKET_LEN ({MAX_PACKET_LEN})"
+    );
+
+    let mut buf = [0u8; MAX_PACKET_LEN];
+    buf[0] = 0xF0;
+    buf[1] = YAMAHA_MANUFACTURER_ID;
+    buf[2] = device_id & 0x0F;
+    buf[3] = REFACE_GROUP_HIGH;
+    buf[4] = REFACE_GROUP_LOW;
+    buf[5] = ((byte_count >> 7) & 0x7F) as u8;
+    buf[6] = (byte_count & 0x7F) as u8;
+    buf[7] = model_id & 0x7F;
+    buf[8] = addr[0] & 0x7F;
+    buf[9] = addr[1] & 0x7F;
+    buf[10] = addr[2] & 0x7F;
+    for (i, &b) in data.iter().enumerate() {
+        buf[11 + i] = b & 0x7F;
+    }
+    let checksum = yamaha_7bit(&buf[7..(7 + byte_count)]);
+    buf[7 + byte_count] = checksum;
+    buf[8 + byte_count] = 0xF7;
+
+    OutboundPacket::sysex(port, &buf[..total_len], None)
 }
 
-/// Encodes a Yamaha Reface Dump Request SysEx frame:
+/// Encodes a Yamaha Reface Bulk Dump SysEx frame into a `Vec<u8>`.
+pub fn encode_bulk_dump(
+    device_id: u8,
+    model_id: u8,
+    addr: [u8; 3],
+    data: &[u8],
+) -> Vec<u8> {
+    bulk_dump_packet(0, device_id, model_id, addr, data)
+        .as_slice()
+        .to_vec()
+}
+
+/// Builds a strictly FIFO [`OutboundPacket`] for a Yamaha Reface Dump Request with zero heap allocations:
 /// `F0 43 (0x20 | dev) 7F 1C <model> <ah> <am> <al> F7`.
-pub fn encode_dump_request(device_id: u8, model_id: u8, addr: [u8; 3]) -> Vec<u8> {
-    vec![
+pub fn dump_request_packet(
+    port: u8,
+    device_id: u8,
+    model_id: u8,
+    addr: [u8; 3],
+) -> OutboundPacket {
+    let bytes = [
         0xF0,
         YAMAHA_MANUFACTURER_ID,
         0x20 | (device_id & 0x0F),
@@ -159,26 +172,39 @@ pub fn encode_dump_request(device_id: u8, model_id: u8, addr: [u8; 3]) -> Vec<u8
         addr[1] & 0x7F,
         addr[2] & 0x7F,
         0xF7,
-    ]
-}
-
-/// Builds a strictly FIFO [`OutboundPacket`] for a Yamaha Reface Dump Request.
-pub fn dump_request_packet(
-    port: u8,
-    device_id: u8,
-    model_id: u8,
-    addr: [u8; 3],
-) -> OutboundPacket {
-    let bytes = encode_dump_request(device_id, model_id, addr);
+    ];
     OutboundPacket::sysex(port, &bytes, None)
 }
 
-/// Encodes a System Parameter Change setting MIDI Receive Channel (`00 00 01`).
-///
-/// `rx_channel`: `0..=15` for Ch 1..16, `16` (`0x10`) for All/Omni.
+/// Encodes a Yamaha Reface Dump Request SysEx frame into a `Vec<u8>`.
+pub fn encode_dump_request(device_id: u8, model_id: u8, addr: [u8; 3]) -> Vec<u8> {
+    dump_request_packet(0, device_id, model_id, addr)
+        .as_slice()
+        .to_vec()
+}
+
+/// Builds a zero-allocation [`OutboundPacket`] for a System Parameter Change setting
+/// MIDI Receive Channel (`00 00 01`), where `0..=15` = Ch 1..16 and `16` (`0x10`) = All.
+pub fn receive_channel_packet(
+    port: u8,
+    device_id: u8,
+    model_id: u8,
+    rx_channel: u8,
+) -> OutboundPacket {
+    param_change_packet(
+        port,
+        device_id,
+        model_id,
+        SYSTEM_RX_CHANNEL_ADDR,
+        &[rx_channel.min(0x10)],
+    )
+}
+
+/// Encodes a System Parameter Change setting MIDI Receive Channel (`00 00 01`) into a `Vec<u8>`.
 pub fn encode_receive_channel_change(device_id: u8, model_id: u8, rx_channel: u8) -> Vec<u8> {
-    let clamped = rx_channel.min(0x10);
-    encode_param_change(device_id, model_id, SYSTEM_RX_CHANNEL_ADDR, &[clamped])
+    receive_channel_packet(0, device_id, model_id, rx_channel)
+        .as_slice()
+        .to_vec()
 }
 
 /// Parses and validates an incoming Yamaha Reface SysEx frame for `expected_model`.

@@ -4,9 +4,8 @@ use midi_host_core::{IngestResult, OutboundPacket, OutboundQueue, SyncScope, Syn
 use serde::{Deserialize, Serialize};
 
 use crate::yamaha::{
-    bulk_dump_packet, dump_request_packet, encode_receive_channel_change, param_change_packet,
-    parse_yamaha_sysex, YamahaMessage, BULK_FOOTER_ADDR, BULK_HEADER_ADDR, MODEL_DX,
-    SYSTEM_RX_CHANNEL_ADDR,
+    bulk_dump_packet, dump_request_packet, param_change_packet, parse_yamaha_sysex,
+    receive_channel_packet, YamahaMessage, BULK_FOOTER_ADDR, BULK_HEADER_ADDR, MODEL_DX,
 };
 
 /// Voice Common parameter block size in bytes (`30 00 00 .. 30 00 25`).
@@ -139,6 +138,9 @@ pub struct RefaceDxState {
     /// Transient bulk-dump staging buffer between `0E 0F 00` and `0F 0F 00`.
     #[serde(skip)]
     pub bulk_buffer: DxBulkBuffer,
+    /// Monotonic counter incremented whenever a hardware Bulk Dump commits.
+    #[serde(skip)]
+    pub bulk_ingest_seq: u64,
 }
 
 impl Default for RefaceDxState {
@@ -151,6 +153,7 @@ impl Default for RefaceDxState {
             common_bytes: default_common_bytes(),
             op_bytes: default_op_bytes(),
             bulk_buffer: DxBulkBuffer::default(),
+            bulk_ingest_seq: 0,
         }
     }
 }
@@ -472,7 +475,23 @@ impl RefaceDx {
         Self
     }
 
-    /// Emits the complete 6-frame Voice Bulk Dump (241 bytes total) in strict FIFO order:
+    /// Emits a 3-frame partial Operator Bulk Dump (`Header` -> `Operator 31 0p 00` [28 B] -> `Footer`),
+    /// which Reface DX accepts per Data List p. 8 without requiring multi-byte Parameter Changes on Size=1 addresses.
+    pub fn emit_operator_bulk_dump(&self, state: &RefaceDxState, op: u8, out: &mut OutboundQueue) {
+        let dev = state.device_id & 0x0F;
+        let op_idx = op.min(3);
+        out.push(bulk_dump_packet(0, dev, MODEL_DX, BULK_HEADER_ADDR, &[]));
+        out.push(bulk_dump_packet(
+            0,
+            dev,
+            MODEL_DX,
+            [0x31, op_idx, 0x00],
+            &state.op_bytes[usize::from(op_idx)],
+        ));
+        out.push(bulk_dump_packet(0, dev, MODEL_DX, BULK_FOOTER_ADDR, &[]));
+    }
+
+    /// Emits the complete 7-frame Voice Bulk Dump (241 bytes total) in strict FIFO order:
     /// Header (`0E 0F 00`) -> Voice Common (`30 00 00`) -> Ops 1..4 (`31 00..03 00`) -> Footer (`0F 0F 00`).
     pub fn emit_bulk_dump(&self, state: &RefaceDxState, out: &mut OutboundQueue) {
         let dev = state.device_id & 0x0F;
@@ -566,6 +585,10 @@ impl SynthDevice for RefaceDx {
         20
     }
 
+    fn max_polyphony(&self) -> u16 {
+        8
+    }
+
     fn supports_hardware_pull(&self) -> bool {
         true
     }
@@ -617,6 +640,7 @@ impl SynthDevice for RefaceDx {
                             return IngestResult::Partial;
                         }
                         state.common_bytes = buf;
+                        state.bulk_ingest_seq = state.bulk_ingest_seq.wrapping_add(1);
                         return IngestResult::StateChanged;
                     }
                     if addr[0] == 0x31 && addr[1] <= 0x03 && addr[2] == 0x00 && data.len() == DX_OP_LEN
@@ -630,6 +654,7 @@ impl SynthDevice for RefaceDx {
                             return IngestResult::Partial;
                         }
                         state.op_bytes[op_idx] = buf;
+                        state.bulk_ingest_seq = state.bulk_ingest_seq.wrapping_add(1);
                         return IngestResult::StateChanged;
                     }
                     if addr == BULK_FOOTER_ADDR {
@@ -646,6 +671,7 @@ impl SynthDevice for RefaceDx {
                             }
                         }
                         return if committed {
+                            state.bulk_ingest_seq = state.bulk_ingest_seq.wrapping_add(1);
                             IngestResult::StateChanged
                         } else {
                             IngestResult::Ignored
@@ -733,14 +759,21 @@ impl SynthDevice for RefaceDx {
                 ));
             }
             RefaceDxCmd::SetVoiceName(name) => {
+                // Voice Name1..Name10 are individual Size=1 parameters (`30 00 00`..`30 00 09`).
+                let mut prev = [0u8; 10];
+                prev.copy_from_slice(&state.common_bytes[0..10]);
                 let bytes = state.set_voice_name_bytes(&name);
-                out.push(param_change_packet(
-                    0,
-                    dev,
-                    MODEL_DX,
-                    [0x30, 0x00, 0x00],
-                    &bytes,
-                ));
+                for (i, (&old_b, &new_b)) in prev.iter().zip(bytes.iter()).enumerate() {
+                    if old_b != new_b {
+                        out.push(param_change_packet(
+                            0,
+                            dev,
+                            MODEL_DX,
+                            [0x30, 0x00, i as u8],
+                            &[new_b],
+                        ));
+                    }
+                }
             }
             RefaceDxCmd::SelectActiveOp(op) => {
                 state.active_op = op.min(3);
@@ -749,16 +782,9 @@ impl SynthDevice for RefaceDx {
                 let s = usize::from(src.min(3));
                 let d = usize::from(dst.min(3));
                 if s != d {
-                    let copied = state.op_bytes[s];
-                    state.op_bytes[d] = copied;
-                    // Send all 25 active operator bytes via multi-byte Parameter Change
-                    out.push(param_change_packet(
-                        0,
-                        dev,
-                        MODEL_DX,
-                        [0x31, d as u8, 0x00],
-                        &copied[0..=0x18],
-                    ));
+                    state.op_bytes[d] = state.op_bytes[s];
+                    // Emit a 3-frame partial Operator Bulk Dump (Header + Op + Footer)
+                    self.emit_operator_bulk_dump(state, d as u8, out);
                 }
             }
             RefaceDxCmd::LoadPresetSlot(slot) => {
@@ -768,17 +794,7 @@ impl SynthDevice for RefaceDx {
                 out.push(OutboundPacket::channel_2(0, 0xC0 | ch, prog));
             }
             RefaceDxCmd::SetReceiveChannel(rx_ch) => {
-                let bytes = encode_receive_channel_change(dev, MODEL_DX, rx_ch);
-                out.push(OutboundPacket::sysex(
-                    0,
-                    &bytes,
-                    Some([
-                        0,
-                        SYSTEM_RX_CHANNEL_ADDR[0],
-                        SYSTEM_RX_CHANNEL_ADDR[1],
-                        SYSTEM_RX_CHANNEL_ADDR[2],
-                    ]),
-                ));
+                out.push(receive_channel_packet(0, dev, MODEL_DX, rx_ch));
             }
             RefaceDxCmd::SetDeviceId(id) => {
                 state.device_id = id & 0x0F;
@@ -911,23 +927,19 @@ impl SynthDevice for RefaceDx {
         match scope {
             SyncScope::Full => self.sync_hardware(state, out),
             SyncScope::ActivePart => {
-                let op = state.active_op.min(3);
-                out.push(param_change_packet(
-                    0,
-                    dev,
-                    MODEL_DX,
-                    [0x31, op, 0x00],
-                    &state.op_bytes[usize::from(op)][0..=0x18],
-                ));
+                self.emit_operator_bulk_dump(state, state.active_op.min(3), out);
             }
             SyncScope::EfxOnly => {
-                out.push(param_change_packet(
-                    0,
-                    dev,
-                    MODEL_DX,
-                    [0x30, 0x00, 0x1D],
-                    &state.common_bytes[0x1D..=0x22],
-                ));
+                // Effect 1 & 2 params (`30 00 1D..22`) are individual Size=1 parameters.
+                for al in 0x1Du8..=0x22u8 {
+                    out.push(param_change_packet(
+                        0,
+                        dev,
+                        MODEL_DX,
+                        [0x30, 0x00, al],
+                        &[state.common_bytes[usize::from(al)]],
+                    ));
+                }
             }
             SyncScope::DeviceSpecific(_) => {}
         }
@@ -1051,15 +1063,24 @@ mod tests {
 
         dev.apply_edit(&mut state, RefaceDxCmd::SetVoiceName("E.Piano 1".into()), &mut q);
         assert_eq!(state.voice_name(), "E.Piano 1");
-        assert_eq!(q.sysex_len(), 1);
-        q.clear();
+        // Individual 1-byte Parameter Changes (11 bytes each) for changed ASCII slots
+        let name_pkts: Vec<_> = q.drain_all_sysex().collect();
+        assert!(!name_pkts.is_empty());
+        assert!(name_pkts.iter().all(|p| p.as_slice().len() == 11));
 
         state.set_param(RefaceDxParamId::OpLevel(0), 115);
         state.set_param(RefaceDxParamId::OpFreqCoarse(0), 7);
         dev.apply_edit(&mut state, RefaceDxCmd::CopyOperator { src: 0, dst: 2 }, &mut q);
         assert_eq!(state.op_bytes[2], state.op_bytes[0]);
-        assert_eq!(q.sysex_len(), 1);
-        q.clear();
+        // 3-frame partial Operator Bulk Dump (Header + Op 3 + Footer)
+        let copy_pkts: Vec<_> = q.drain_all_sysex().collect();
+        assert_eq!(copy_pkts.len(), 3);
+        assert!(copy_pkts.iter().all(|p| p.coalesce_key.is_none()));
+
+        dev.sync_scope(&state, SyncScope::EfxOnly, &mut q);
+        let efx_pkts: Vec<_> = q.drain_all_sysex().collect();
+        assert_eq!(efx_pkts.len(), 6);
+        assert!(efx_pkts.iter().all(|p| p.as_slice().len() == 11));
 
         dev.apply_edit(&mut state, RefaceDxCmd::LoadPresetSlot(15), &mut q);
         assert_eq!(state.preset_slot, Some(15));

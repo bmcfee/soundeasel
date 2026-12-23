@@ -738,7 +738,7 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
 
         // Bottom status bar (right-aligned counters first so status text truncates cleanly)
         egui::Panel::bottom("host_status").show(ui, |ui| {
-            let (queued_sysex, tx_ch, tx_sx, cc_consumed) = self
+            let (queued_sysex, tx_ch, tx_sx, cc_consumed, rx_hw) = self
                 .engine
                 .lock()
                 .map(|g| {
@@ -747,18 +747,31 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                         g.tx_channel_count,
                         g.tx_sysex_count,
                         g.consumed_cc_count,
+                        g.rx_hw_count,
                     )
                 })
-                .unwrap_or((0, 0, 0, 0));
+                .unwrap_or((0, 0, 0, 0, 0));
             ui.horizontal(|ui| {
-                let stats = format!(
-                    "Tab {} | CC:{} | Ch:{} | Sx:{} | Q:{}",
-                    self.device_ui.active_tab_id(),
-                    cc_consumed,
-                    tx_ch,
-                    tx_sx,
-                    queued_sysex
-                );
+                let stats = if self.supports_hardware_pull {
+                    format!(
+                        "Tab {} | HwRx:{} | CC:{} | Ch:{} | Sx:{} | Q:{}",
+                        self.device_ui.active_tab_id(),
+                        rx_hw,
+                        cc_consumed,
+                        tx_ch,
+                        tx_sx,
+                        queued_sysex
+                    )
+                } else {
+                    format!(
+                        "Tab {} | CC:{} | Ch:{} | Sx:{} | Q:{}",
+                        self.device_ui.active_tab_id(),
+                        cc_consumed,
+                        tx_ch,
+                        tx_sx,
+                        queued_sysex
+                    )
+                };
                 let avail_w = ui.available_width();
                 let stats_w = (stats.len() as f32 * 7.0 + 12.0).min(avail_w * 0.55);
                 let status_w = (avail_w - stats_w - 8.0).max(60.0);

@@ -16,6 +16,6 @@ pub use ui::{RefaceCsUi, RefaceDxUi};
 pub use yamaha::{
     bulk_dump_packet, dump_request_packet, encode_bulk_dump, encode_dump_request,
     encode_param_change, encode_receive_channel_change, param_change_packet, parse_yamaha_sysex,
-    YamahaMessage, BULK_FOOTER_ADDR, BULK_HEADER_ADDR, MODEL_CS, MODEL_DX, REFACE_GROUP_HIGH,
-    REFACE_GROUP_LOW, SYSTEM_BASE_ADDR, YAMAHA_MANUFACTURER_ID,
+    receive_channel_packet, YamahaMessage, BULK_FOOTER_ADDR, BULK_HEADER_ADDR, MODEL_CS, MODEL_DX,
+    REFACE_GROUP_HIGH, REFACE_GROUP_LOW, SYSTEM_BASE_ADDR, YAMAHA_MANUFACTURER_ID,
 };

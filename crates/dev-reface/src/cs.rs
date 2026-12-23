@@ -4,9 +4,8 @@ use midi_host_core::{IngestResult, OutboundQueue, SyncScope, SynthDevice};
 use serde::{Deserialize, Serialize};
 
 use crate::yamaha::{
-    bulk_dump_packet, dump_request_packet, encode_receive_channel_change, param_change_packet,
-    parse_yamaha_sysex, YamahaMessage, BULK_FOOTER_ADDR, BULK_HEADER_ADDR, MODEL_CS,
-    SYSTEM_RX_CHANNEL_ADDR,
+    bulk_dump_packet, dump_request_packet, param_change_packet, parse_yamaha_sysex,
+    receive_channel_packet, YamahaMessage, BULK_FOOTER_ADDR, BULK_HEADER_ADDR, MODEL_CS,
 };
 
 /// Tone Generator Common parameter block size in bytes (`30 00 00 .. 30 00 15`).
@@ -74,6 +73,9 @@ pub struct RefaceCsState {
     /// Transient bulk-dump staging buffer between `0E 0F 00` and `0F 0F 00`.
     #[serde(skip)]
     pub bulk_buffer: CsBulkBuffer,
+    /// Monotonic counter incremented whenever a hardware Bulk Dump commits into `tg_bytes`.
+    #[serde(skip)]
+    pub bulk_ingest_seq: u64,
 }
 
 impl Default for RefaceCsState {
@@ -84,6 +86,7 @@ impl Default for RefaceCsState {
             patch_name: default_patch_name(),
             tg_bytes: CS_INIT_TG_BYTES,
             bulk_buffer: CsBulkBuffer::default(),
+            bulk_ingest_seq: 0,
         }
     }
 }
@@ -344,6 +347,10 @@ impl SynthDevice for RefaceCs {
         20
     }
 
+    fn max_polyphony(&self) -> u16 {
+        8
+    }
+
     fn supports_hardware_pull(&self) -> bool {
         true
     }
@@ -392,12 +399,14 @@ impl SynthDevice for RefaceCs {
                             return IngestResult::Partial;
                         }
                         state.tg_bytes = tg;
+                        state.bulk_ingest_seq = state.bulk_ingest_seq.wrapping_add(1);
                         return IngestResult::StateChanged;
                     }
                     if addr == BULK_FOOTER_ADDR {
                         state.bulk_buffer.in_bulk = false;
                         if let Some(tg) = state.bulk_buffer.tg.take() {
                             state.tg_bytes = tg;
+                            state.bulk_ingest_seq = state.bulk_ingest_seq.wrapping_add(1);
                             return IngestResult::StateChanged;
                         }
                         return IngestResult::Ignored;
@@ -466,12 +475,7 @@ impl SynthDevice for RefaceCs {
                 state.midi_channel = ch & 0x0F;
             }
             RefaceCsCmd::SetReceiveChannel(rx_ch) => {
-                let bytes = encode_receive_channel_change(state.device_id, MODEL_CS, rx_ch);
-                out.push(midi_host_core::OutboundPacket::sysex(
-                    0,
-                    &bytes,
-                    Some([0, SYSTEM_RX_CHANNEL_ADDR[0], SYSTEM_RX_CHANNEL_ADDR[1], SYSTEM_RX_CHANNEL_ADDR[2]]),
-                ));
+                out.push(receive_channel_packet(0, state.device_id, MODEL_CS, rx_ch));
             }
             RefaceCsCmd::LoadPatch {
                 patch_name,
