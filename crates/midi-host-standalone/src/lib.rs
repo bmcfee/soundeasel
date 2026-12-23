@@ -165,7 +165,9 @@ struct StandaloneApp<D: SynthDevice, U: SynthUi<D>> {
     selected_in_port: Option<String>,
     hw_in_conn: Option<MidiInputConnection<()>>,
 
+    #[cfg(unix)]
     virtual_in_enabled: bool,
+    #[cfg(unix)]
     virtual_in_conn: Option<MidiInputConnection<()>>,
 }
 
@@ -220,7 +222,9 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
             in_ports: Vec::new(),
             selected_in_port: None,
             hw_in_conn: None,
+            #[cfg(unix)]
             virtual_in_enabled: false,
+            #[cfg(unix)]
             virtual_in_conn: None,
         };
         app.refresh_ports();
@@ -328,6 +332,7 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
         }
     }
 
+    #[cfg(unix)]
     fn set_virtual_in_enabled(&mut self, enable: bool) {
         if !enable {
             self.virtual_in_conn = None;
@@ -336,50 +341,40 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
             return;
         }
 
-        #[cfg(unix)]
-        {
-            let backend_name = if cfg!(target_os = "macos") {
-                "CoreMIDI"
-            } else {
-                "ALSA"
-            };
-            let port_name = format!("{} In", self.device_name);
-            let engine = Arc::clone(&self.engine);
-            let result = (|| -> Result<MidiInputConnection<()>, String> {
-                let midi_in = MidiInput::new(self.device_name).map_err(|e| e.to_string())?;
-                midi_in
-                    .create_virtual(
-                        &port_name,
-                        move |_ts, msg, _| {
-                            if let Ok(mut guard) = engine.lock() {
-                                guard.handle_incoming(msg);
-                            }
-                        },
-                        (),
-                    )
-                    .map_err(|e| e.to_string())
-            })();
+        let backend_name = if cfg!(target_os = "macos") {
+            "CoreMIDI"
+        } else {
+            "ALSA"
+        };
+        let port_name = format!("{} In", self.device_name);
+        let engine = Arc::clone(&self.engine);
+        let result = (|| -> Result<MidiInputConnection<()>, String> {
+            let midi_in = MidiInput::new(self.device_name).map_err(|e| e.to_string())?;
+            midi_in
+                .create_virtual(
+                    &port_name,
+                    move |_ts, msg, _| {
+                        if let Ok(mut guard) = engine.lock() {
+                            guard.handle_incoming(msg);
+                        }
+                    },
+                    (),
+                )
+                .map_err(|e| e.to_string())
+        })();
 
-            match result {
-                Ok(conn) => {
-                    self.virtual_in_conn = Some(conn);
-                    self.virtual_in_enabled = true;
-                    self.status_text =
-                        format!("Created {backend_name} virtual MIDI In: \"{port_name}\"");
-                }
-                Err(err) => {
-                    self.virtual_in_conn = None;
-                    self.virtual_in_enabled = false;
-                    self.status_text = format!("Virtual MIDI In failed: {err}");
-                }
+        match result {
+            Ok(conn) => {
+                self.virtual_in_conn = Some(conn);
+                self.virtual_in_enabled = true;
+                self.status_text =
+                    format!("Created {backend_name} virtual MIDI In: \"{port_name}\"");
             }
-        }
-
-        #[cfg(not(unix))]
-        {
-            self.virtual_in_enabled = false;
-            self.status_text =
-                "Virtual MIDI input ports are only supported on Unix/ALSA".to_string();
+            Err(err) => {
+                self.virtual_in_conn = None;
+                self.virtual_in_enabled = false;
+                self.status_text = format!("Virtual MIDI In failed: {err}");
+            }
         }
     }
 }
@@ -416,6 +411,7 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
         let mut pending_cmds = Vec::new();
         let mut port_actions_out: Option<Option<String>> = None;
         let mut port_actions_in: Option<Option<String>> = None;
+        #[cfg(unix)]
         let mut toggle_virt: Option<bool> = None;
         let mut do_refresh = false;
 
@@ -425,7 +421,9 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
             let in_ports = &self.in_ports;
             let selected_out = self.selected_out_port.as_deref();
             let selected_in = self.selected_in_port.as_deref();
+            #[cfg(unix)]
             let mut virt = self.virtual_in_enabled;
+            #[cfg(unix)]
             let dev_name = self.device_name;
             let active_tab = self.device_ui.active_tab_id();
 
@@ -495,10 +493,6 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                                 toggle_virt = Some(virt);
                             }
                         }
-                        #[cfg(not(unix))]
-                        {
-                            let _ = (&mut virt, dev_name);
-                        }
 
                         if ui.button("Refresh").clicked() {
                             do_refresh = true;
@@ -523,6 +517,7 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
         if let Some(target) = port_actions_in {
             self.connect_in_port(target);
         }
+        #[cfg(unix)]
         if let Some(enable) = toggle_virt {
             self.set_virtual_in_enabled(enable);
         }
