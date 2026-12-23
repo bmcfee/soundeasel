@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Sense, Stroke, Vec2};
+use midi_host_core::{AuditionMode, AuditionTrigger};
 use midi_host_ui::HostUiContext;
 
 use crate::data::{catalog, ToneEntry, ToneMap};
@@ -163,6 +164,29 @@ impl Sc88ProUi {
             }
 
             ui.separator();
+            let preview_ch = state.parts[usize::from(part_idx)].midi_channel;
+            let preview_enabled = preview_ch < 16;
+            if ui
+                .add_enabled(
+                    preview_enabled,
+                    egui::Button::new(RichText::new("▶").strong()),
+                )
+                .on_hover_text(if rhythm_map != 0 {
+                    "Preview active drum kit (Kick hit)"
+                } else {
+                    "Preview active tone (C4)"
+                })
+                .clicked()
+            {
+                let mode = if rhythm_map != 0 {
+                    AuditionMode::DrumHit
+                } else {
+                    AuditionMode::Note
+                };
+                ctx.trigger_audition(AuditionTrigger::for_mode(state.port, preview_ch, mode));
+            }
+
+            ui.separator();
             ui.label(RichText::new("Search:").strong());
             let search_w = (ui.available_width() - 36.0).clamp(120.0, 300.0);
             ui.add(
@@ -222,7 +246,7 @@ impl Sc88ProUi {
         let inner_w = (ui.available_width() - 4.0).max(200.0);
         self.render_drum_kits_pane(ui, inner_w, 230.0, part_idx, cur_map, cur_prog, ctx);
         ui.add_space(6.0);
-        self.render_drum_notes_pane(ui, inner_w, 250.0);
+        self.render_drum_notes_pane(ui, inner_w, 250.0, part_idx, ctx);
     }
 
     fn render_three_pane_tone_browser(
@@ -777,7 +801,7 @@ impl Sc88ProUi {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 self.render_drum_kits_pane(ui, left_w, pane_h, part_idx, cur_map, cur_prog, ctx);
-                self.render_drum_notes_pane(ui, right_w, pane_h);
+                self.render_drum_notes_pane(ui, right_w, pane_h, part_idx, ctx);
             });
         } else {
             egui::ScrollArea::vertical()
@@ -789,7 +813,7 @@ impl Sc88ProUi {
                         ui, inner_w, 240.0, part_idx, cur_map, cur_prog, ctx,
                     );
                     ui.add_space(6.0);
-                    self.render_drum_notes_pane(ui, inner_w, 260.0);
+                    self.render_drum_notes_pane(ui, inner_w, 260.0, part_idx, ctx);
                 });
         }
     }
@@ -883,8 +907,19 @@ impl Sc88ProUi {
         });
     }
 
-    fn render_drum_notes_pane(&self, ui: &mut egui::Ui, width: f32, height: f32) {
+    fn render_drum_notes_pane(
+        &self,
+        ui: &mut egui::Ui,
+        width: f32,
+        height: f32,
+        part_idx: u8,
+        ctx: &mut HostUiContext<'_, Sc88Pro>,
+    ) {
         let cat = catalog();
+        let port = ctx.device_state().port;
+        let part_ch = ctx.device_state().parts[usize::from(part_idx)].midi_channel;
+        let can_preview = part_ch < 16;
+
         browser_pane_frame(ui, width, height, |ui| {
             ui.label(
                 RichText::new("DEFAULT GS DRUM NOTE MAP (STANDARD 1)")
@@ -911,8 +946,9 @@ impl Sc88ProUi {
                             .show(ui, |ui| {
                                 egui::Grid::new(("drum_notes_grid", scope))
                                     .striped(true)
-                                    .spacing([10.0, 2.0])
+                                    .spacing([8.0, 2.0])
                                     .show(ui, |ui| {
+                                        ui.strong("");
                                         ui.strong("Note");
                                         ui.strong("Instrument");
                                         ui.strong("EXC");
@@ -923,6 +959,23 @@ impl Sc88ProUi {
                                             .iter()
                                             .filter(|n| n.scope == scope)
                                         {
+                                            if ui
+                                                .add_enabled(
+                                                    can_preview,
+                                                    egui::Button::new("▶").small(),
+                                                )
+                                                .on_hover_text(format!(
+                                                    "Preview {} (note {})",
+                                                    n.name, n.note
+                                                ))
+                                                .clicked()
+                                            {
+                                                ctx.trigger_audition(
+                                                    AuditionTrigger::single_note(
+                                                        port, part_ch, n.note, 112, 220,
+                                                    ),
+                                                );
+                                            }
                                             ui.monospace(format!(
                                                 "{:3} ({})",
                                                 n.note,

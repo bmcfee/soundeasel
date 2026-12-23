@@ -17,11 +17,11 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use midi_host_core::{
-    HostPersistedState, MidiAction, MidiLearnEngine, OutboundPacket, OutboundQueue, SynthDevice,
-    MAX_PACKET_LEN,
+    AuditionScheduler, HostPersistedState, InputRouter, MidiAction, MidiLearnEngine,
+    OutboundPacket, OutboundQueue, StemGate, SynthDevice, MAX_PACKET_LEN,
 };
 use midi_host_ui::{
-    render_host_toolbar, HostSessionState, HostToolbarState, HostUiContext, SynthUi,
+    render_host_toolbar, HostSessionState, HostToolbarState, HostUiAction, HostUiContext, SynthUi,
 };
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 
@@ -35,6 +35,10 @@ struct HostEngine<D: SynthDevice> {
     active_tab_id: u8,
     conn: Option<MidiOutputConnection>,
     queue: OutboundQueue,
+    router: InputRouter,
+    stem_gate: StemGate,
+    audition: AuditionScheduler,
+    last_active_ch: Option<u8>,
     last_tick: Instant,
     tx_channel_count: u64,
     tx_sysex_count: u64,
@@ -49,6 +53,10 @@ impl<D: SynthDevice> HostEngine<D> {
         let persisted = HostPersistedState::for_device(&device, D::State::default());
         let cooldown = persisted.sysex_cooldown_ms;
         let learn = MidiLearnEngine::new(persisted.midi_learn.clone());
+        let last_active_ch = device.active_part_channel(&persisted.device_state);
+        let (muted, soloed) = device.stem_gate_masks(&persisted.device_state);
+        let mut stem_gate = StemGate::new();
+        stem_gate.set_masks(muted, soloed);
         Self {
             device,
             persisted,
@@ -56,6 +64,10 @@ impl<D: SynthDevice> HostEngine<D> {
             active_tab_id: 0,
             conn: None,
             queue: OutboundQueue::new(cooldown),
+            router: InputRouter::new(),
+            stem_gate,
+            audition: AuditionScheduler::new(),
+            last_active_ch,
             last_tick: Instant::now(),
             tx_channel_count: 0,
             tx_sysex_count: 0,
@@ -66,13 +78,32 @@ impl<D: SynthDevice> HostEngine<D> {
         }
     }
 
-    /// Advances pacing by elapsed wall-clock time and transmits all ready packets.
+    /// Synchronizes `stem_gate` and `active_part_channel` (releasing held sustain
+    /// on the old channel if Follow-Active-Part switched parts while sustain was held).
+    fn sync_routing_from_state(&mut self) {
+        let (muted, soloed) = self.device.stem_gate_masks(&self.persisted.device_state);
+        self.stem_gate.set_masks(muted, soloed);
+
+        let cur_active = self.device.active_part_channel(&self.persisted.device_state);
+        if cur_active != self.last_active_ch {
+            self.last_active_ch = cur_active;
+            let port = self.device.output_port(&self.persisted.device_state);
+            let queue = &mut self.queue;
+            self.router.on_active_part_changed(cur_active, |rel| {
+                queue.push(OutboundPacket::channel(port, rel));
+            });
+        }
+    }
+
+    /// Advances pacing & audition timers by elapsed wall-clock time and transmits ready packets.
     fn tick_and_drain(&mut self) {
         let now = Instant::now();
-        let elapsed_us = now.saturating_duration_since(self.last_tick).as_micros() as u64;
+        let elapsed = now.saturating_duration_since(self.last_tick);
+        let elapsed_us = elapsed.as_micros().min(u128::from(u64::MAX)) as u64;
         self.last_tick = now;
         if elapsed_us > 0 {
             self.queue.advance_us(elapsed_us);
+            self.audition.step_duration(elapsed, &mut self.queue);
         }
 
         let mut ready = Vec::new();
@@ -128,6 +159,7 @@ impl<D: SynthDevice> HostEngine<D> {
                         self.last_learn_notice =
                             Some(format!("MIDI recalled Scene {}", slot + 1));
                     }
+                    self.sync_routing_from_state();
                 } else if was_armed && !self.learn.is_armed() {
                     self.persisted.midi_learn = self.learn.table.clone();
                     if msg.len() == 3 {
@@ -143,13 +175,20 @@ impl<D: SynthDevice> HostEngine<D> {
                 }
             }
             MidiAction::PassThrough => {
+                let port = self.device.output_port(&self.persisted.device_state);
                 let is_sysex = msg[0] == 0xF0;
-                let pkt = if is_sysex {
-                    OutboundPacket::sysex(0, msg, None)
+                if is_sysex {
+                    self.queue.push(OutboundPacket::sysex(port, msg, None));
                 } else {
-                    OutboundPacket::channel(0, msg)
-                };
-                self.queue.push(pkt);
+                    let active_ch = self.device.active_part_channel(&self.persisted.device_state);
+                    let stem_gate = self.stem_gate;
+                    let queue = &mut self.queue;
+                    self.router.route_message(msg, active_ch, |routed| {
+                        if stem_gate.allows_message(routed) {
+                            queue.push(OutboundPacket::channel(port, routed));
+                        }
+                    });
+                }
                 self.tick_and_drain();
             }
         }
@@ -411,7 +450,11 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
             if let Some(err) = guard.last_error.take() {
                 self.status_text = err;
             }
-            if let Some(wait_ms) = guard.queue.next_ready_in_ms() {
+            let next_ms = match (guard.queue.next_ready_in_ms(), guard.audition.next_due_in_ms()) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            if let Some(wait_ms) = next_ms {
                 ctx.request_repaint_after(Duration::from_millis(u64::from(wait_ms.max(4))));
             }
         }
@@ -419,6 +462,7 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let mut pending_cmds = Vec::new();
+        let mut pending_actions = Vec::new();
         let mut port_actions_out: Option<Option<String>> = None;
         let mut port_actions_in: Option<Option<String>> = None;
         #[cfg(unix)]
@@ -511,6 +555,7 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                     },
                 );
                 pending_cmds.extend(host_ctx.pending_cmds);
+                pending_actions.extend(host_ctx.pending_actions);
             }
         });
 
@@ -584,12 +629,13 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                     HostUiContext::new(persisted, learn, tab_before, &mut self.status_text);
                 self.device_ui.ui(ui, device, &mut host_ctx);
                 pending_cmds.extend(host_ctx.pending_cmds);
+                pending_actions.extend(host_ctx.pending_actions);
             }
         });
 
         let tab_after = self.device_ui.active_tab_id();
 
-        // Apply all edit commands produced this frame and drain ready packets
+        // Apply all edit commands & host routing/audition actions produced this frame
         if let Ok(mut guard) = self.engine.lock() {
             if tab_after != tab_before {
                 guard.active_tab_id = tab_after;
@@ -599,6 +645,8 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                 device,
                 persisted,
                 queue,
+                router,
+                audition,
                 ..
             } = &mut *guard;
             queue.set_cooldown_ms(persisted.sysex_cooldown_ms);
@@ -610,8 +658,28 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
             for cmd in pending_cmds {
                 device.apply_edit(&mut persisted.device_state, cmd, queue);
             }
+            for action in pending_actions {
+                match action {
+                    HostUiAction::SetFollowActivePart(enabled) => {
+                        router.enabled = enabled;
+                    }
+                    HostUiAction::TriggerAudition(req) => {
+                        audition.trigger_request(req, queue);
+                    }
+                    HostUiAction::Panic => {
+                        audition.clear();
+                        router.reset_active_tracking();
+                    }
+                    _ => {}
+                }
+            }
+            guard.sync_routing_from_state();
             guard.tick_and_drain();
-            if let Some(wait_ms) = guard.queue.next_ready_in_ms() {
+            let next_ms = match (guard.queue.next_ready_in_ms(), guard.audition.next_due_in_ms()) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            if let Some(wait_ms) = next_ms {
                 ui.ctx()
                     .request_repaint_after(Duration::from_millis(u64::from(wait_ms.max(4))));
             }

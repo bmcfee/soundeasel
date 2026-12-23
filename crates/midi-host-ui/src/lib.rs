@@ -12,9 +12,10 @@ use std::path::{Path, PathBuf};
 
 use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
 use midi_host_core::{
-    export_device_setup_smf, export_device_sync_syx, AbBuffer, BindingBadge, HostPersistedState,
-    MidiLearnEngine, OutboundQueue, SceneTriggerConfig, SceneTriggerKind, StateHistory, SyncScope,
-    SynthDevice, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN, NUM_SCENE_SLOTS,
+    emit_panic, export_device_setup_smf, export_device_sync_syx, AbBuffer, AuditionMode,
+    AuditionTrigger, BindingBadge, HostPersistedState, MidiLearnEngine, OutboundQueue,
+    SceneTriggerConfig, SceneTriggerKind, StateHistory, SyncScope, SynthDevice, DEFAULT_SMF_BPM,
+    DEFAULT_SMF_PPQN, NUM_SCENE_SLOTS,
 };
 
 /// High-level host actions emitted by [`render_host_toolbar`].
@@ -44,6 +45,12 @@ pub enum HostUiAction {
     ClearScene(u8),
     /// Update MIDI scene trigger configuration.
     SetSceneTrigger(SceneTriggerConfig),
+    /// Toggle Follow-Active-Part MIDI input channel remapping.
+    SetFollowActivePart(bool),
+    /// Trigger an immediate audition note/chord via the host's [`midi_host_core::AuditionScheduler`].
+    TriggerAudition(AuditionTrigger),
+    /// All Notes Off + All Sound Off panic was triggered (clear audition/router state).
+    Panic,
 }
 
 /// Non-persisted per-session Undo/Redo history and A/B comparison buffers.
@@ -168,6 +175,12 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
     #[inline]
     pub fn push_action(&mut self, action: HostUiAction) {
         self.pending_actions.push(action);
+    }
+
+    /// Requests the host shell to audition `req` immediately via `AuditionScheduler`.
+    #[inline]
+    pub fn trigger_audition(&mut self, req: AuditionTrigger) {
+        self.pending_actions.push(HostUiAction::TriggerAudition(req));
     }
 
     /// Updates the status text shown to the user.
@@ -1238,6 +1251,8 @@ pub struct HostToolbarState {
     scenes_expanded: bool,
     renaming_scene: Option<(u8, String)>,
     show_trigger_popover: bool,
+    pub follow_active_part: bool,
+    pub audition_mode: AuditionMode,
     discovered_patches: Vec<PathBuf>,
 }
 
@@ -1264,6 +1279,8 @@ impl HostToolbarState {
             scenes_expanded: false,
             renaming_scene: None,
             show_trigger_popover: false,
+            follow_active_part: false,
+            audition_mode: AuditionMode::Note,
             discovered_patches: Vec::new(),
         }
     }
@@ -1409,6 +1426,80 @@ pub fn render_host_toolbar<D: SynthDevice>(
             .clicked()
         {
             toolbar.scenes_expanded = !toolbar.scenes_expanded;
+        }
+
+        ui.separator();
+
+        if ui
+            .add(egui::Button::new("Follow Part").selected(toolbar.follow_active_part))
+            .on_hover_text(
+                "Route incoming controller notes & performance CCs to the active part's MIDI channel (stuck-note safe)",
+            )
+            .clicked()
+        {
+            toolbar.follow_active_part = !toolbar.follow_active_part;
+            ctx.push_action(HostUiAction::SetFollowActivePart(
+                toolbar.follow_active_part,
+            ));
+            ctx.set_status(if toolbar.follow_active_part {
+                "Follow Active Part enabled"
+            } else {
+                "Follow Active Part disabled"
+            });
+        }
+
+        let aud_label = match toolbar.audition_mode {
+            AuditionMode::Note => "Audition",
+            AuditionMode::Triad => "Audition ♫",
+            AuditionMode::DrumHit => "Audition 🥁",
+        };
+        let aud_resp = ui
+            .button(aud_label)
+            .on_hover_text(
+                "Trigger preview note/chord on active part (right-click to choose Note / Triad / Drum Hit)",
+            );
+        if aud_resp.clicked() {
+            if let Some(ch) = device.active_part_channel(&ctx.persisted.device_state) {
+                let port = device.output_port(&ctx.persisted.device_state);
+                ctx.trigger_audition(AuditionTrigger::for_mode(port, ch, toolbar.audition_mode));
+                ctx.set_status(format!(
+                    "Audition {:?} on Ch {}",
+                    toolbar.audition_mode,
+                    ch + 1
+                ));
+            } else {
+                ctx.set_status("Cannot audition: active part MIDI channel is OFF");
+            }
+        }
+        egui::Popup::context_menu(&aud_resp)
+            .id(aud_resp.id.with("audition_mode_ctx_menu"))
+            .show(|ui| {
+                for (mode, lbl) in [
+                    (AuditionMode::Note, "Note (C4)"),
+                    (AuditionMode::Triad, "Triad (C-E-G)"),
+                    (AuditionMode::DrumHit, "Drum Hit (Kick)"),
+                ] {
+                    if ui
+                        .selectable_label(toolbar.audition_mode == mode, lbl)
+                        .clicked()
+                    {
+                        toolbar.audition_mode = mode;
+                        ui.close();
+                    }
+                }
+            });
+
+        if ui
+            .add(
+                egui::Button::new(RichText::new("Panic").strong().color(Color32::WHITE))
+                    .fill(Color32::from_rgb(165, 38, 34)),
+            )
+            .on_hover_text("Send immediate All Notes Off (CC 123) + All Sound Off (CC 120) on all 16 channels")
+            .clicked()
+        {
+            emit_panic(device.output_port(&ctx.persisted.device_state), out);
+            ctx.push_action(HostUiAction::Panic);
+            ctx.set_status("PANIC: Sent All Notes Off + All Sound Off on Ch 1–16");
         }
 
         ui.separator();

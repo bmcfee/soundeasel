@@ -9,6 +9,7 @@ pub mod learn;
 pub mod packet;
 pub mod persist;
 pub mod queue;
+pub mod routing;
 pub mod scene;
 pub mod smf;
 pub mod syx;
@@ -20,7 +21,11 @@ pub use learn::{
 };
 pub use packet::{OutboundPacket, MAX_PACKET_LEN};
 pub use persist::HostPersistedState;
-pub use queue::{OutboundQueue, DEFAULT_SYSEX_COOLDOWN_MS};
+pub use queue::{OutboundQueue, QueueLane, DEFAULT_SYSEX_COOLDOWN_MS};
+pub use routing::{
+    emit_panic, AuditionMode, AuditionScheduler, AuditionTrigger, InputRouter, StemGate,
+    MAX_AUDITION_VOICES,
+};
 pub use scene::{
     AbBuffer, SceneSlot, SceneTriggerConfig, SceneTriggerKind, StateHistory,
     DEFAULT_UNDO_COALESCE_MS, MAX_UNDO_HISTORY, NUM_SCENE_SLOTS,

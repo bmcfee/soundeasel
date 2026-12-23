@@ -982,6 +982,35 @@ impl SynthDevice for Sc88Pro {
         out.push_sysex_with_min_cooldown(encode_gs_reset(state.port, state.device_id), 50);
     }
 
+    fn active_part_channel(&self, state: &Self::State) -> Option<u8> {
+        let ch = state.parts[usize::from(state.selected_part.min(15))].midi_channel;
+        (ch < 16).then_some(ch)
+    }
+
+    fn output_port(&self, state: &Self::State) -> u8 {
+        state.port
+    }
+
+    fn stem_gate_masks(&self, state: &Self::State) -> ([bool; 16], [bool; 16]) {
+        let mut has_part = [false; 16];
+        let mut any_unmuted = [false; 16];
+        let mut soloed = [false; 16];
+        for p in &state.parts {
+            if p.midi_channel < 16 {
+                let ch = usize::from(p.midi_channel);
+                has_part[ch] = true;
+                if !p.muted {
+                    any_unmuted[ch] = true;
+                }
+                if p.soloed {
+                    soloed[ch] = true;
+                }
+            }
+        }
+        let muted = std::array::from_fn(|ch| has_part[ch] && !any_unmuted[ch]);
+        (muted, soloed)
+    }
+
     fn reset_state(&self, state: &mut Self::State) {
         let device_id = state.device_id;
         let port = state.port;

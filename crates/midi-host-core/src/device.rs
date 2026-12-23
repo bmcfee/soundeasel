@@ -82,6 +82,23 @@ pub trait SynthDevice: Send + Sync + 'static {
     /// Returns the 8-slot context-sensitive encoder bank for the active UI tab.
     fn context_bank(&self, state: &Self::State, tab_id: u8) -> [Option<Self::ParamId>; 8];
 
+    /// Returns the 0-indexed MIDI channel (`0..=15`) of the currently focused/active part,
+    /// or `None` if the active part's Rx channel is OFF.
+    fn active_part_channel(&self, _state: &Self::State) -> Option<u8> {
+        Some(0)
+    }
+
+    /// Returns the logical MIDI output port index (`0` = Port A, `1` = Port B).
+    fn output_port(&self, _state: &Self::State) -> u8 {
+        0
+    }
+
+    /// Returns per-MIDI-channel `(muted, soloed)` masks derived from `state`
+    /// to drive [`crate::StemGate`] for clean stem bouncing.
+    fn stem_gate_masks(&self, _state: &Self::State) -> ([bool; 16], [bool; 16]) {
+        ([false; 16], [false; 16])
+    }
+
     /// Enqueues hardware reset message(s) (e.g. GS Reset) without coalescing.
     fn reset_messages(&self, state: &Self::State, out: &mut OutboundQueue);
 

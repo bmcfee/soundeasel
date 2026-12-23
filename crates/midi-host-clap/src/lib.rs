@@ -14,17 +14,17 @@
 
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use egui::RichText;
 use midi_host_core::{
-    HostPersistedState, MidiAction, MidiBindingKey, MidiLearnEngine, MidiMappingTable,
-    OutboundPacket, OutboundQueue, SceneTriggerConfig, SynthDevice, MAX_PACKET_LEN,
-    NUM_SCENE_SLOTS,
+    AuditionScheduler, AuditionTrigger, HostPersistedState, InputRouter, MidiAction,
+    MidiBindingKey, MidiLearnEngine, MidiMappingTable, OutboundPacket, OutboundQueue,
+    SceneTriggerConfig, StemGate, SynthDevice, MAX_PACKET_LEN, NUM_SCENE_SLOTS,
 };
 use midi_host_ui::{
-    render_host_toolbar, HostSessionState, HostToolbarState, HostUiContext, SynthUi,
+    render_host_toolbar, HostSessionState, HostToolbarState, HostUiAction, HostUiContext, SynthUi,
 };
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
@@ -174,6 +174,94 @@ pub fn packet_to_note_event(timing: u32, pkt: &OutboundPacket) -> Option<NoteEve
         }
         _ => NoteEvent::from_midi(timing, data).ok(),
     }
+}
+
+/// Converts a short channel [`NoteEvent`] into raw MIDI bytes without heap allocation.
+fn note_event_to_short_midi(event: &NoteEvent<FixedSysEx>) -> Option<([u8; 3], usize)> {
+    use nice_plug::midi::{Channel, Key};
+    match *event {
+        NoteEvent::NoteOn {
+            channel: Channel::Number(ch),
+            key: Key::Number(k),
+            velocity,
+            ..
+        } => {
+            let v = if velocity.is_finite() {
+                (velocity.clamp(0.0, 1.0) * 127.0).round() as u8
+            } else {
+                0
+            };
+            let vel = if velocity > 0.0 && v == 0 { 1 } else { v };
+            Some(([0x90 | (ch & 0x0F), k & 0x7F, vel], 3))
+        }
+        NoteEvent::NoteOff {
+            channel: Channel::Number(ch),
+            key: Key::Number(k),
+            velocity,
+            ..
+        } => {
+            let v = if velocity.is_finite() {
+                (velocity.clamp(0.0, 1.0) * 127.0).round() as u8
+            } else {
+                0
+            };
+            Some(([0x80 | (ch & 0x0F), k & 0x7F, v], 3))
+        }
+        NoteEvent::PolyPressure {
+            channel: Channel::Number(ch),
+            key: Key::Number(k),
+            pressure,
+            ..
+        } => {
+            let p = if pressure.is_finite() {
+                (pressure.clamp(0.0, 1.0) * 127.0).round() as u8
+            } else {
+                0
+            };
+            Some(([0xA0 | (ch & 0x0F), k & 0x7F, p], 3))
+        }
+        NoteEvent::MidiCC {
+            channel, cc, value, ..
+        } => {
+            let v = if value.is_finite() {
+                (value.clamp(0.0, 1.0) * 127.0).round() as u8
+            } else {
+                0
+            };
+            Some(([0xB0 | (channel & 0x0F), cc & 0x7F, v], 3))
+        }
+        NoteEvent::MidiChannelPressure {
+            channel, pressure, ..
+        } => {
+            let p = if pressure.is_finite() {
+                (pressure.clamp(0.0, 1.0) * 127.0).round() as u8
+            } else {
+                0
+            };
+            Some(([0xD0 | (channel & 0x0F), p, 0], 2))
+        }
+        NoteEvent::MidiPitchBend { channel, value, .. } => {
+            let v14 = if value.is_finite() {
+                (value.clamp(0.0, 1.0) * 16383.0).round() as u16
+            } else {
+                8192
+            };
+            Some((
+                [
+                    0xE0 | (channel & 0x0F),
+                    (v14 & 0x7F) as u8,
+                    ((v14 >> 7) & 0x7F) as u8,
+                ],
+                3,
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// Converts a routed short MIDI slice back into a [`NoteEvent<FixedSysEx>`].
+fn short_midi_to_note_event(timing: u32, data: &[u8]) -> Option<NoteEvent<FixedSysEx>> {
+    packet_to_note_event(timing, &OutboundPacket::channel(0, data))
 }
 
 // ---------------------------------------------------------------------------
@@ -392,6 +480,10 @@ enum UiToAudio<D: SynthDevice> {
         trigger: SceneTriggerConfig,
         populated: [bool; NUM_SCENE_SLOTS],
     },
+    /// Trigger an audition note/chord directly in `process()` (zero RT alloc).
+    Audition(AuditionTrigger),
+    /// Clear active audition notes & Follow-Active-Part tracking after Panic (zero RT alloc).
+    ResetRoutingAndAudition,
 }
 
 enum AudioToUi<D: SynthDevice> {
@@ -414,17 +506,60 @@ enum AudioToUi<D: SynthDevice> {
     DropOldTable(Box<MidiMappingTable<D::ParamId>>),
 }
 
-/// Non-RT generation tracker shared between `activate()` and the GUI thread.
+/// Lock-free atomic state shared between GUI / `activate()` and RT `process()`.
 struct SharedPersistSync {
     /// Incremented whenever `activate()` applies a host-loaded state so GUI reloads it.
     applied_host_gen: AtomicU64,
+    /// Active part's 0-indexed MIDI channel (`0..=15`, or `0xFF` when OFF).
+    active_part_channel: AtomicU8,
+    /// Packed 16 mute + 16 solo channel bits (`StemGate::to_atomic_bits`).
+    stem_gate_bits: AtomicU32,
+    /// Packed Follow-Active-Part config (`InputRouter::config_to_atomic_bits`).
+    follow_config_bits: AtomicU16,
 }
 
 impl SharedPersistSync {
-    fn new() -> Self {
+    fn new(active_part_ch: Option<u8>, stem_gate: StemGate) -> Self {
         Self {
             applied_host_gen: AtomicU64::new(0),
+            active_part_channel: AtomicU8::new(active_part_ch.unwrap_or(0xFF)),
+            stem_gate_bits: AtomicU32::new(stem_gate.to_atomic_bits()),
+            follow_config_bits: AtomicU16::new(InputRouter::new().config_to_atomic_bits()),
         }
+    }
+
+    #[inline]
+    fn store_active_part_channel(&self, ch: Option<u8>) {
+        self.active_part_channel
+            .store(ch.filter(|&c| c < 16).unwrap_or(0xFF), Ordering::Release);
+    }
+
+    #[inline]
+    fn load_active_part_channel(&self) -> Option<u8> {
+        let v = self.active_part_channel.load(Ordering::Acquire);
+        (v < 16).then_some(v)
+    }
+
+    #[inline]
+    fn store_stem_gate(&self, gate: StemGate) {
+        self.stem_gate_bits
+            .store(gate.to_atomic_bits(), Ordering::Release);
+    }
+
+    #[inline]
+    fn load_stem_gate(&self) -> StemGate {
+        StemGate::from_atomic_bits(self.stem_gate_bits.load(Ordering::Acquire))
+    }
+
+    #[inline]
+    fn store_follow_enabled(&self, enabled: bool) {
+        let prev = self.follow_config_bits.load(Ordering::Acquire);
+        let next = if enabled {
+            prev | 0x0100
+        } else {
+            prev & !0x0100
+        };
+        self.follow_config_bits.store(next, Ordering::Release);
     }
 }
 
@@ -453,6 +588,9 @@ where
     last_scene_select: i32,
     audio_scene_trigger: SceneTriggerConfig,
     audio_scene_populated: [bool; NUM_SCENE_SLOTS],
+    audio_router: InputRouter,
+    audio_audition: AuditionScheduler,
+    audio_last_active_ch: Option<u8>,
     audio_applied_host_gen: u64,
     from_gui_rx: rtrb::Consumer<UiToAudio<D>>,
     to_gui_tx: rtrb::Producer<AudioToUi<D>>,
@@ -481,7 +619,6 @@ where
     pub fn new(device: D) -> Self {
         let params = Arc::new(HostClapParams::default());
         let repaint_notifier = RepaintNotifier::new();
-        let persist_sync = Arc::new(SharedPersistSync::new());
 
         let (to_audio_tx, from_gui_rx) = rtrb::RingBuffer::new(UI_TO_AUDIO_CAPACITY);
         let (to_gui_tx, from_audio_rx) = rtrb::RingBuffer::new(AUDIO_TO_UI_CAPACITY);
@@ -491,6 +628,11 @@ where
         let default_auto_sync = default_persisted.auto_sync_on_load;
         let default_scene_trigger = default_persisted.scene_trigger;
         let default_scene_populated = default_persisted.scene_populated_flags();
+        let default_active_ch = device.active_part_channel(&default_persisted.device_state);
+        let (def_muted, def_soloed) = device.stem_gate_masks(&default_persisted.device_state);
+        let mut default_gate = StemGate::new();
+        default_gate.set_masks(def_muted, def_soloed);
+        let persist_sync = Arc::new(SharedPersistSync::new(default_active_ch, default_gate));
 
         let mut audio_learn = MidiLearnEngine::new(default_persisted.midi_learn.clone());
         audio_learn.preallocate(AUDIO_LEARN_PREALLOC_CAP);
@@ -548,6 +690,9 @@ where
             last_scene_select,
             audio_scene_trigger: SceneTriggerConfig::default(),
             audio_scene_populated: [false; NUM_SCENE_SLOTS],
+            audio_router: InputRouter::new(),
+            audio_audition: AuditionScheduler::new(),
+            audio_last_active_ch: default_active_ch,
             audio_applied_host_gen: 0,
             from_gui_rx,
             to_gui_tx,
@@ -581,6 +726,13 @@ where
         self.audio_scene_trigger = loaded.scene_trigger;
         self.audio_scene_populated = loaded.scene_populated_flags();
         self.audio_state = loaded.device_state;
+        let active_ch = self.device.active_part_channel(&self.audio_state);
+        let (muted, soloed) = self.device.stem_gate_masks(&self.audio_state);
+        let mut gate = StemGate::new();
+        gate.set_masks(muted, soloed);
+        self.persist_sync.store_active_part_channel(active_ch);
+        self.persist_sync.store_stem_gate(gate);
+        self.audio_last_active_ch = active_ch;
         self.audio_learn.replace_table(loaded.midi_learn);
         self.audio_learn.preallocate(AUDIO_LEARN_PREALLOC_CAP);
         self.audio_queue.set_cooldown_ms(loaded.sysex_cooldown_ms);
@@ -702,7 +854,30 @@ where
                     self.audio_scene_trigger = trigger;
                     self.audio_scene_populated = populated;
                 }
+                UiToAudio::Audition(req) => {
+                    self.audio_audition.trigger_request(req, &mut self.audio_queue);
+                }
+                UiToAudio::ResetRoutingAndAudition => {
+                    self.audio_audition.clear();
+                    self.audio_router.reset_active_tracking();
+                }
             }
+        }
+
+        // 1a. Lock-free atomic refresh of Follow-Active-Part, active part channel, and StemGate
+        self.audio_router.apply_config_atomic_bits(
+            self.persist_sync.follow_config_bits.load(Ordering::Acquire),
+        );
+        let active_part_ch = self.persist_sync.load_active_part_channel();
+        let stem_gate = self.persist_sync.load_stem_gate();
+        if active_part_ch != self.audio_last_active_ch {
+            self.audio_last_active_ch = active_part_ch;
+            let port = self.device.output_port(&self.audio_state);
+            let queue = &mut self.audio_queue;
+            self.audio_router
+                .on_active_part_changed(active_part_ch, |rel| {
+                    queue.push(OutboundPacket::channel(port, rel));
+                });
         }
 
         // 1b. Forward CLAP `scene_select` automation changes (1..=16) over rtrb with zero RT allocs
@@ -922,17 +1097,48 @@ where
                             }
                         }
                         MidiAction::PassThrough => {
-                            io.send_event(event);
+                            let mut emitted_same = false;
+                            let router = &mut self.audio_router;
+                            router.route_message(&raw_msg, active_part_ch, |routed| {
+                                if stem_gate.allows_message(routed) {
+                                    if !emitted_same && routed == raw_msg {
+                                        emitted_same = true;
+                                        io.send_event(event);
+                                    } else if let Some(ev) =
+                                        short_midi_to_note_event(ev_timing, routed)
+                                    {
+                                        io.send_event(ev);
+                                    }
+                                }
+                            });
                         }
                     }
                 }
                 other => {
-                    io.send_event(other);
+                    if let Some((raw, len)) = note_event_to_short_midi(&other) {
+                        let raw_slice = &raw[..len];
+                        let mut emitted_same = false;
+                        self.audio_router
+                            .route_message(raw_slice, active_part_ch, |routed| {
+                                if stem_gate.allows_message(routed) {
+                                    if !emitted_same && routed == raw_slice {
+                                        emitted_same = true;
+                                        io.send_event(other);
+                                    } else if let Some(ev) =
+                                        short_midi_to_note_event(ev_timing, routed)
+                                    {
+                                        io.send_event(ev);
+                                    }
+                                }
+                            });
+                    } else {
+                        io.send_event(other);
+                    }
                 }
             }
         }
 
-        // 4. Advance paced SysEx across the remainder of the audio block [cursor_sample, num_samples)
+        // 4. Advance paced SysEx & sample-counted AuditionScheduler across [cursor_sample, num_samples)
         if num_samples > cursor_sample {
             let remaining = num_samples - cursor_sample;
             let base = cursor_sample;
@@ -944,12 +1150,21 @@ where
                     }
                 });
         }
+        if num_samples > 0 && self.audio_audition.has_active() {
+            self.audio_audition
+                .step_samples(num_samples, self.sample_rate_hz, &mut self.audio_queue);
+            while let Some(pkt) = self.audio_queue.pop_ready() {
+                if let Some(ev) = packet_to_note_event(max_timing, &pkt) {
+                    io.send_event(ev);
+                }
+            }
+        }
 
         if need_repaint {
             self.repaint_notifier.request_repaint();
         }
 
-        if self.audio_queue.is_empty() {
+        if self.audio_queue.is_empty() && !self.audio_audition.has_active() {
             ProcessStatus::Normal
         } else {
             ProcessStatus::KeepAlive
@@ -1132,6 +1347,17 @@ where
     D: SynthDevice + 'static,
     U: SynthUi<D> + Default + Send + 'static,
 {
+    fn sync_routing_atomics(&self) {
+        let active_ch = self
+            .device
+            .active_part_channel(&self.persisted.device_state);
+        let (muted, soloed) = self.device.stem_gate_masks(&self.persisted.device_state);
+        let mut gate = StemGate::new();
+        gate.set_masks(muted, soloed);
+        self.persist_sync.store_active_part_channel(active_ch);
+        self.persist_sync.store_stem_gate(gate);
+    }
+
     fn persist_state_to_params(&mut self) {
         self.persisted.midi_learn = self.learn.table.clone();
         if let Ok(json) = serde_json::to_string(&self.persisted) {
@@ -1175,6 +1401,7 @@ where
         self.persisted = loaded;
         self.session.history.clear();
         self.session.ab.clear();
+        self.sync_routing_atomics();
         self.status_text = if auto_sync {
             "Restored project patch & queued hardware sync".to_string()
         } else {
@@ -1276,6 +1503,7 @@ where
                     {
                         self.session.history.push_undo_checkpoint_forced(old_state);
                         self.learn.unlatch_all();
+                        self.sync_routing_atomics();
                         let pkt_count = diff_q.sysex_len() + diff_q.channel_len();
                         self.forward_queue_to_audio(&mut diff_q, true);
                         let _ = self.to_audio_tx.push(UiToAudio::SyncState(Box::new(
@@ -1338,6 +1566,7 @@ where
         let mut toolbar_out_queue = OutboundQueue::new(0);
         let mut cmd_out_queue = OutboundQueue::new(0);
         let mut pending_cmds = Vec::new();
+        let mut pending_actions = Vec::new();
         let mut unlatched_params = Vec::new();
         let mut unlatched_context_bank = false;
         let mut unlatched_all = false;
@@ -1367,6 +1596,7 @@ where
                 },
             );
             pending_cmds.extend(host_ctx.pending_cmds);
+            pending_actions.extend(host_ctx.pending_actions);
             unlatched_params.extend(host_ctx.unlatched_params);
             unlatched_context_bank |= host_ctx.unlatched_context_bank;
             unlatched_all |= host_ctx.unlatched_all;
@@ -1402,6 +1632,7 @@ where
             );
             self.device_ui.ui(ui, &self.device, &mut host_ctx);
             pending_cmds.extend(host_ctx.pending_cmds);
+            pending_actions.extend(host_ctx.pending_actions);
             unlatched_params.extend(host_ctx.unlatched_params);
             unlatched_context_bank |= host_ctx.unlatched_context_bank;
             unlatched_all |= host_ctx.unlatched_all;
@@ -1412,6 +1643,22 @@ where
         if had_toolbar_out {
             let _ = self.to_audio_tx.push(UiToAudio::ClearQueue);
             self.forward_queue_to_audio(&mut toolbar_out_queue, true);
+        }
+
+        // Handle toolbar & browser routing / audition / panic actions lock-free
+        for action in pending_actions {
+            match action {
+                HostUiAction::SetFollowActivePart(enabled) => {
+                    self.persist_sync.store_follow_enabled(enabled);
+                }
+                HostUiAction::TriggerAudition(req) => {
+                    let _ = self.to_audio_tx.push(UiToAudio::Audition(req));
+                }
+                HostUiAction::Panic => {
+                    let _ = self.to_audio_tx.push(UiToAudio::ResetRoutingAndAudition);
+                }
+                _ => {}
+            }
         }
 
         // Apply UI edit commands locally and emit outbound MIDI packets over SPSC
@@ -1544,8 +1791,9 @@ where
             }
         }
 
-        // Sync full state snapshot & mirror exact soft-takeover unlatches to the audio thread
+        // Sync full state snapshot & mirror exact soft-takeover unlatches + routing atomics to the audio thread
         if had_cmds || had_toolbar_out || unlatched_all || toolbar_state_replaced {
+            self.sync_routing_atomics();
             let _ = self.to_audio_tx.push(UiToAudio::SyncState(Box::new(
                 self.persisted.device_state.clone(),
             )));
@@ -2026,5 +2274,106 @@ mod tests {
         assert!(editor.drain_audio_notifications());
         assert_eq!(editor.persisted.device_state.vals, [10, 20, 99, 40]);
         assert_eq!(editor.persisted.active_scene, Some(1));
+    }
+
+    #[test]
+    fn atomic_follow_part_stem_gate_and_audition_work_in_rt_process() {
+        let mut plugin = MidiHostClap::<TestDevice, DummyUi>::default();
+        plugin.sample_rate_hz = 48_000.0;
+
+        // Enable Follow-Active-Part -> Ch 3 atomically
+        plugin.persist_sync.store_follow_enabled(true);
+        plugin.persist_sync.store_active_part_channel(Some(3));
+
+        // Send Note On C4 on Ch 0 -> remapped to Ch 3
+        let mut io1 = TestEventIo::new(vec![NoteEvent::NoteOn {
+            timing: 0,
+            voice_id: VoiceID::Wildcard,
+            channel: Channel::Number(0),
+            key: Key::Number(60),
+            velocity: 0.8,
+        }]);
+        plugin.process_rt_step(256, &mut io1);
+        assert_eq!(io1.emitted.len(), 1);
+        assert!(matches!(
+            io1.emitted[0],
+            NoteEvent::NoteOn {
+                channel: Channel::Number(3),
+                key: Key::Number(60),
+                ..
+            }
+        ));
+
+        // Switch active part to Ch 5 AND mute Ch 3 via atomic StemGate!
+        plugin.persist_sync.store_active_part_channel(Some(5));
+        let mut gate = StemGate::new();
+        gate.muted[3] = true;
+        plugin.persist_sync.store_stem_gate(gate);
+
+        // Release C4 on Ch 0 -> MUST still emit Note Off on original Ch 3 despite mute & part switch!
+        let mut io2 = TestEventIo::new(vec![NoteEvent::NoteOff {
+            timing: 2,
+            voice_id: VoiceID::Wildcard,
+            channel: Channel::Number(0),
+            key: Key::Number(60),
+            velocity: 0.0,
+        }]);
+        plugin.process_rt_step(256, &mut io2);
+        assert_eq!(io2.emitted.len(), 1);
+        assert!(matches!(
+            io2.emitted[0],
+            NoteEvent::NoteOff {
+                channel: Channel::Number(3),
+                key: Key::Number(60),
+                ..
+            }
+        ));
+
+        // Mute Ch 5: Note On on Ch 0 (remapped to Ch 5) is blocked by StemGate
+        gate.muted[5] = true;
+        plugin.persist_sync.store_stem_gate(gate);
+        let mut io3 = TestEventIo::new(vec![NoteEvent::NoteOn {
+            timing: 0,
+            voice_id: VoiceID::Wildcard,
+            channel: Channel::Number(0),
+            key: Key::Number(64),
+            velocity: 0.8,
+        }]);
+        plugin.process_rt_step(256, &mut io3);
+        assert!(io3.emitted.is_empty());
+
+        // Trigger 100 ms Audition C4 on Ch 2 over rtrb -> Note On now, Note Off after 4800 samples @ 48 kHz
+        let mut editor = plugin.initial_editor.take().unwrap();
+        editor
+            .to_audio_tx
+            .push(UiToAudio::Audition(AuditionTrigger::single_note(
+                0, 2, 60, 100, 100,
+            )))
+            .unwrap();
+        let mut io4 = TestEventIo::new(Vec::new());
+        let st4 = plugin.process_rt_step(2400, &mut io4); // 50 ms
+        assert_eq!(st4, ProcessStatus::KeepAlive);
+        assert_eq!(io4.emitted.len(), 1);
+        assert!(matches!(
+            io4.emitted[0],
+            NoteEvent::NoteOn {
+                channel: Channel::Number(2),
+                key: Key::Number(60),
+                ..
+            }
+        ));
+
+        let mut io5 = TestEventIo::new(Vec::new());
+        let st5 = plugin.process_rt_step(2400, &mut io5); // +50 ms = 100 ms total
+        assert_eq!(st5, ProcessStatus::Normal);
+        assert_eq!(io5.emitted.len(), 1);
+        assert!(matches!(
+            io5.emitted[0],
+            NoteEvent::NoteOff {
+                channel: Channel::Number(2),
+                key: Key::Number(60),
+                ..
+            }
+        ));
     }
 }

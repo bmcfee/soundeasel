@@ -5,6 +5,15 @@ use std::collections::VecDeque;
 
 use crate::OutboundPacket;
 
+/// Priority/ordering lane for [`OutboundQueue::push_lane`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueLane {
+    /// Immediate unthrottled fast path (live notes, Panic, Audition, performance CCs).
+    Immediate,
+    /// Ordered strictly after all previously queued SysEx packets.
+    OrderedAfterSysEx,
+}
+
 /// Default cooldown between consecutive SysEx transmissions (30 ms).
 pub const DEFAULT_SYSEX_COOLDOWN_MS: u32 = 30;
 
@@ -95,6 +104,15 @@ impl OutboundQueue {
     /// the paced SysEx queue.
     pub fn push(&mut self, packet: OutboundPacket) {
         self.push_internal(packet, false, 0);
+    }
+
+    /// Enqueues an outbound packet on the specified [`QueueLane`].
+    #[inline]
+    pub fn push_lane(&mut self, lane: QueueLane, packet: OutboundPacket) {
+        match lane {
+            QueueLane::Immediate => self.push(packet),
+            QueueLane::OrderedAfterSysEx => self.push_ordered(packet),
+        }
     }
 
     /// Enqueues a packet strictly ordered after all previously queued SysEx packets.
