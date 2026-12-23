@@ -562,11 +562,11 @@ impl SynthDevice for Sc88Pro {
     }
 
     fn clap_id(&self) -> &'static str {
-        "com.hw-synth-ctrl.sc88pro"
+        "com.soundeasel.sc88pro"
     }
 
     fn vendor(&self) -> &'static str {
-        "hw-synth-ctrl"
+        "SoundEasel"
     }
 
     fn default_sysex_cooldown_ms(&self) -> u32 {

@@ -22,7 +22,7 @@ pub trait SynthDevice: Send + Sync + 'static {
     /// Human-readable device name (e.g. `"Roland SC-88Pro"`).
     fn name(&self) -> &'static str;
 
-    /// Reverse-DNS CLAP plugin identifier (e.g. `"com.hw-synth-ctrl.sc88pro"`).
+    /// Reverse-DNS CLAP plugin identifier (e.g. `"com.soundeasel.sc88pro"`).
     fn clap_id(&self) -> &'static str;
 
     /// Vendor string reported to plugin hosts and UI metadata.

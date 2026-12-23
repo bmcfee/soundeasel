@@ -20,9 +20,9 @@ impl Default for Sc88ProClap {
 }
 
 impl Plugin for Sc88ProClap {
-    const NAME: &'static str = "Roland SC-88Pro";
-    const VENDOR: &'static str = "hw-synth-ctrl";
-    const URL: &'static str = "https://github.com/hw-synth-ctrl";
+    const NAME: &'static str = "SoundEasel: Roland SC-88Pro";
+    const VENDOR: &'static str = "SoundEasel";
+    const URL: &'static str = "https://github.com/soundeasel";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
@@ -67,9 +67,9 @@ impl Plugin for Sc88ProClap {
 }
 
 impl ClapPlugin for Sc88ProClap {
-    const CLAP_ID: &'static str = "com.hw-synth-ctrl.sc88pro";
+    const CLAP_ID: &'static str = "com.soundeasel.sc88pro";
     const CLAP_DESCRIPTION: Option<&'static str> =
-        Some("Hardware MIDI / SysEx controller for the Roland SC-88Pro Sound Canvas");
+        Some("SoundEasel hardware MIDI / SysEx controller for the Roland SC-88Pro Sound Canvas");
     const CLAP_MANUAL_URL: Option<&'static str> = Some(Self::URL);
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
     const CLAP_FEATURES: &'static [ClapFeature] = DEFAULT_CLAP_FEATURES;

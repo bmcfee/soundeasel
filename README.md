@@ -1,6 +1,6 @@
-# hw-synth-ctrl
+# SoundEasel
 
-A Rust hardware MIDI / SysEx synthesizer controller framework — delivered as both a **standalone desktop app** and a **CLAP audio/MIDI plugin** — starting with full support for the **Roland SC-88Pro** Sound Canvas.
+A Rust hardware MIDI / SysEx synthesizer controller framework — delivered as both a **standalone desktop app** and a **CLAP audio/MIDI plugin** — designed to expand across multiple hardware synths, starting with full support for the **Roland SC-88Pro** Sound Canvas.
 
 > [!WARNING]
 > **AI-Generated Code — Use at Your Own Risk (No Guarantees)**
@@ -8,7 +8,7 @@ A Rust hardware MIDI / SysEx synthesizer controller framework — delivered as b
 
 ## What It Does
 
-`hw-synth-ctrl` decouples hardware synthesizer protocol logic and `egui` interfaces from the host transport so a single synth driver compiles into both a standalone desktop utility and a DAW-hosted CLAP plugin:
+`SoundEasel` decouples hardware synthesizer protocol logic and `egui` interfaces from the host transport so a single synth driver compiles into both a standalone desktop utility and a DAW-hosted CLAP plugin:
 
 - **16-Part Mixer**: Per-part MIDI channel, active tone/drum jump-to-browser, level, pan, Reverb/Chorus/Delay sends, Insertion Effect (EFX) assign toggle, and host-side Mute/Solo.
 - **3-Pane Tone & Drum Browser**: Browse all 1,117 unique preset tones (1,610 selectable entries) across **SC-88Pro**, **SC-88**, and **SC-55** maps grouped by GM/GS instrument family, base program, and variation bank (`CC#0` / `CC#32`), plus all 42 preset drum sets, GS drum note maps, and instant cross-family fuzzy search.
@@ -27,9 +27,9 @@ A Rust hardware MIDI / SysEx synthesizer controller framework — delivered as b
 | [crates/midi-host-standalone](crates/midi-host-standalone) | Generic `eframe` + `midir` standalone runner with hardware MIDI In/Out and optional Linux ALSA virtual MIDI input port. |
 | [crates/midi-host-clap](crates/midi-host-clap) | Reusable CLAP-only plugin shell built on `nice-plug`, `nice-plug-egui`, and lock-free `rtrb` SPSC ring buffers (`macro_1..macro_8` automation + `state_json` project persistence). |
 | [crates/dev-sc88pro](crates/dev-sc88pro) | Roland SC-88Pro protocol driver, embedded Appendix JSON tables, state model, golden-byte tests, and `egui` UI. |
-| [crates/sc88pro-standalone](crates/sc88pro-standalone) | Standalone SC-88Pro desktop binary plus a CLI hardware MIDI `smoke_test`. |
-| [crates/sc88pro-clap](crates/sc88pro-clap) | Thin CLAP-only `cdylib` target exporting `Roland SC-88Pro` (`com.hw-synth-ctrl.sc88pro`). |
-| [xtask](xtask) | Bundler CLI wrapping `nice-plug-xtask` (`cargo xtask bundle sc88pro-clap --release`). |
+| [crates/sc88pro-standalone](crates/sc88pro-standalone) | Standalone SC-88Pro desktop binary (`soundeasel-sc88pro`) plus a CLI hardware MIDI `smoke_test`. |
+| [crates/sc88pro-clap](crates/sc88pro-clap) | Thin CLAP-only `cdylib` target exporting `SoundEasel: Roland SC-88Pro` (`com.soundeasel.sc88pro`). |
+| [xtask](xtask) | Bundler CLI wrapping `nice-plug-xtask` (`cargo xtask bundle sc88pro-clap --release`, configured via [bundler.toml](bundler.toml)). |
 | [data/sc88pro](data/sc88pro) | Version-controlled JSON tables (`tones.json`, `drums.json`, `efx.json`, `gs_params.json`) parsed from Chapter 8 of the SC-88Pro Owner's Manual. |
 | [scripts](scripts) | Python extraction (`extract_sc88pro_manual.py`) and validation (`validate_sc88pro_data.py`) scripts for the SC-88Pro data tables. |
 
@@ -37,16 +37,16 @@ A Rust hardware MIDI / SysEx synthesizer controller framework — delivered as b
 
 ### Option 1: Pre-built Release Binaries
 
-Download the archive for your platform from the GitHub Releases page. Each archive contains both `sc88pro-clap.clap` and `sc88pro-standalone`.
+Download the archive for your platform from the GitHub Releases page. Each archive contains both `soundeasel-sc88pro.clap` and `soundeasel-sc88pro`.
 
 Install the CLAP plugin into your system's CLAP directory:
 
-- **Linux**: `~/.clap/sc88pro-clap.clap`
-- **macOS (Apple Silicon)**: `~/Library/Audio/Plug-Ins/CLAP/sc88pro-clap.clap`
-- **Windows**: `C:\Program Files\Common Files\CLAP\sc88pro-clap.clap`
+- **Linux**: `~/.clap/soundeasel-sc88pro.clap`
+- **macOS (Apple Silicon)**: `~/Library/Audio/Plug-Ins/CLAP/soundeasel-sc88pro.clap`
+- **Windows**: `C:\Program Files\Common Files\CLAP\soundeasel-sc88pro.clap`
 
 > [!NOTE]
-> macOS release builds are currently unsigned. If Gatekeeper prevents your DAW from loading the plugin, remove the quarantine attribute with `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/sc88pro-clap.clap`.
+> macOS release builds are currently unsigned. If Gatekeeper prevents your DAW from loading the plugin, remove the quarantine attribute with `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/soundeasel-sc88pro.clap`.
 
 ### Option 2: Build from Source
 
@@ -59,7 +59,7 @@ sudo apt-get install libasound2-dev pkg-config libgl1-mesa-dev libx11-dev libxcb
 Run the standalone application:
 
 ```bash
-cargo run --release -p sc88pro-standalone --bin sc88pro-standalone
+cargo run --release -p sc88pro-standalone --bin soundeasel-sc88pro
 ```
 
 Build and install the CLAP plugin into `~/.clap/`:
@@ -78,15 +78,15 @@ cargo xtask bundle sc88pro-clap --release
 
 ### Using the CLAP Plugin in REAPER (or Another CLAP Host)
 
-1. Install `sc88pro-clap.clap` into your CLAP folder and rescan plugins in REAPER.
-2. Insert **Roland SC-88Pro** on a MIDI track.
+1. Install `soundeasel-sc88pro.clap` into your CLAP folder and rescan plugins in REAPER.
+2. Insert **SoundEasel: Roland SC-88Pro** on a MIDI track.
 3. Open the track's **Routing** window and set **MIDI Hardware Output** to the MIDI port connected to your SC-88Pro (make sure SysEx output is enabled on that MIDI device in REAPER preferences).
 4. Incoming track notes, pitch bend, sustain (`CC#64`), and unmapped CCs pass straight through to the hardware, while plugin UI edits, **Macro 1–8** automation lanes, and learned CCs emit coalesced/paced MIDI and SysEx directly onto the track's MIDI output.
 5. Saving your `.rpp` project stores the full SC-88Pro state and MIDI Learn bindings inside the project; reopening the project automatically queues a paced `sync_diff()` dump to restore your hardware.
 
 ### Using the Standalone App
 
-1. Launch `sc88pro-standalone` and select your hardware interface under **Out** in the top toolbar.
+1. Launch `soundeasel-sc88pro` and select your hardware interface under **Out** in the top toolbar.
 2. Optionally select a hardware controller under **In** for MIDI CC Learn / Context Bank control.
 3. On Linux, enable **Virtual "Roland SC-88Pro In"** to expose an ALSA virtual MIDI input port so REAPER, Renoise, or another sequencer can send notes through the standalone editor for clean note + SysEx merging onto a single hardware port.
 4. Click **Reset** to send GS Reset (`F0 41 10 42 12 40 00 7F 00 41 F7`) or **Sync Hardware** to transmit all non-default parameters.

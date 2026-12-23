@@ -68,7 +68,7 @@ jobs:
         run: cargo test --workspace --all-targets
 
       - name: Build release standalone app
-        run: cargo build --release -p sc88pro-standalone --bin sc88pro-standalone
+        run: cargo build --release -p sc88pro-standalone --bin soundeasel-sc88pro
 
       - name: Bundle release CLAP plugin
         run: cargo xtask bundle sc88pro-clap --release
@@ -78,14 +78,14 @@ jobs:
         shell: bash
         run: |
           if [[ "${RUNNER_OS}" == "Linux" ]]; then
-            BIN="target/bundled/sc88pro-clap.clap"
+            BIN="target/bundled/soundeasel-sc88pro.clap"
             nm -D "$BIN" | grep -E '\bclap_entry\b'
             if nm -D "$BIN" | grep -q 'GetPluginFactory'; then
               echo "Unexpected VST3 GetPluginFactory symbol found in CLAP-only bundle" >&2
               exit 1
             fi
           else
-            BIN="target/bundled/sc88pro-clap.clap/Contents/MacOS/sc88pro-clap"
+            BIN="target/bundled/soundeasel-sc88pro.clap/Contents/MacOS/soundeasel-sc88pro"
             nm -gU "$BIN" | grep -E 'clap_entry'
             if nm -gU "$BIN" | grep -q 'GetPluginFactory'; then
               echo "Unexpected VST3 GetPluginFactory symbol found in CLAP-only bundle" >&2
@@ -96,10 +96,10 @@ jobs:
       - name: Upload CI build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: sc88pro-ci-${{ matrix.target }}
+          name: soundeasel-sc88pro-ci-${{ matrix.target }}
           retention-days: 7
           path: |
-            target/bundled/sc88pro-clap.clap
-            target/release/sc88pro-standalone
-            target/release/sc88pro-standalone.exe
+            target/bundled/soundeasel-sc88pro.clap
+            target/release/soundeasel-sc88pro
+            target/release/soundeasel-sc88pro.exe
           if-no-files-found: error

@@ -1044,14 +1044,14 @@ pub fn default_patches_dir() -> PathBuf {
     #[cfg(windows)]
     if let Ok(appdata) = std::env::var("APPDATA") {
         if !appdata.trim().is_empty() {
-            return PathBuf::from(appdata).join("hw-synth-ctrl").join("patches");
+            return PathBuf::from(appdata).join("soundeasel").join("patches");
         }
     }
     #[cfg(not(windows))]
     {
         if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
             if !xdg.trim().is_empty() {
-                return PathBuf::from(xdg).join("hw-synth-ctrl").join("patches");
+                return PathBuf::from(xdg).join("soundeasel").join("patches");
             }
         }
         if let Ok(home) = std::env::var("HOME") {
@@ -1059,7 +1059,7 @@ pub fn default_patches_dir() -> PathBuf {
                 return PathBuf::from(home)
                     .join(".local")
                     .join("share")
-                    .join("hw-synth-ctrl")
+                    .join("soundeasel")
                     .join("patches");
             }
         }

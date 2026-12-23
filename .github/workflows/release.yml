@@ -108,7 +108,7 @@ jobs:
         run: cargo test --workspace --all-targets
 
       - name: Build standalone binary
-        run: cargo build --release -p sc88pro-standalone --bin sc88pro-standalone
+        run: cargo build --release -p sc88pro-standalone --bin soundeasel-sc88pro
 
       - name: Bundle CLAP plugin
         run: cargo xtask bundle sc88pro-clap --release
@@ -118,10 +118,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          STAGE="sc88pro-${{ steps.version.outputs.tag }}-${{ matrix.target }}"
+          STAGE="soundeasel-sc88pro-${{ steps.version.outputs.tag }}-${{ matrix.target }}"
           mkdir -p "dist/${STAGE}"
-          cp -R target/bundled/sc88pro-clap.clap "dist/${STAGE}/"
-          cp target/release/sc88pro-standalone "dist/${STAGE}/"
+          cp -R target/bundled/soundeasel-sc88pro.clap "dist/${STAGE}/"
+          cp target/release/soundeasel-sc88pro "dist/${STAGE}/"
           cp LICENSE* "dist/${STAGE}/" 2>/dev/null || true
           COPYFILE_DISABLE=1 tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
           (
@@ -138,10 +138,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $stage = "sc88pro-${{ steps.version.outputs.tag }}-${{ matrix.target }}"
+          $stage = "soundeasel-sc88pro-${{ steps.version.outputs.tag }}-${{ matrix.target }}"
           New-Item -ItemType Directory -Force -Path "dist/$stage" | Out-Null
-          Copy-Item -Recurse "target/bundled/sc88pro-clap.clap" "dist/$stage/"
-          Copy-Item "target/release/sc88pro-standalone.exe" "dist/$stage/"
+          Copy-Item -Recurse "target/bundled/soundeasel-sc88pro.clap" "dist/$stage/"
+          Copy-Item "target/release/soundeasel-sc88pro.exe" "dist/$stage/"
           Compress-Archive -Path "dist/$stage" -DestinationPath "dist/$stage.zip" -Force
           $hash = (Get-FileHash -Algorithm SHA256 "dist/$stage.zip").Hash.ToLower()
           "$hash  $stage.zip" | Out-File -Encoding ascii "dist/$stage.zip.sha256"
@@ -191,9 +191,9 @@ jobs:
           body: |
             ## Pre-built Assets
 
-            Each archive contains both the **CLAP plugin** (`sc88pro-clap.clap`) and the **standalone desktop controller** (`sc88pro-standalone`).
+            Each archive contains both the **CLAP plugin** (`soundeasel-sc88pro.clap`) and the **standalone desktop controller** (`soundeasel-sc88pro`).
 
             ### CLAP Installation Paths
-            - **Linux**: `~/.clap/sc88pro-clap.clap`
-            - **macOS (Apple Silicon)**: `~/Library/Audio/Plug-Ins/CLAP/sc88pro-clap.clap` *(unsigned build; if Gatekeeper blocks loading, run `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/sc88pro-clap.clap`)*
-            - **Windows**: `C:\Program Files\Common Files\CLAP\sc88pro-clap.clap`
+            - **Linux**: `~/.clap/soundeasel-sc88pro.clap`
+            - **macOS (Apple Silicon)**: `~/Library/Audio/Plug-Ins/CLAP/soundeasel-sc88pro.clap` *(unsigned build; if Gatekeeper blocks loading, run `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/soundeasel-sc88pro.clap`)*
+            - **Windows**: `C:\Program Files\Common Files\CLAP\soundeasel-sc88pro.clap`

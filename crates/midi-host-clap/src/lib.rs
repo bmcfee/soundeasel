@@ -243,7 +243,7 @@ impl<'a> PersistentField<'a, String> for TrackedStateJson {
 pub trait ClapDeviceInfo: SynthDevice + Default {
     const PLUGIN_NAME: &'static str;
     const PLUGIN_VENDOR: &'static str;
-    const PLUGIN_URL: &'static str = "https://github.com/hw-synth-ctrl";
+    const PLUGIN_URL: &'static str = "https://github.com/soundeasel";
     const PLUGIN_EMAIL: &'static str = "";
     const CLAP_ID: &'static str;
     const CLAP_DESCRIPTION: Option<&'static str> = None;

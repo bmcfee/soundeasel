@@ -614,7 +614,7 @@ where
     D: SynthDevice + 'static,
     U: SynthUi<D> + Default + 'static,
 {
-    let title = format!("{} Controller", device.name());
+    let title = format!("SoundEasel — {}", device.name());
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1220.0, 780.0])
