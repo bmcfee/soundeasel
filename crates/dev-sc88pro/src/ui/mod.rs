@@ -1357,7 +1357,7 @@ impl Sc88ProUi {
                                 Sc88ProParamId::EqHighFreq,
                                 &mut hf,
                                 &[(0, "3 kHz"), (1, "6 kHz")],
-                                1,
+                                0,
                                 80.0,
                             ) {
                                 ctx.push_cmd(Sc88ProCmd::SetParamRaw {

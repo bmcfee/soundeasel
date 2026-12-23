@@ -108,6 +108,10 @@ pub trait SynthDevice: Send + Sync + 'static {
         *state = Self::State::default();
     }
 
+    /// Clamps deserialized device state fields to valid hardware ranges
+    /// (called when loading patches or DAW project state).
+    fn sanitize_state(&self, _state: &mut Self::State) {}
+
     /// Enqueues all MIDI messages needed to synchronize hardware to `state`
     /// starting from the device's power-on / reset defaults.
     fn sync_diff(&self, state: &Self::State, out: &mut OutboundQueue);

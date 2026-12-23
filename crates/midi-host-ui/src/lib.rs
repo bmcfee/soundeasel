@@ -2278,7 +2278,7 @@ fn render_file_modal<D: SynthDevice>(
                     if ui.button("Load Patch").clicked() {
                         match load_patch_json::<D>(Path::new(&toolbar.patch_path)) {
                             Ok(mut loaded) => {
-                                loaded.sanitize();
+                                loaded.sanitize_for_device(device);
                                 let auto_sync = loaded.auto_sync_on_load;
                                 if let Some(session) = ctx.session.as_deref_mut() {
                                     session

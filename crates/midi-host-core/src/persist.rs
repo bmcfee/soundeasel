@@ -125,6 +125,18 @@ impl<D: SynthDevice> HostPersistedState<D> {
         }
     }
 
+    /// Sanitizes both host parameters and device state (live state plus every
+    /// populated scene snapshot) using [`SynthDevice::sanitize_state`].
+    pub fn sanitize_for_device(&mut self, device: &D) {
+        self.sanitize();
+        device.sanitize_state(&mut self.device_state);
+        for slot in &mut self.scenes {
+            if let Some(scene) = slot.as_mut() {
+                device.sanitize_state(&mut scene.state);
+            }
+        }
+    }
+
     /// Returns a 16-element occupancy bitmask indicating which scene slots are populated.
     pub fn scene_populated_flags(&self) -> [bool; NUM_SCENE_SLOTS] {
         std::array::from_fn(|i| self.scenes.get(i).is_some_and(Option::is_some))

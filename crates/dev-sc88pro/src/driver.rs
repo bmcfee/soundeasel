@@ -1028,6 +1028,93 @@ impl SynthDevice for Sc88Pro {
         };
     }
 
+    fn sanitize_state(&self, state: &mut Self::State) {
+        state.device_id = state.device_id.min(0x1F);
+        state.port = state.port.min(1);
+        state.selected_part = state.selected_part.min(15);
+
+        for p in &mut state.parts {
+            p.midi_channel = p.midi_channel.min(16);
+            p.bank_msb &= 0x7F;
+            p.program &= 0x7F;
+            p.level &= 0x7F;
+            p.pan &= 0x7F;
+            p.reverb_send &= 0x7F;
+            p.chorus_send &= 0x7F;
+            p.delay_send &= 0x7F;
+            p.key_shift = p.key_shift.clamp(0x28, 0x58);
+            p.vibrato_rate &= 0x7F;
+            p.vibrato_depth &= 0x7F;
+            p.cutoff &= 0x7F;
+            p.resonance &= 0x7F;
+            p.attack &= 0x7F;
+            p.decay &= 0x7F;
+            p.release &= 0x7F;
+            p.vibrato_delay &= 0x7F;
+            p.rhythm_map = p.rhythm_map.min(2);
+            p.output_assign = p.output_assign.min(3);
+            p.pitch_bend_range = p.pitch_bend_range.clamp(0x40, 0x58);
+            p.fine_tune &= 0x7F;
+            p.portamento_time &= 0x7F;
+        }
+
+        state.reverb.r#macro = state.reverb.r#macro.min(7);
+        state.reverb.character = state.reverb.character.min(7);
+        state.reverb.pre_lpf = state.reverb.pre_lpf.min(7);
+        state.reverb.level &= 0x7F;
+        state.reverb.time &= 0x7F;
+        state.reverb.delay_feedback &= 0x7F;
+        state.reverb.predelay_time &= 0x7F;
+
+        state.chorus.r#macro = state.chorus.r#macro.min(7);
+        state.chorus.pre_lpf = state.chorus.pre_lpf.min(7);
+        state.chorus.level &= 0x7F;
+        state.chorus.feedback &= 0x7F;
+        state.chorus.delay &= 0x7F;
+        state.chorus.rate &= 0x7F;
+        state.chorus.depth &= 0x7F;
+        state.chorus.send_to_reverb &= 0x7F;
+        state.chorus.send_to_delay &= 0x7F;
+
+        state.delay.r#macro = state.delay.r#macro.min(9);
+        state.delay.pre_lpf = state.delay.pre_lpf.min(7);
+        state.delay.time_center = state.delay.time_center.clamp(0x01, 0x73);
+        state.delay.time_ratio_left = state.delay.time_ratio_left.clamp(0x01, 0x78);
+        state.delay.time_ratio_right = state.delay.time_ratio_right.clamp(0x01, 0x78);
+        state.delay.level_center &= 0x7F;
+        state.delay.level_left &= 0x7F;
+        state.delay.level_right &= 0x7F;
+        state.delay.level &= 0x7F;
+        state.delay.feedback &= 0x7F;
+        state.delay.send_to_reverb &= 0x7F;
+
+        state.eq.low_freq = state.eq.low_freq.min(1);
+        state.eq.low_gain = state.eq.low_gain.clamp(0x34, 0x4C);
+        state.eq.high_freq = state.eq.high_freq.min(1);
+        state.eq.high_gain = state.eq.high_gain.clamp(0x34, 0x4C);
+
+        state.efx.type_msb &= 0x7F;
+        state.efx.type_lsb &= 0x7F;
+        for v in &mut state.efx.params {
+            *v &= 0x7F;
+        }
+        if let Some(algo) = catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb) {
+            for param in &algo.parameters {
+                if (1..=20).contains(&param.param_index) {
+                    let slot = &mut state.efx.params[usize::from(param.param_index - 1)];
+                    *slot = (*slot).clamp(param.min, param.max);
+                }
+            }
+        }
+        state.efx.send_to_reverb &= 0x7F;
+        state.efx.send_to_chorus &= 0x7F;
+        state.efx.send_to_delay &= 0x7F;
+        state.efx.control_source_1 = state.efx.control_source_1.min(97);
+        state.efx.control_depth_1 &= 0x7F;
+        state.efx.control_source_2 = state.efx.control_source_2.min(97);
+        state.efx.control_depth_2 &= 0x7F;
+    }
+
     fn sync_diff(&self, state: &Self::State, out: &mut OutboundQueue) {
         self.diff_states(&Sc88ProState::default(), state, out);
     }

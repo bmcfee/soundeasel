@@ -1063,7 +1063,7 @@ where
         let Ok(mut loaded) = serde_json::from_str::<HostPersistedState<D>>(&json) else {
             return false;
         };
-        loaded.sanitize();
+        loaded.sanitize_for_device(&self.device);
 
         self.audio_scene_trigger = loaded.scene_trigger;
         self.audio_scene_populated = loaded.scene_populated_flags();
@@ -1895,7 +1895,7 @@ where
                 .store(host_gen, Ordering::Release);
             return;
         };
-        loaded.sanitize();
+        loaded.sanitize_for_device(&self.device);
 
         let auto_sync = loaded.auto_sync_on_load;
         self.last_cooldown_ms = loaded.sysex_cooldown_ms;

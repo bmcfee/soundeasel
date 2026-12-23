@@ -113,7 +113,9 @@ pub fn encode_cc(port: u8, channel: u8, cc: u8, value: u8) -> OutboundPacket {
 }
 
 /// Enqueues a complete Bank Select MSB (CC#0), Bank Select LSB (CC#32), and
-/// Program Change sequence on the unthrottled channel FIFO.
+/// Program Change sequence strictly ordered after any preceding SysEx packets
+/// (e.g. GS Reset or Rhythm Map switches), while still emitting immediately when
+/// no SysEx is pending.
 pub fn encode_bank_and_program(
     port: u8,
     channel: u8,
@@ -123,7 +125,17 @@ pub fn encode_bank_and_program(
     out: &mut OutboundQueue,
 ) {
     let ch = channel & 0x0F;
-    out.push(OutboundPacket::channel_3(port, 0xB0 | ch, 0x00, bank_msb & 0x7F));
-    out.push(OutboundPacket::channel_3(port, 0xB0 | ch, 0x20, bank_lsb & 0x7F));
-    out.push(OutboundPacket::channel_2(port, 0xC0 | ch, program & 0x7F));
+    out.push_ordered(OutboundPacket::channel_3(
+        port,
+        0xB0 | ch,
+        0x00,
+        bank_msb & 0x7F,
+    ));
+    out.push_ordered(OutboundPacket::channel_3(
+        port,
+        0xB0 | ch,
+        0x20,
+        bank_lsb & 0x7F,
+    ));
+    out.push_ordered(OutboundPacket::channel_2(port, 0xC0 | ch, program & 0x7F));
 }
