@@ -1,0 +1,326 @@
+//! Paced Standard MIDI File (`.mid`) setup-bar exporter using `midly`.
+
+use midly::num::{u14, u15, u24, u28, u4, u7};
+use midly::{
+    Format, Header, MetaMessage, MidiMessage, PitchBend, Smf, Timing, TrackEvent, TrackEventKind,
+};
+
+use crate::{OutboundPacket, OutboundQueue, SynthDevice};
+
+/// Default tempo (BPM) used for paced setup-bar `.mid` export.
+pub const DEFAULT_SMF_BPM: f64 = 120.0;
+
+/// Default ticks-per-quarter-note (PPQN) resolution used for paced setup-bar `.mid` export.
+pub const DEFAULT_SMF_PPQN: u16 = 480;
+
+/// Computes `ceil(delay_us * ppqn / us_per_quarter)` in exact integer arithmetic,
+/// clamped to SMF's 28-bit VLQ delta range.
+#[inline]
+fn delay_us_to_delta_ticks(delay_us: u64, ppqn: u16, us_per_quarter: u32) -> u32 {
+    if delay_us == 0 {
+        return 0;
+    }
+    let ticks = (u128::from(delay_us) * u128::from(ppqn)).div_ceil(u128::from(us_per_quarter));
+    ticks.min(0x0FFF_FFFF) as u32
+}
+
+/// Decodes a raw channel MIDI packet slice into a `midly::TrackEventKind::Midi`.
+fn decode_channel_midi(raw: &[u8]) -> Option<TrackEventKind<'static>> {
+    let status = *raw.first()?;
+    if !(0x80..0xF0).contains(&status) {
+        return None;
+    }
+    let channel = u4::new(status & 0x0F);
+    let message = match status & 0xF0 {
+        0x80 if raw.len() >= 3 => MidiMessage::NoteOff {
+            key: u7::new(raw[1] & 0x7F),
+            vel: u7::new(raw[2] & 0x7F),
+        },
+        0x90 if raw.len() >= 3 => MidiMessage::NoteOn {
+            key: u7::new(raw[1] & 0x7F),
+            vel: u7::new(raw[2] & 0x7F),
+        },
+        0xA0 if raw.len() >= 3 => MidiMessage::Aftertouch {
+            key: u7::new(raw[1] & 0x7F),
+            vel: u7::new(raw[2] & 0x7F),
+        },
+        0xB0 if raw.len() >= 3 => MidiMessage::Controller {
+            controller: u7::new(raw[1] & 0x7F),
+            value: u7::new(raw[2] & 0x7F),
+        },
+        0xC0 if raw.len() >= 2 => MidiMessage::ProgramChange {
+            program: u7::new(raw[1] & 0x7F),
+        },
+        0xD0 if raw.len() >= 2 => MidiMessage::ChannelAftertouch {
+            vel: u7::new(raw[1] & 0x7F),
+        },
+        0xE0 if raw.len() >= 3 => {
+            let lsb = u16::from(raw[1] & 0x7F);
+            let msb = u16::from(raw[2] & 0x7F);
+            MidiMessage::PitchBend {
+                bend: PitchBend(u14::new(lsb | (msb << 7))),
+            }
+        }
+        _ => return None,
+    };
+    Some(TrackEventKind::Midi { channel, message })
+}
+
+/// Serializes a sequence of [`OutboundPacket`]s into a Format 0 (single-track)
+/// Standard MIDI File (`.mid`) with exact delta-tick pacing between SysEx messages.
+///
+/// - Emits `MetaMessage::Tempo` at tick 0 for `bpm`.
+/// - Strips ONLY the leading `0xF0` from SysEx packets (preserving the trailing `0xF7`)
+///   so `midly` writes compliant `F0 <len> ... F7` SMF SysEx events with zero double-`0xF0`.
+/// - Spaces each subsequent event by `ceil(delay_us * ppqn / us_per_quarter)` ticks,
+///   where `delay_us` comes from the previous packet's `post_delay_us` (falling back to
+///   `default_sysex_cooldown_ms * 1000` for SysEx or `0` for channel MIDI).
+/// - Appends `MetaMessage::EndOfTrack` after a trailing cooldown gap so the exported
+///   setup clip finishes cleanly after the final SysEx settles.
+pub fn export_paced_smf(
+    packets: &[OutboundPacket],
+    bpm: f64,
+    ppqn: u16,
+    default_sysex_cooldown_ms: u32,
+) -> Vec<u8> {
+    let safe_bpm = if bpm.is_finite() && bpm > 0.0 {
+        bpm.clamp(1.0, 999.0)
+    } else {
+        DEFAULT_SMF_BPM
+    };
+    let safe_ppqn = ppqn.clamp(1, 0x7FFF);
+    let us_per_quarter = ((60_000_000.0 / safe_bpm).round() as u32).clamp(1, 0x00FF_FFFF);
+    let default_sysex_us = u64::from(default_sysex_cooldown_ms) * 1_000;
+
+    let mut track: Vec<TrackEvent<'_>> = Vec::with_capacity(packets.len() + 2);
+    track.push(TrackEvent {
+        delta: u28::new(0),
+        kind: TrackEventKind::Meta(MetaMessage::Tempo(u24::new(us_per_quarter))),
+    });
+
+    let mut pending_delay_us: u64 = 0;
+    let mut emitted_any = false;
+
+    for pkt in packets {
+        let raw = pkt.as_slice();
+        if raw.is_empty() {
+            continue;
+        }
+
+        let (kind, next_delay_us) = if pkt.is_sysex || raw[0] == 0xF0 {
+            if raw.len() < 2 || raw[0] != 0xF0 || *raw.last().unwrap() != 0xF7 {
+                continue;
+            }
+            // Strip ONLY the leading 0xF0 byte; midly expects the trailing 0xF7 in the slice.
+            let payload = &raw[1..];
+            let post_us = if pkt.post_delay_us > 0 {
+                u64::from(pkt.post_delay_us)
+            } else {
+                default_sysex_us
+            };
+            (TrackEventKind::SysEx(payload), post_us)
+        } else {
+            let Some(kind) = decode_channel_midi(raw) else {
+                continue;
+            };
+            let post_us = u64::from(pkt.post_delay_us);
+            (kind, post_us)
+        };
+
+        let delta = delay_us_to_delta_ticks(pending_delay_us, safe_ppqn, us_per_quarter);
+        track.push(TrackEvent {
+            delta: u28::new(delta),
+            kind,
+        });
+        pending_delay_us = next_delay_us;
+        emitted_any = true;
+    }
+
+    let trailing_delay_us = if emitted_any {
+        pending_delay_us.max(default_sysex_us)
+    } else {
+        0
+    };
+    let eot_delta = delay_us_to_delta_ticks(trailing_delay_us, safe_ppqn, us_per_quarter);
+    track.push(TrackEvent {
+        delta: u28::new(eot_delta),
+        kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+    });
+
+    let smf = Smf {
+        header: Header {
+            format: Format::SingleTrack,
+            timing: Timing::Metrical(u15::new(safe_ppqn)),
+        },
+        tracks: vec![track],
+    };
+
+    let mut out = Vec::new();
+    smf.write_std(&mut out)
+        .expect("writing SMF to an in-memory Vec<u8> is infallible");
+    out
+}
+
+/// Drains `device.reset_messages()` (optional) and `device.sync_hardware()` in
+/// barrier-safe transmission order and encodes a paced Format 0 `.mid` setup bar.
+pub fn export_device_setup_smf<D: SynthDevice>(
+    device: &D,
+    state: &D::State,
+    include_reset: bool,
+    bpm: f64,
+    ppqn: u16,
+    sysex_cooldown_ms: u32,
+) -> Vec<u8> {
+    let mut queue = OutboundQueue::new(sysex_cooldown_ms);
+    if include_reset {
+        device.reset_messages(state, &mut queue);
+    }
+    device.sync_hardware(state, &mut queue);
+    let packets = queue.drain_all_ordered();
+    export_paced_smf(&packets, bpm, ppqn, sysex_cooldown_ms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_paced_smf_roundtrip_sysex_framing_and_delta_ticks() {
+        // 120 BPM => 500_000 us/quarter; 480 PPQN:
+        // - 50 ms (GS Reset) => ceil(50_000 * 480 / 500_000) = 48 ticks
+        // - 0 ms (Channel CC/PC) => 0 ticks
+        // - 30 ms (default SysEx cooldown) => ceil(30_000 * 480 / 500_000) = 29 ticks
+        let gs_reset = OutboundPacket::sysex(
+            0,
+            &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7F, 0x00, 0x41, 0xF7],
+            None,
+        )
+        .with_post_delay_ms(50);
+        let cc_bank_msb = OutboundPacket::channel_3(0, 0xB0, 0x00, 0x08);
+        let cc_bank_lsb = OutboundPacket::channel_3(0, 0xB0, 0x20, 0x03);
+        let pc = OutboundPacket::channel_2(0, 0xC0, 0x04);
+        let dt1 = OutboundPacket::sysex(
+            0,
+            &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x19, 0x64, 0x16, 0xF7],
+            Some([0, 0x40, 0x11, 0x19]),
+        );
+
+        let bytes = export_paced_smf(
+            &[gs_reset, cc_bank_msb, cc_bank_lsb, pc, dt1],
+            120.0,
+            480,
+            30,
+        );
+
+        // Parse back with midly::Smf::parse()
+        let parsed = Smf::parse(&bytes).expect("exported SMF must parse cleanly");
+        assert_eq!(parsed.header.format, Format::SingleTrack);
+        assert_eq!(parsed.header.timing, Timing::Metrical(u15::new(480)));
+        assert_eq!(parsed.tracks.len(), 1);
+
+        let track = &parsed.tracks[0];
+        // Tempo + 5 packets + EndOfTrack = 7 events
+        assert_eq!(track.len(), 7);
+
+        // Event 0: Tempo 500_000 us/quarter at delta 0
+        assert_eq!(track[0].delta.as_int(), 0);
+        assert_eq!(
+            track[0].kind,
+            TrackEventKind::Meta(MetaMessage::Tempo(u24::new(500_000)))
+        );
+
+        // Event 1: GS Reset at delta 0 (no leading 0xF0, ends with 0xF7)
+        assert_eq!(track[1].delta.as_int(), 0);
+        match track[1].kind {
+            TrackEventKind::SysEx(data) => {
+                assert_ne!(data[0], 0xF0, "SysEx must not have double-0xF0 prefix");
+                assert_eq!(data[0], 0x41);
+                assert_eq!(*data.last().unwrap(), 0xF7);
+                assert_eq!(data, &gs_reset.as_slice()[1..]);
+            }
+            other => panic!("expected SysEx, got {other:?}"),
+        }
+
+        // Event 2: Bank MSB CC#0 at delta 48 ticks (50 ms post-delay after GS Reset)
+        assert_eq!(track[2].delta.as_int(), 48);
+        assert_eq!(
+            track[2].kind,
+            TrackEventKind::Midi {
+                channel: u4::new(0),
+                message: MidiMessage::Controller {
+                    controller: u7::new(0),
+                    value: u7::new(8),
+                },
+            }
+        );
+
+        // Event 3: Bank LSB CC#32 at delta 0
+        assert_eq!(track[3].delta.as_int(), 0);
+        assert_eq!(
+            track[3].kind,
+            TrackEventKind::Midi {
+                channel: u4::new(0),
+                message: MidiMessage::Controller {
+                    controller: u7::new(32),
+                    value: u7::new(3),
+                },
+            }
+        );
+
+        // Event 4: Program Change at delta 0
+        assert_eq!(track[4].delta.as_int(), 0);
+        assert_eq!(
+            track[4].kind,
+            TrackEventKind::Midi {
+                channel: u4::new(0),
+                message: MidiMessage::ProgramChange {
+                    program: u7::new(4),
+                },
+            }
+        );
+
+        // Event 5: DT1 SysEx at delta 0 (immediately after channel PC)
+        assert_eq!(track[5].delta.as_int(), 0);
+        match track[5].kind {
+            TrackEventKind::SysEx(data) => {
+                assert_ne!(data[0], 0xF0, "SysEx must not have double-0xF0 prefix");
+                assert_eq!(data[0], 0x41);
+                assert_eq!(*data.last().unwrap(), 0xF7);
+                assert_eq!(data, &dt1.as_slice()[1..]);
+            }
+            other => panic!("expected SysEx, got {other:?}"),
+        }
+
+        // Event 6: EndOfTrack after 30 ms cooldown gap => 29 ticks
+        assert_eq!(track[6].delta.as_int(), 29);
+        assert_eq!(track[6].kind, TrackEventKind::Meta(MetaMessage::EndOfTrack));
+
+        // Verify raw wire bytes never contain double 0xF0 SysEx framing
+        assert!(
+            !bytes.windows(2).any(|w| w == [0xF0, 0xF0]),
+            "raw SMF bytes must never contain double-0xF0"
+        );
+    }
+
+    #[test]
+    fn export_paced_smf_respects_custom_bpm_ppqn_and_cooldown() {
+        // 90 BPM => us_per_quarter = 666_667; PPQN = 960; cooldown = 40 ms:
+        // ceil(40_000 * 960 / 666_667) = ceil(57.59997...) = 58 ticks
+        let s1 = OutboundPacket::sysex(0, &[0xF0, 0x41, 0x10, 0xF7], None);
+        let s2 = OutboundPacket::sysex(0, &[0xF0, 0x41, 0x11, 0xF7], None);
+        let bytes = export_paced_smf(&[s1, s2], 90.0, 960, 40);
+
+        let parsed = Smf::parse(&bytes).unwrap();
+        assert_eq!(parsed.header.timing, Timing::Metrical(u15::new(960)));
+        let track = &parsed.tracks[0];
+        assert_eq!(track.len(), 4);
+        assert_eq!(
+            track[0].kind,
+            TrackEventKind::Meta(MetaMessage::Tempo(u24::new(666_667)))
+        );
+        assert_eq!(track[1].delta.as_int(), 0);
+        assert_eq!(track[2].delta.as_int(), 58);
+        assert_eq!(track[3].delta.as_int(), 58);
+        assert_eq!(track[3].kind, TrackEventKind::Meta(MetaMessage::EndOfTrack));
+    }
+}

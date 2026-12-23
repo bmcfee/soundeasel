@@ -11,6 +11,10 @@ fn default_sysex_cooldown_ms() -> u32 {
     DEFAULT_SYSEX_COOLDOWN_MS
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Top-level persisted host state combining device state, pacing configuration,
 /// and MIDI Learn / Context Bank mappings.
 #[derive(Serialize, Deserialize)]
@@ -24,6 +28,8 @@ pub struct HostPersistedState<D: SynthDevice> {
     pub sysex_cooldown_ms: u32,
     #[serde(default)]
     pub midi_learn: MidiMappingTable<D::ParamId>,
+    #[serde(default = "default_true")]
+    pub auto_sync_on_load: bool,
 }
 
 impl<D: SynthDevice> Clone for HostPersistedState<D> {
@@ -32,6 +38,7 @@ impl<D: SynthDevice> Clone for HostPersistedState<D> {
             device_state: self.device_state.clone(),
             sysex_cooldown_ms: self.sysex_cooldown_ms,
             midi_learn: self.midi_learn.clone(),
+            auto_sync_on_load: self.auto_sync_on_load,
         }
     }
 }
@@ -45,6 +52,7 @@ where
             .field("device_state", &self.device_state)
             .field("sysex_cooldown_ms", &self.sysex_cooldown_ms)
             .field("midi_learn", &self.midi_learn)
+            .field("auto_sync_on_load", &self.auto_sync_on_load)
             .finish()
     }
 }
@@ -57,6 +65,7 @@ where
         self.device_state == other.device_state
             && self.sysex_cooldown_ms == other.sysex_cooldown_ms
             && self.midi_learn == other.midi_learn
+            && self.auto_sync_on_load == other.auto_sync_on_load
     }
 }
 
@@ -67,6 +76,7 @@ impl<D: SynthDevice> HostPersistedState<D> {
             device_state,
             sysex_cooldown_ms: device.default_sysex_cooldown_ms(),
             midi_learn: MidiMappingTable::default(),
+            auto_sync_on_load: true,
         }
     }
 
@@ -149,9 +159,17 @@ mod tests {
         let decoded: HostPersistedState<DummyDevice> = serde_json::from_str(&json).unwrap();
         assert_eq!(state, decoded);
         assert_eq!(decoded.sysex_cooldown_ms, 30);
+        assert!(decoded.auto_sync_on_load);
         assert_eq!(
             decoded.midi_learn.find_by_param(&DummyParam::Level),
             Some(MidiBindingKey::channel_cc(0, 74))
         );
+
+        // Legacy JSON missing `auto_sync_on_load` defaults to `true`
+        let legacy_json = r#"{"device_state":{"level":42},"sysex_cooldown_ms":25}"#;
+        let legacy: HostPersistedState<DummyDevice> = serde_json::from_str(legacy_json).unwrap();
+        assert!(legacy.auto_sync_on_load);
+        assert_eq!(legacy.sysex_cooldown_ms, 25);
+        assert_eq!(legacy.device_state.level, 42);
     }
 }

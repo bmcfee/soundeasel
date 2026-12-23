@@ -483,6 +483,7 @@ where
             last_armed: None,
             last_cooldown_ms: cooldown,
             last_bank_enabled: true,
+            last_auto_sync_on_load: default_persisted.auto_sync_on_load,
             to_audio_tx,
             from_audio_rx,
             open_gui_ctx: None,
@@ -536,11 +537,13 @@ where
         self.audio_learn.preallocate(AUDIO_LEARN_PREALLOC_CAP);
         self.audio_queue.set_cooldown_ms(loaded.sysex_cooldown_ms);
         self.audio_queue.clear();
-        // Reset hardware before diff sync so factory-default fields clear stale hardware values
-        self.device
-            .reset_messages(&self.audio_state, &mut self.audio_queue);
-        self.device
-            .sync_diff(&self.audio_state, &mut self.audio_queue);
+        if loaded.auto_sync_on_load {
+            // Reset hardware before diff sync so factory-default fields clear stale hardware values
+            self.device
+                .reset_messages(&self.audio_state, &mut self.audio_queue);
+            self.device
+                .sync_hardware(&self.audio_state, &mut self.audio_queue);
+        }
         self.last_macros = self.params.macro_values();
         self.repaint_notifier.request_repaint();
         true
@@ -1022,6 +1025,7 @@ where
     last_armed: Option<D::ParamId>,
     last_cooldown_ms: u32,
     last_bank_enabled: bool,
+    last_auto_sync_on_load: bool,
     to_audio_tx: rtrb::Producer<UiToAudio<D>>,
     from_audio_rx: rtrb::Consumer<AudioToUi<D>>,
     open_gui_ctx: Option<GuiContext>,
@@ -1065,14 +1069,20 @@ where
         };
         loaded.sanitize();
 
+        let auto_sync = loaded.auto_sync_on_load;
         self.last_cooldown_ms = loaded.sysex_cooldown_ms;
         self.last_bank_enabled = loaded.midi_learn.context_bank_enabled;
+        self.last_auto_sync_on_load = auto_sync;
         self.learn.replace_table(loaded.midi_learn.clone());
         self.persisted = loaded;
-        self.status_text = "Restored project patch & queued hardware sync".to_string();
+        self.status_text = if auto_sync {
+            "Restored project patch & queued hardware sync".to_string()
+        } else {
+            "Restored project patch (Auto-Sync on Load disabled)".to_string()
+        };
 
         // If host called state.load() while active (without calling activate()), push
-        // state, learn table, and paced reset+sync_diff to the audio thread directly!
+        // state, learn table, and (when auto_sync_on_load is true) paced reset+sync_hardware.
         if !already_applied_in_activate {
             self.persist_sync
                 .applied_host_gen
@@ -1093,12 +1103,14 @@ where
                 .to_audio_tx
                 .push(UiToAudio::SyncLearnTable(Box::new(tbl)));
 
-            let mut sync_q = OutboundQueue::new(0);
-            self.device
-                .reset_messages(&self.persisted.device_state, &mut sync_q);
-            self.device
-                .sync_diff(&self.persisted.device_state, &mut sync_q);
-            self.forward_queue_to_audio(&mut sync_q, true);
+            if auto_sync {
+                let mut sync_q = OutboundQueue::new(0);
+                self.device
+                    .reset_messages(&self.persisted.device_state, &mut sync_q);
+                self.device
+                    .sync_hardware(&self.persisted.device_state, &mut sync_q);
+                self.forward_queue_to_audio(&mut sync_q, true);
+            }
         }
     }
 
@@ -1368,8 +1380,14 @@ where
             state_dirty = true;
         }
 
+        // Sync Auto-Sync on Load preference so project state persists it immediately
+        if self.persisted.auto_sync_on_load != self.last_auto_sync_on_load {
+            self.last_auto_sync_on_load = self.persisted.auto_sync_on_load;
+            state_dirty = true;
+        }
+
         // Sync full state snapshot & mirror exact soft-takeover unlatches to the audio thread
-        if had_cmds || had_toolbar_out {
+        if had_cmds || had_toolbar_out || unlatched_all {
             let _ = self.to_audio_tx.push(UiToAudio::SyncState(Box::new(
                 self.persisted.device_state.clone(),
             )));
@@ -1685,6 +1703,30 @@ mod tests {
         let status3 = plugin.process_rt_step(1440, &mut io3);
         assert_eq!(io3.emitted.len(), 1);
         assert_eq!(status3, ProcessStatus::Normal);
+    }
+
+    #[test]
+    fn state_json_restore_respects_auto_sync_on_load_false() {
+        let mut plugin = MidiHostClap::<TestDevice, DummyUi>::default();
+        plugin.sample_rate_hz = 48_000.0;
+
+        let mut persisted =
+            HostPersistedState::for_device(&TestDevice, TestState { vals: [10, 20, 0, 0] });
+        persisted.auto_sync_on_load = false;
+        let json = serde_json::to_string(&persisted).unwrap();
+        plugin.params.state_json.set(json);
+
+        assert!(plugin.restore_state_from_params_if_needed());
+        assert_eq!(plugin.audio_state.vals, [10, 20, 0, 0]);
+        assert!(
+            plugin.audio_queue.is_empty(),
+            "auto_sync_on_load=false must not enqueue hardware sync packets on project load"
+        );
+
+        let mut io = TestEventIo::new(Vec::new());
+        let status = plugin.process_rt_step(512, &mut io);
+        assert!(io.emitted.is_empty());
+        assert_eq!(status, ProcessStatus::Normal);
     }
 
     #[test]

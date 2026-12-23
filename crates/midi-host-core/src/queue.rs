@@ -108,13 +108,21 @@ impl OutboundQueue {
 
     /// Enqueues a SysEx packet with a minimum post-send recovery delay in milliseconds
     /// (e.g. `50 ms` after Roland GS Reset).
-    pub fn push_sysex_with_min_cooldown(&mut self, packet: OutboundPacket, min_post_cooldown_ms: u32) {
+    pub fn push_sysex_with_min_cooldown(
+        &mut self,
+        mut packet: OutboundPacket,
+        min_post_cooldown_ms: u32,
+    ) {
+        let min_us = min_post_cooldown_ms.saturating_mul(1_000);
+        if packet.post_delay_us < min_us {
+            packet.post_delay_us = min_us;
+        }
         self.push_internal(packet, false, min_post_cooldown_ms);
     }
 
     fn push_internal(
         &mut self,
-        packet: OutboundPacket,
+        mut packet: OutboundPacket,
         order_after_sysex: bool,
         min_post_cooldown_ms: u32,
     ) {
@@ -131,6 +139,11 @@ impl OutboundQueue {
             return;
         }
 
+        let eff_min_ms = min_post_cooldown_ms.max(packet.post_delay_us.div_ceil(1_000));
+        if eff_min_ms > 0 {
+            packet.post_delay_us = packet.post_delay_us.max(eff_min_ms.saturating_mul(1_000));
+        }
+
         if let Some(key) = packet.coalesce_key {
             // Search backwards from tail and stop at any ordering barrier (`coalesce_key == None`)
             // so coalescing never jumps backwards across GS Reset, EFX Type, or effect macros.
@@ -139,9 +152,13 @@ impl OutboundQueue {
                     break;
                 }
                 if queued.packet.coalesce_key == Some(key) {
+                    let merged_min = queued.min_post_cooldown_ms.max(eff_min_ms);
+                    packet.post_delay_us = packet
+                        .post_delay_us
+                        .max(queued.packet.post_delay_us)
+                        .max(merged_min.saturating_mul(1_000));
                     queued.packet = packet;
-                    queued.min_post_cooldown_ms =
-                        queued.min_post_cooldown_ms.max(min_post_cooldown_ms);
+                    queued.min_post_cooldown_ms = merged_min;
                     return;
                 }
             }
@@ -149,7 +166,7 @@ impl OutboundQueue {
         self.sysex_pushed_seq += 1;
         self.sysex_queue.push_back(QueuedSysEx {
             packet,
-            min_post_cooldown_ms,
+            min_post_cooldown_ms: eff_min_ms,
         });
     }
 
@@ -351,6 +368,34 @@ impl OutboundQueue {
     pub fn drain_all_sysex(&mut self) -> impl Iterator<Item = OutboundPacket> + '_ {
         self.sysex_emitted_seq = self.sysex_pushed_seq;
         self.sysex_queue.drain(..).map(|q| q.packet)
+    }
+
+    /// Drains all queued packets (channel MIDI and SysEx) in exact barrier-ordered
+    /// transmission order, preserving each packet's `post_delay_us`.
+    ///
+    /// Used by paced Standard MIDI File (`.mid`) setup-bar export.
+    pub fn drain_all_ordered(&mut self) -> Vec<OutboundPacket> {
+        let mut out = Vec::with_capacity(self.channel_fifo.len() + self.sysex_queue.len());
+        while let Some(pkt) = self.pop_ready_channel() {
+            out.push(pkt);
+        }
+        while let Some(q) = self.sysex_queue.pop_front() {
+            self.sysex_emitted_seq += 1;
+            let mut pkt = q.packet;
+            if q.min_post_cooldown_ms > 0 {
+                let effective_ms = q.min_post_cooldown_ms.max(self.cooldown_ms);
+                pkt.post_delay_us = pkt.post_delay_us.max(effective_ms.saturating_mul(1_000));
+            }
+            out.push(pkt);
+            while let Some(ch_pkt) = self.pop_ready_channel() {
+                out.push(ch_pkt);
+            }
+        }
+        while let Some(q) = self.channel_fifo.pop_front() {
+            out.push(q.packet);
+        }
+        self.cooldown_remaining_us = 0;
+        out
     }
 
     /// Number of queued channel MIDI packets.

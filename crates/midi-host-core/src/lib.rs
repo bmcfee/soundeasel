@@ -9,9 +9,10 @@ pub mod learn;
 pub mod packet;
 pub mod persist;
 pub mod queue;
+pub mod smf;
 pub mod syx;
 
-pub use device::SynthDevice;
+pub use device::{SyncScope, SynthDevice};
 pub use learn::{
     BindingBadge, MidiAction, MidiBindingEntry, MidiBindingKey, MidiLearnEngine, MidiMappingTable,
     TakeoverState, DEFAULT_CONTEXT_BANK_CCS, SOFT_TAKEOVER_TOLERANCE_STEPS,
@@ -19,4 +20,5 @@ pub use learn::{
 pub use packet::{OutboundPacket, MAX_PACKET_LEN};
 pub use persist::HostPersistedState;
 pub use queue::{OutboundQueue, DEFAULT_SYSEX_COOLDOWN_MS};
+pub use smf::{export_device_setup_smf, export_paced_smf, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN};
 pub use syx::{drain_syx_bytes, export_device_sync_syx};

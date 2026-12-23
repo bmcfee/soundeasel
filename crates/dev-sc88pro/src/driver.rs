@@ -1,6 +1,6 @@
 //! [`SynthDevice`] implementation for the Roland SC-88Pro.
 
-use midi_host_core::{OutboundQueue, SynthDevice};
+use midi_host_core::{OutboundQueue, SyncScope, SynthDevice};
 use serde::{Deserialize, Serialize};
 
 use crate::data::{catalog, ToneMap};
@@ -550,6 +550,105 @@ impl Sc88Pro {
             coalesce,
         ));
     }
+    fn emit_part_diff(
+        from: &Sc88ProState,
+        to: &Sc88ProState,
+        part_idx: u8,
+        force_tone: bool,
+        force_efx_toggle: bool,
+        out: &mut OutboundQueue,
+    ) {
+        let p = &to.parts[usize::from(part_idx)];
+        let fp = &from.parts[usize::from(part_idx)];
+        let mid = part_patch_addr_mid(part_idx);
+        let ctrl = part_ctrl_addr_mid(part_idx);
+        let ext = part_ext_addr_mid(part_idx);
+
+        Self::emit_dt1_if_diff(to, [0x40, mid, 0x02], p.midi_channel, fp.midi_channel, out);
+        let rhythm_changed = p.rhythm_map != fp.rhythm_map;
+        if rhythm_changed {
+            Self::emit_dt1_always(to, [0x40, mid, 0x15], p.rhythm_map, false, out);
+        }
+
+        // Use GS DT1 Tone Map (40 4x 00) + 2-byte Tone Number (40 1x 00) so tone selection:
+        // - stays strictly ordered after GS Reset, Rx Channel, and Rhythm Map SysEx
+        // - works for OFF / co-channel layered parts without clobbering other parts
+        // - is preserved inside exported .syx and .mid dumps
+        if force_tone
+            || rhythm_changed
+            || p.map != fp.map
+            || p.bank_msb != fp.bank_msb
+            || p.program != fp.program
+        {
+            if force_tone || p.map != fp.map {
+                Self::emit_dt1_always(to, [0x40, ext, 0x00], p.map.bank_lsb(), true, out);
+            }
+            out.push(encode_gs_dt1(
+                to.port,
+                to.device_id,
+                [0x40, mid, 0x00],
+                &[p.bank_msb, p.program],
+                true,
+            ));
+        }
+
+        Self::emit_dt1_if_diff(to, [0x40, mid, 0x16], p.key_shift, fp.key_shift, out);
+        Self::emit_dt1_if_diff(
+            to,
+            [0x40, ctrl, 0x10],
+            p.pitch_bend_range,
+            fp.pitch_bend_range,
+            out,
+        );
+        if p.fine_tune != fp.fine_tune {
+            out.push(encode_gs_dt1(
+                to.port,
+                to.device_id,
+                [0x40, mid, 0x2A],
+                &[p.fine_tune, 0x00],
+                true,
+            ));
+        }
+        if p.midi_channel < 16 {
+            if p.portamento_on != fp.portamento_on {
+                out.push_ordered(encode_cc(
+                    to.port,
+                    p.midi_channel,
+                    65,
+                    if p.portamento_on { 127 } else { 0 },
+                ));
+            }
+            if p.portamento_time != fp.portamento_time {
+                out.push_ordered(encode_cc(to.port, p.midi_channel, 5, p.portamento_time));
+            }
+        }
+        let to_eff_level = Self::effective_part_level(to, part_idx);
+        let from_eff_level = Self::effective_part_level(from, part_idx);
+        Self::emit_dt1_if_diff(to, [0x40, mid, 0x19], to_eff_level, from_eff_level, out);
+        Self::emit_dt1_if_diff(to, [0x40, mid, 0x1C], p.pan, fp.pan, out);
+        Self::emit_dt1_if_diff(to, [0x40, mid, 0x21], p.chorus_send, fp.chorus_send, out);
+        Self::emit_dt1_if_diff(to, [0x40, mid, 0x22], p.reverb_send, fp.reverb_send, out);
+        Self::emit_dt1_if_diff(to, [0x40, mid, 0x2C], p.delay_send, fp.delay_send, out);
+        Self::emit_dt1_if_diff(to, [0x40, mid, 0x30], p.vibrato_rate, fp.vibrato_rate, out);
+        Self::emit_dt1_if_diff(to, [0x40, mid, 0x31], p.vibrato_depth, fp.vibrato_depth, out);
+        Self::emit_dt1_if_diff(to, [0x40, mid, 0x32], p.cutoff, fp.cutoff, out);
+        Self::emit_dt1_if_diff(to, [0x40, mid, 0x33], p.resonance, fp.resonance, out);
+        Self::emit_dt1_if_diff(to, [0x40, mid, 0x34], p.attack, fp.attack, out);
+        Self::emit_dt1_if_diff(to, [0x40, mid, 0x35], p.decay, fp.decay, out);
+        Self::emit_dt1_if_diff(to, [0x40, mid, 0x36], p.release, fp.release, out);
+        Self::emit_dt1_if_diff(to, [0x40, mid, 0x37], p.vibrato_delay, fp.vibrato_delay, out);
+        Self::emit_dt1_if_diff(
+            to,
+            [0x40, ext, 0x20],
+            u8::from(p.eq_enabled),
+            u8::from(fp.eq_enabled),
+            out,
+        );
+        Self::emit_dt1_if_diff(to, [0x40, ext, 0x21], p.output_assign, fp.output_assign, out);
+        if force_efx_toggle || p.efx_enabled != fp.efx_enabled {
+            Self::emit_dt1_always(to, [0x40, ext, 0x22], u8::from(p.efx_enabled), true, out);
+        }
+    }
 }
 
 impl SynthDevice for Sc88Pro {
@@ -871,91 +970,95 @@ impl SynthDevice for Sc88Pro {
     }
 
     fn sync_diff(&self, state: &Self::State, out: &mut OutboundQueue) {
-        let def = Sc88ProState::default();
+        self.diff_states(&Sc88ProState::default(), state, out);
+    }
 
+    fn diff_states(&self, from: &Self::State, to: &Self::State, out: &mut OutboundQueue) {
         // 1. Global Reverb (if macro changed, emit all sub-params after barrier so macro defaults don't linger)
-        let rev_macro_changed = state.reverb.r#macro != def.reverb.r#macro;
+        let rev_macro_changed = to.reverb.r#macro != from.reverb.r#macro;
         if rev_macro_changed {
-            Self::emit_dt1_always(state, [0x40, 0x01, 0x30], state.reverb.r#macro, false, out);
+            Self::emit_dt1_always(to, [0x40, 0x01, 0x30], to.reverb.r#macro, false, out);
         }
-        for (addr, val, dval) in [
-            ([0x40, 0x01, 0x31], state.reverb.character, def.reverb.character),
-            ([0x40, 0x01, 0x32], state.reverb.pre_lpf, def.reverb.pre_lpf),
-            ([0x40, 0x01, 0x33], state.reverb.level, def.reverb.level),
-            ([0x40, 0x01, 0x34], state.reverb.time, def.reverb.time),
-            ([0x40, 0x01, 0x35], state.reverb.delay_feedback, def.reverb.delay_feedback),
-            ([0x40, 0x01, 0x37], state.reverb.predelay_time, def.reverb.predelay_time),
+        for (addr, val, fval) in [
+            ([0x40, 0x01, 0x31], to.reverb.character, from.reverb.character),
+            ([0x40, 0x01, 0x32], to.reverb.pre_lpf, from.reverb.pre_lpf),
+            ([0x40, 0x01, 0x33], to.reverb.level, from.reverb.level),
+            ([0x40, 0x01, 0x34], to.reverb.time, from.reverb.time),
+            ([0x40, 0x01, 0x35], to.reverb.delay_feedback, from.reverb.delay_feedback),
+            ([0x40, 0x01, 0x37], to.reverb.predelay_time, from.reverb.predelay_time),
         ] {
-            if rev_macro_changed || val != dval {
-                Self::emit_dt1_always(state, addr, val, true, out);
+            if rev_macro_changed || val != fval {
+                Self::emit_dt1_always(to, addr, val, true, out);
             }
         }
 
         // 2. Global Chorus (if macro changed, emit all sub-params after barrier)
-        let cho_macro_changed = state.chorus.r#macro != def.chorus.r#macro;
+        let cho_macro_changed = to.chorus.r#macro != from.chorus.r#macro;
         if cho_macro_changed {
-            Self::emit_dt1_always(state, [0x40, 0x01, 0x38], state.chorus.r#macro, false, out);
+            Self::emit_dt1_always(to, [0x40, 0x01, 0x38], to.chorus.r#macro, false, out);
         }
-        for (addr, val, dval) in [
-            ([0x40, 0x01, 0x39], state.chorus.pre_lpf, def.chorus.pre_lpf),
-            ([0x40, 0x01, 0x3A], state.chorus.level, def.chorus.level),
-            ([0x40, 0x01, 0x3B], state.chorus.feedback, def.chorus.feedback),
-            ([0x40, 0x01, 0x3C], state.chorus.delay, def.chorus.delay),
-            ([0x40, 0x01, 0x3D], state.chorus.rate, def.chorus.rate),
-            ([0x40, 0x01, 0x3E], state.chorus.depth, def.chorus.depth),
-            ([0x40, 0x01, 0x3F], state.chorus.send_to_reverb, def.chorus.send_to_reverb),
-            ([0x40, 0x01, 0x40], state.chorus.send_to_delay, def.chorus.send_to_delay),
+        for (addr, val, fval) in [
+            ([0x40, 0x01, 0x39], to.chorus.pre_lpf, from.chorus.pre_lpf),
+            ([0x40, 0x01, 0x3A], to.chorus.level, from.chorus.level),
+            ([0x40, 0x01, 0x3B], to.chorus.feedback, from.chorus.feedback),
+            ([0x40, 0x01, 0x3C], to.chorus.delay, from.chorus.delay),
+            ([0x40, 0x01, 0x3D], to.chorus.rate, from.chorus.rate),
+            ([0x40, 0x01, 0x3E], to.chorus.depth, from.chorus.depth),
+            ([0x40, 0x01, 0x3F], to.chorus.send_to_reverb, from.chorus.send_to_reverb),
+            ([0x40, 0x01, 0x40], to.chorus.send_to_delay, from.chorus.send_to_delay),
         ] {
-            if cho_macro_changed || val != dval {
-                Self::emit_dt1_always(state, addr, val, true, out);
+            if cho_macro_changed || val != fval {
+                Self::emit_dt1_always(to, addr, val, true, out);
             }
         }
 
         // 3. Global Delay (if macro changed, emit all sub-params after barrier)
-        let dly_macro_changed = state.delay.r#macro != def.delay.r#macro;
+        let dly_macro_changed = to.delay.r#macro != from.delay.r#macro;
         if dly_macro_changed {
-            Self::emit_dt1_always(state, [0x40, 0x01, 0x50], state.delay.r#macro, false, out);
+            Self::emit_dt1_always(to, [0x40, 0x01, 0x50], to.delay.r#macro, false, out);
         }
-        for (addr, val, dval) in [
-            ([0x40, 0x01, 0x51], state.delay.pre_lpf, def.delay.pre_lpf),
-            ([0x40, 0x01, 0x52], state.delay.time_center, def.delay.time_center),
-            ([0x40, 0x01, 0x53], state.delay.time_ratio_left, def.delay.time_ratio_left),
-            ([0x40, 0x01, 0x54], state.delay.time_ratio_right, def.delay.time_ratio_right),
-            ([0x40, 0x01, 0x55], state.delay.level_center, def.delay.level_center),
-            ([0x40, 0x01, 0x56], state.delay.level_left, def.delay.level_left),
-            ([0x40, 0x01, 0x57], state.delay.level_right, def.delay.level_right),
-            ([0x40, 0x01, 0x58], state.delay.level, def.delay.level),
-            ([0x40, 0x01, 0x59], state.delay.feedback, def.delay.feedback),
-            ([0x40, 0x01, 0x5A], state.delay.send_to_reverb, def.delay.send_to_reverb),
+        for (addr, val, fval) in [
+            ([0x40, 0x01, 0x51], to.delay.pre_lpf, from.delay.pre_lpf),
+            ([0x40, 0x01, 0x52], to.delay.time_center, from.delay.time_center),
+            ([0x40, 0x01, 0x53], to.delay.time_ratio_left, from.delay.time_ratio_left),
+            ([0x40, 0x01, 0x54], to.delay.time_ratio_right, from.delay.time_ratio_right),
+            ([0x40, 0x01, 0x55], to.delay.level_center, from.delay.level_center),
+            ([0x40, 0x01, 0x56], to.delay.level_left, from.delay.level_left),
+            ([0x40, 0x01, 0x57], to.delay.level_right, from.delay.level_right),
+            ([0x40, 0x01, 0x58], to.delay.level, from.delay.level),
+            ([0x40, 0x01, 0x59], to.delay.feedback, from.delay.feedback),
+            ([0x40, 0x01, 0x5A], to.delay.send_to_reverb, from.delay.send_to_reverb),
         ] {
-            if dly_macro_changed || val != dval {
-                Self::emit_dt1_always(state, addr, val, true, out);
+            if dly_macro_changed || val != fval {
+                Self::emit_dt1_always(to, addr, val, true, out);
             }
         }
 
         // 4. Global 2-band EQ
-        Self::emit_dt1_if_diff(state, [0x40, 0x02, 0x00], state.eq.low_freq, def.eq.low_freq, out);
-        Self::emit_dt1_if_diff(state, [0x40, 0x02, 0x01], state.eq.low_gain, def.eq.low_gain, out);
-        Self::emit_dt1_if_diff(state, [0x40, 0x02, 0x02], state.eq.high_freq, def.eq.high_freq, out);
-        Self::emit_dt1_if_diff(state, [0x40, 0x02, 0x03], state.eq.high_gain, def.eq.high_gain, out);
+        Self::emit_dt1_if_diff(to, [0x40, 0x02, 0x00], to.eq.low_freq, from.eq.low_freq, out);
+        Self::emit_dt1_if_diff(to, [0x40, 0x02, 0x01], to.eq.low_gain, from.eq.low_gain, out);
+        Self::emit_dt1_if_diff(to, [0x40, 0x02, 0x02], to.eq.high_freq, from.eq.high_freq, out);
+        Self::emit_dt1_if_diff(to, [0x40, 0x02, 0x03], to.eq.high_gain, from.eq.high_gain, out);
 
         // 5. Insertion Effect (EFX Type barrier first because hardware initializes params on type change)
-        if state.efx.type_msb != def.efx.type_msb || state.efx.type_lsb != def.efx.type_lsb {
+        let efx_type_changed =
+            to.efx.type_msb != from.efx.type_msb || to.efx.type_lsb != from.efx.type_lsb;
+        if efx_type_changed {
             out.push(encode_gs_dt1(
-                state.port,
-                state.device_id,
+                to.port,
+                to.device_id,
                 [0x40, 0x03, 0x00],
-                &[state.efx.type_msb, state.efx.type_lsb],
+                &[to.efx.type_msb, to.efx.type_lsb],
                 false,
             ));
-            if let Some(algo) = catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb) {
+            if let Some(algo) = catalog().find_efx_by_type(to.efx.type_msb, to.efx.type_lsb) {
                 for param in &algo.parameters {
                     if (1..=20).contains(&param.param_index) {
-                        let val = state.efx.params[usize::from(param.param_index - 1)];
+                        let val = to.efx.params[usize::from(param.param_index - 1)];
                         if val != param.default {
                             out.push(encode_gs_dt1(
-                                state.port,
-                                state.device_id,
+                                to.port,
+                                to.device_id,
                                 [0x40, 0x03, param.roland_address_lsb],
                                 &[val],
                                 true,
@@ -964,99 +1067,107 @@ impl SynthDevice for Sc88Pro {
                     }
                 }
             }
+        } else if let Some(algo) = catalog().find_efx_by_type(to.efx.type_msb, to.efx.type_lsb) {
+            for param in &algo.parameters {
+                if (1..=20).contains(&param.param_index) {
+                    let idx = usize::from(param.param_index - 1);
+                    let val = to.efx.params[idx];
+                    if val != from.efx.params[idx] {
+                        out.push(encode_gs_dt1(
+                            to.port,
+                            to.device_id,
+                            [0x40, 0x03, param.roland_address_lsb],
+                            &[val],
+                            true,
+                        ));
+                    }
+                }
+            }
         }
-        Self::emit_dt1_if_diff(state, [0x40, 0x03, 0x17], state.efx.send_to_reverb, def.efx.send_to_reverb, out);
-        Self::emit_dt1_if_diff(state, [0x40, 0x03, 0x18], state.efx.send_to_chorus, def.efx.send_to_chorus, out);
-        Self::emit_dt1_if_diff(state, [0x40, 0x03, 0x19], state.efx.send_to_delay, def.efx.send_to_delay, out);
-        Self::emit_dt1_if_diff(state, [0x40, 0x03, 0x1B], state.efx.control_source_1, def.efx.control_source_1, out);
-        Self::emit_dt1_if_diff(state, [0x40, 0x03, 0x1C], state.efx.control_depth_1, def.efx.control_depth_1, out);
-        Self::emit_dt1_if_diff(state, [0x40, 0x03, 0x1D], state.efx.control_source_2, def.efx.control_source_2, out);
-        Self::emit_dt1_if_diff(state, [0x40, 0x03, 0x1E], state.efx.control_depth_2, def.efx.control_depth_2, out);
+        Self::emit_dt1_if_diff(to, [0x40, 0x03, 0x17], to.efx.send_to_reverb, from.efx.send_to_reverb, out);
+        Self::emit_dt1_if_diff(to, [0x40, 0x03, 0x18], to.efx.send_to_chorus, from.efx.send_to_chorus, out);
+        Self::emit_dt1_if_diff(to, [0x40, 0x03, 0x19], to.efx.send_to_delay, from.efx.send_to_delay, out);
+        Self::emit_dt1_if_diff(to, [0x40, 0x03, 0x1B], to.efx.control_source_1, from.efx.control_source_1, out);
+        Self::emit_dt1_if_diff(to, [0x40, 0x03, 0x1C], to.efx.control_depth_1, from.efx.control_depth_1, out);
+        Self::emit_dt1_if_diff(to, [0x40, 0x03, 0x1D], to.efx.control_source_2, from.efx.control_source_2, out);
+        Self::emit_dt1_if_diff(to, [0x40, 0x03, 0x1E], to.efx.control_depth_2, from.efx.control_depth_2, out);
         Self::emit_dt1_if_diff(
-            state,
+            to,
             [0x40, 0x03, 0x1F],
-            u8::from(state.efx.send_eq_switch),
-            u8::from(def.efx.send_eq_switch),
+            u8::from(to.efx.send_eq_switch),
+            u8::from(from.efx.send_eq_switch),
             out,
         );
 
         // 6. Per-part diffs across all 16 parts
         for part_idx in 0u8..16u8 {
-            let p = &state.parts[usize::from(part_idx)];
-            let dp = &def.parts[usize::from(part_idx)];
-            let mid = part_patch_addr_mid(part_idx);
-            let ctrl = part_ctrl_addr_mid(part_idx);
-            let ext = part_ext_addr_mid(part_idx);
+            Self::emit_part_diff(from, to, part_idx, false, false, out);
+        }
+    }
 
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x02], p.midi_channel, dp.midi_channel, out);
-            if p.rhythm_map != dp.rhythm_map {
-                Self::emit_dt1_always(state, [0x40, mid, 0x15], p.rhythm_map, false, out);
+    fn sync_scope(&self, state: &Self::State, scope: SyncScope, out: &mut OutboundQueue) {
+        match scope {
+            SyncScope::Full => self.sync_hardware(state, out),
+            SyncScope::ActivePart => {
+                let def = Sc88ProState::default();
+                let part_idx = state.selected_part.min(15);
+                Self::emit_part_diff(&def, state, part_idx, true, true, out);
             }
-
-            // Use GS DT1 Tone Map (40 4x 00) + 2-byte Tone Number (40 1x 00) so tone selection:
-            // - stays strictly ordered after GS Reset, Rx Channel, and Rhythm Map SysEx
-            // - works for OFF / co-channel layered parts without clobbering other parts
-            // - is preserved inside exported .syx dumps
-            if p.map != dp.map || p.bank_msb != dp.bank_msb || p.program != dp.program {
-                if p.map != dp.map {
-                    Self::emit_dt1_always(state, [0x40, ext, 0x00], p.map.bank_lsb(), true, out);
-                }
+            SyncScope::EfxOnly => {
+                // Active EFX Type barrier first so hardware initializes algorithm params cleanly
                 out.push(encode_gs_dt1(
                     state.port,
                     state.device_id,
-                    [0x40, mid, 0x00],
-                    &[p.bank_msb, p.program],
-                    true,
+                    [0x40, 0x03, 0x00],
+                    &[state.efx.type_msb, state.efx.type_lsb],
+                    false,
                 ));
-            }
-
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x16], p.key_shift, dp.key_shift, out);
-            Self::emit_dt1_if_diff(
-                state,
-                [0x40, ctrl, 0x10],
-                p.pitch_bend_range,
-                dp.pitch_bend_range,
-                out,
-            );
-            if p.fine_tune != dp.fine_tune {
-                out.push(encode_gs_dt1(
-                    state.port,
-                    state.device_id,
-                    [0x40, mid, 0x2A],
-                    &[p.fine_tune, 0x00],
+                if let Some(algo) =
+                    catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)
+                {
+                    for param in &algo.parameters {
+                        if (1..=20).contains(&param.param_index) {
+                            let val = state.efx.params[usize::from(param.param_index - 1)];
+                            if val != param.default {
+                                out.push(encode_gs_dt1(
+                                    state.port,
+                                    state.device_id,
+                                    [0x40, 0x03, param.roland_address_lsb],
+                                    &[val],
+                                    true,
+                                ));
+                            }
+                        }
+                    }
+                }
+                // EFX Sends, Control Source/Depth 1-2, and Send EQ Switch
+                Self::emit_dt1_always(state, [0x40, 0x03, 0x17], state.efx.send_to_reverb, true, out);
+                Self::emit_dt1_always(state, [0x40, 0x03, 0x18], state.efx.send_to_chorus, true, out);
+                Self::emit_dt1_always(state, [0x40, 0x03, 0x19], state.efx.send_to_delay, true, out);
+                Self::emit_dt1_always(state, [0x40, 0x03, 0x1B], state.efx.control_source_1, true, out);
+                Self::emit_dt1_always(state, [0x40, 0x03, 0x1C], state.efx.control_depth_1, true, out);
+                Self::emit_dt1_always(state, [0x40, 0x03, 0x1D], state.efx.control_source_2, true, out);
+                Self::emit_dt1_always(state, [0x40, 0x03, 0x1E], state.efx.control_depth_2, true, out);
+                Self::emit_dt1_always(
+                    state,
+                    [0x40, 0x03, 0x1F],
+                    u8::from(state.efx.send_eq_switch),
                     true,
-                ));
-            }
-            if p.midi_channel < 16 {
-                if p.portamento_on != dp.portamento_on {
-                    out.push_ordered(encode_cc(
-                        state.port,
-                        p.midi_channel,
-                        65,
-                        if p.portamento_on { 127 } else { 0 },
-                    ));
+                    out,
+                );
+                // Per-part EFX routing toggles across all 16 parts
+                for part_idx in 0u8..16u8 {
+                    let ext = part_ext_addr_mid(part_idx);
+                    Self::emit_dt1_always(
+                        state,
+                        [0x40, ext, 0x22],
+                        u8::from(state.parts[usize::from(part_idx)].efx_enabled),
+                        true,
+                        out,
+                    );
                 }
-                if p.portamento_time != dp.portamento_time {
-                    out.push_ordered(encode_cc(state.port, p.midi_channel, 5, p.portamento_time));
-                }
             }
-            let eff_level = Self::effective_part_level(state, part_idx);
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x19], eff_level, dp.level, out);
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x1C], p.pan, dp.pan, out);
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x21], p.chorus_send, dp.chorus_send, out);
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x22], p.reverb_send, dp.reverb_send, out);
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x2C], p.delay_send, dp.delay_send, out);
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x30], p.vibrato_rate, dp.vibrato_rate, out);
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x31], p.vibrato_depth, dp.vibrato_depth, out);
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x32], p.cutoff, dp.cutoff, out);
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x33], p.resonance, dp.resonance, out);
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x34], p.attack, dp.attack, out);
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x35], p.decay, dp.decay, out);
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x36], p.release, dp.release, out);
-            Self::emit_dt1_if_diff(state, [0x40, mid, 0x37], p.vibrato_delay, dp.vibrato_delay, out);
-            Self::emit_dt1_if_diff(state, [0x40, ext, 0x20], u8::from(p.eq_enabled), u8::from(dp.eq_enabled), out);
-            Self::emit_dt1_if_diff(state, [0x40, ext, 0x21], p.output_assign, dp.output_assign, out);
-            Self::emit_dt1_if_diff(state, [0x40, ext, 0x22], u8::from(p.efx_enabled), u8::from(dp.efx_enabled), out);
+            SyncScope::DeviceSpecific(_) => {}
         }
     }
 }
@@ -1501,5 +1612,163 @@ mod tests {
         let p_tm = q.pop_ready().unwrap();
         assert_eq!(p_on.as_slice(), &[0xB0, 65, 127]);
         assert_eq!(p_tm.as_slice(), &[0xB0, 5, 42]);
+    }
+
+    #[test]
+    fn diff_states_emits_only_changed_global_efx_and_part_messages() {
+        let dev = Sc88Pro::new();
+        let mut from = Sc88ProState::default();
+        let mut discard = OutboundQueue::default();
+
+        // Establish a non-default baseline (`from`) with Distortion EFX + Part 0 & Part 1 tweaks
+        dev.apply_edit(
+            &mut from,
+            Sc88ProCmd::SetEfxType {
+                type_msb: 0x01,
+                type_lsb: 0x11,
+            },
+            &mut discard,
+        );
+        dev.apply_edit(
+            &mut from,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::PartCutoff(0),
+                value: 80,
+            },
+            &mut discard,
+        );
+        dev.apply_edit(
+            &mut from,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::ReverbLevel,
+                value: 90,
+            },
+            &mut discard,
+        );
+
+        // Identical states must emit zero packets
+        let mut q = OutboundQueue::default();
+        dev.diff_states(&from, &from, &mut q);
+        assert!(q.is_empty());
+
+        // Mutate only 3 things in `to`: ReverbTime, EFX param 1 (same algo), and Part 1 Pan
+        let mut to = from.clone();
+        to.reverb.time = 100;
+        to.efx.params[0] = to.efx.params[0].wrapping_add(5) & 0x7F;
+        to.parts[1].pan = 0x20;
+
+        dev.diff_states(&from, &to, &mut q);
+        let pkts = drain_all_packets(&mut q);
+        let addrs: Vec<[u8; 3]> = pkts
+            .iter()
+            .filter(|p| p.is_sysex)
+            .map(|p| [p.as_slice()[5], p.as_slice()[6], p.as_slice()[7]])
+            .collect();
+        assert_eq!(
+            addrs,
+            vec![
+                [0x40, 0x01, 0x34], // ReverbTime
+                [0x40, 0x03, 0x03], // EFX Param 1 (no EFX Type resend!)
+                [0x40, 0x12, 0x1C], // Part 2 (idx 1) Pan
+            ]
+        );
+    }
+
+    #[test]
+    fn sync_scope_active_part_and_efx_only_are_strictly_scoped() {
+        let dev = Sc88Pro::new();
+        let mut state = Sc88ProState::default();
+        let mut discard = OutboundQueue::default();
+
+        // Modify Global Reverb, EFX (Distortion + control source/depth), Part 0, and Part 2
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::ReverbLevel,
+                value: 110,
+            },
+            &mut discard,
+        );
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetEfxType {
+                type_msb: 0x01,
+                type_lsb: 0x11,
+            },
+            &mut discard,
+        );
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::EfxControlSource1,
+                value: 1,
+            },
+            &mut discard,
+        );
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::EfxControlDepth1,
+                value: 100,
+            },
+            &mut discard,
+        );
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::PartCutoff(0),
+                value: 95,
+            },
+            &mut discard,
+        );
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::PartCutoff(2),
+                value: 40,
+            },
+            &mut discard,
+        );
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetPartEfxEnabled {
+                part: 2,
+                enabled: true,
+            },
+            &mut discard,
+        );
+        state.selected_part = 2;
+
+        // 1. ActivePart scope: ONLY Part 2 (mid 0x13, ext 0x43) — no Global, no EFX Type, no Part 0!
+        let mut q_part = OutboundQueue::default();
+        dev.sync_scope(&state, SyncScope::ActivePart, &mut q_part);
+        let part_pkts = drain_all_packets(&mut q_part);
+        let part_addrs: Vec<[u8; 3]> = part_pkts
+            .iter()
+            .map(|p| [p.as_slice()[5], p.as_slice()[6], p.as_slice()[7]])
+            .collect();
+        assert!(part_addrs.contains(&[0x40, 0x43, 0x00])); // Part 2 Tone Map
+        assert!(part_addrs.contains(&[0x40, 0x13, 0x00])); // Part 2 Bank/PC
+        assert!(part_addrs.contains(&[0x40, 0x13, 0x32])); // Part 2 Cutoff
+        assert!(part_addrs.contains(&[0x40, 0x43, 0x22])); // Part 2 EFX toggle
+        assert!(part_addrs.iter().all(|a| a[1] == 0x13 || a[1] == 0x23 || a[1] == 0x43));
+
+        // 2. EfxOnly scope: ONLY EFX (40 03 xx) + per-part EFX toggles (40 4x 22)
+        let mut q_efx = OutboundQueue::default();
+        dev.sync_scope(&state, SyncScope::EfxOnly, &mut q_efx);
+        let efx_pkts = drain_all_packets(&mut q_efx);
+        let efx_addrs: Vec<[u8; 3]> = efx_pkts
+            .iter()
+            .map(|p| [p.as_slice()[5], p.as_slice()[6], p.as_slice()[7]])
+            .collect();
+        assert_eq!(efx_addrs[0], [0x40, 0x03, 0x00]); // EFX Type barrier first
+        assert!(efx_addrs.contains(&[0x40, 0x03, 0x1B])); // EFX Control Source 1
+        assert!(efx_addrs.contains(&[0x40, 0x03, 0x1C])); // EFX Control Depth 1
+        assert!(efx_addrs.contains(&[0x40, 0x03, 0x1D])); // EFX Control Source 2
+        assert!(efx_addrs.contains(&[0x40, 0x03, 0x1E])); // EFX Control Depth 2
+        assert!(efx_addrs.contains(&[0x40, 0x43, 0x22])); // Part 2 EFX routing toggle
+        assert!(efx_addrs
+            .iter()
+            .all(|a| a[1] == 0x03 || ((0x40..=0x4F).contains(&a[1]) && a[2] == 0x22)));
     }
 }

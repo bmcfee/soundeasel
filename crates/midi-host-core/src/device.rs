@@ -4,9 +4,22 @@ use std::fmt::Debug;
 use std::hash::Hash;
 
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{OutboundQueue, DEFAULT_SYSEX_COOLDOWN_MS};
+
+/// Granular scope for on-demand hardware synchronization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SyncScope {
+    /// Full hardware synchronization (all global, EFX, and per-part settings).
+    Full,
+    /// Only the active/focused part's tone, parameters, and EFX routing toggle.
+    ActivePart,
+    /// Only Insertion Effect (EFX) algorithm, parameters, sends, routing toggles, and modulation.
+    EfxOnly,
+    /// Device-specific sync scope identifier for future synth drivers.
+    DeviceSpecific(u8),
+}
 
 /// Hardware synthesizer driver contract decoupled from GUI and MIDI I/O.
 pub trait SynthDevice: Send + Sync + 'static {
@@ -65,4 +78,29 @@ pub trait SynthDevice: Send + Sync + 'static {
     /// Enqueues all MIDI messages needed to synchronize hardware to `state`
     /// starting from the device's power-on / reset defaults.
     fn sync_diff(&self, state: &Self::State, out: &mut OutboundQueue);
+
+    /// Enqueues a full hardware synchronization dump for `state`.
+    ///
+    /// Defaults to [`Self::sync_diff`].
+    fn sync_hardware(&self, state: &Self::State, out: &mut OutboundQueue) {
+        self.sync_diff(state, out);
+    }
+
+    /// Enqueues only the MIDI messages needed to transition hardware from
+    /// `from` to `to`.
+    ///
+    /// Defaults to [`Self::sync_hardware`].
+    fn diff_states(&self, _from: &Self::State, to: &Self::State, out: &mut OutboundQueue) {
+        self.sync_hardware(to, out);
+    }
+
+    /// Enqueues MIDI messages to synchronize only the requested [`SyncScope`].
+    ///
+    /// Defaults to calling [`Self::sync_hardware`] for [`SyncScope::Full`] and
+    /// no-oping for narrower scopes.
+    fn sync_scope(&self, state: &Self::State, scope: SyncScope, out: &mut OutboundQueue) {
+        if scope == SyncScope::Full {
+            self.sync_hardware(state, out);
+        }
+    }
 }

@@ -22,6 +22,10 @@ pub struct OutboundPacket {
     /// [`crate::OutboundQueue`] that carries the same key.
     /// When `None`, the packet is queued strictly FIFO without coalescing.
     pub coalesce_key: Option<[u8; 4]>,
+    /// Optional explicit post-transmission delay in microseconds (e.g. `50_000`
+    /// after Roland GS Reset). When `0`, callers fall back to the configured
+    /// SysEx cooldown for SysEx packets or `0` for channel MIDI.
+    pub post_delay_us: u32,
 }
 
 impl OutboundPacket {
@@ -49,6 +53,7 @@ impl OutboundPacket {
             len: data.len() as u16,
             is_sysex,
             coalesce_key,
+            post_delay_us: 0,
         }
     }
 
@@ -70,6 +75,7 @@ impl OutboundPacket {
             len: 2,
             is_sysex: false,
             coalesce_key: None,
+            post_delay_us: 0,
         }
     }
 
@@ -86,6 +92,7 @@ impl OutboundPacket {
             len: 3,
             is_sysex: false,
             coalesce_key: None,
+            post_delay_us: 0,
         }
     }
 
@@ -93,6 +100,20 @@ impl OutboundPacket {
     #[inline]
     pub fn sysex(port: u8, data: &[u8], coalesce_key: Option<[u8; 4]>) -> Self {
         Self::from_slice(port, data, true, coalesce_key)
+    }
+
+    /// Sets an explicit post-transmission delay in microseconds on this packet.
+    #[inline]
+    pub fn with_post_delay_us(mut self, post_delay_us: u32) -> Self {
+        self.post_delay_us = post_delay_us;
+        self
+    }
+
+    /// Sets an explicit post-transmission delay in milliseconds on this packet.
+    #[inline]
+    pub fn with_post_delay_ms(mut self, post_delay_ms: u32) -> Self {
+        self.post_delay_us = post_delay_ms.saturating_mul(1_000);
+        self
     }
 
     /// Returns the valid byte slice of this packet.
