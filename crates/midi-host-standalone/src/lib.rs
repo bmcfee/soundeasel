@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 
 use midi_host_core::{
     AuditionScheduler, HostPersistedState, InputRouter, MidiAction, MidiLearnEngine,
-    OutboundPacket, OutboundQueue, StemGate, SynthDevice, MAX_PACKET_LEN,
+    OutboundPacket, OutboundQueue, StemGate, SynthDevice, TelemetrySnapshot, VoiceActivityTracker,
+    WireTelemetry, DEFAULT_SMF_BPM, MAX_PACKET_LEN,
 };
 use midi_host_ui::{
     render_host_toolbar, HostSessionState, HostToolbarState, HostUiAction, HostUiContext, SynthUi,
@@ -38,6 +39,9 @@ struct HostEngine<D: SynthDevice> {
     router: InputRouter,
     stem_gate: StemGate,
     audition: AuditionScheduler,
+    telemetry: WireTelemetry,
+    voices: VoiceActivityTracker,
+    manual_bpm: f64,
     last_active_ch: Option<u8>,
     last_tick: Instant,
     tx_channel_count: u64,
@@ -67,6 +71,9 @@ impl<D: SynthDevice> HostEngine<D> {
             router: InputRouter::new(),
             stem_gate,
             audition: AuditionScheduler::new(),
+            telemetry: WireTelemetry::new(),
+            voices: VoiceActivityTracker::new(),
+            manual_bpm: DEFAULT_SMF_BPM,
             last_active_ch,
             last_tick: Instant::now(),
             tx_channel_count: 0,
@@ -95,7 +102,11 @@ impl<D: SynthDevice> HostEngine<D> {
         }
     }
 
-    /// Advances pacing & audition timers by elapsed wall-clock time and transmits ready packets.
+    fn telemetry_snapshot(&self) -> TelemetrySnapshot {
+        self.telemetry.snapshot(self.queue.sysex_len(), &self.voices)
+    }
+
+    /// Advances pacing, audition, and telemetry timers by elapsed wall-clock time and transmits ready packets.
     fn tick_and_drain(&mut self) {
         let now = Instant::now();
         let elapsed = now.saturating_duration_since(self.last_tick);
@@ -104,12 +115,16 @@ impl<D: SynthDevice> HostEngine<D> {
         if elapsed_us > 0 {
             self.queue.advance_us(elapsed_us);
             self.audition.step_duration(elapsed, &mut self.queue);
+            self.telemetry.advance_us(elapsed_us);
+            self.voices.decay_us(elapsed_us);
         }
 
         let mut ready = Vec::new();
         self.queue.drain_ready(|pkt| ready.push(pkt));
 
         for pkt in ready {
+            self.telemetry.record_tx(pkt.as_slice().len());
+            self.voices.observe_midi(pkt.as_slice());
             if let Some(conn) = self.conn.as_mut() {
                 match conn.send(pkt.as_slice()) {
                     Ok(()) => {
@@ -469,6 +484,12 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
         let mut toggle_virt: Option<bool> = None;
         let mut do_refresh = false;
 
+        let (host_bpm, telemetry) = self
+            .engine
+            .lock()
+            .map(|g| (g.manual_bpm, g.telemetry_snapshot()))
+            .unwrap_or((DEFAULT_SMF_BPM, TelemetrySnapshot::default()));
+
         // Top host toolbar
         egui::Panel::top("host_toolbar").show(ui, |ui| {
             let out_ports = &self.out_ports;
@@ -487,11 +508,13 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                     persisted,
                     learn,
                     queue,
+                    manual_bpm,
                     ..
                 } = &mut *guard;
                 let mut host_ctx =
                     HostUiContext::new(persisted, learn, active_tab, &mut self.status_text)
-                        .with_session(&mut self.session);
+                        .with_session(&mut self.session)
+                        .with_telemetry(*manual_bpm, telemetry);
                 render_host_toolbar(
                     ui,
                     device,
@@ -499,6 +522,15 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                     queue,
                     &mut self.toolbar,
                     |ui| {
+                        ui.add(
+                            egui::DragValue::new(manual_bpm)
+                                .range(30.0..=300.0)
+                                .speed(0.5)
+                                .max_decimals(1)
+                                .suffix(" BPM"),
+                        )
+                        .on_hover_text("Manual tempo (BPM) for tempo-synced delay subdivisions");
+                        ui.separator();
                         egui::ComboBox::from_id_salt("standalone_midi_out")
                             .selected_text(format!("Out: {}", selected_out.unwrap_or("(None)")))
                             .width(180.0)
@@ -626,7 +658,8 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                     ..
                 } = &mut *guard;
                 let mut host_ctx =
-                    HostUiContext::new(persisted, learn, tab_before, &mut self.status_text);
+                    HostUiContext::new(persisted, learn, tab_before, &mut self.status_text)
+                        .with_telemetry(host_bpm, telemetry);
                 self.device_ui.ui(ui, device, &mut host_ctx);
                 pending_cmds.extend(host_ctx.pending_cmds);
                 pending_actions.extend(host_ctx.pending_actions);
@@ -679,7 +712,16 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
-            if let Some(wait_ms) = next_ms {
+            let anim_ms = if guard.telemetry.bytes_per_sec() > 0 || guard.voices.any_led_active() {
+                Some(50)
+            } else {
+                None
+            };
+            let wake_ms = match (next_ms, anim_ms) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            if let Some(wait_ms) = wake_ms {
                 ui.ctx()
                     .request_repaint_after(Duration::from_millis(u64::from(wait_ms.max(4))));
             }

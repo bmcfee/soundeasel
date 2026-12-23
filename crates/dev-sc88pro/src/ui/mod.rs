@@ -7,6 +7,7 @@ mod browser;
 mod efx;
 
 use egui::{Color32, CornerRadius, Frame, Margin, Pos2, RichText, Sense, Stroke, Vec2};
+use midi_host_core::{subdivision_ms, NoteSubdivision};
 use midi_host_ui::{HostUiContext, SynthUi};
 
 use crate::data::{catalog, ToneMap};
@@ -22,6 +23,7 @@ pub(crate) enum Sc88ProTab {
     Browser = 1,
     PartSynth = 2,
     Efx = 3,
+    GlobalDelayEq = 5,
 }
 
 /// Pure-`egui` editor UI state for the Roland SC-88Pro.
@@ -74,6 +76,7 @@ impl SynthUi<Sc88Pro> for Sc88ProUi {
             Sc88ProTab::Browser => self.render_browser_tab(ui, ctx),
             Sc88ProTab::PartSynth => self.render_part_synth_tab(ui, device, ctx),
             Sc88ProTab::Efx => self.render_efx_tab(ui, device, ctx),
+            Sc88ProTab::GlobalDelayEq => self.render_global_delay_eq_tab(ui, device, ctx),
         }
     }
 }
@@ -100,10 +103,11 @@ impl Sc88ProUi {
 
         ui.horizontal_wrapped(|ui| {
             for (tab, label) in [
-                (Sc88ProTab::Mixer, "Mixer (16 Parts)"),
-                (Sc88ProTab::Browser, "Tone & Drum Browser"),
+                (Sc88ProTab::Mixer, "Mixer"),
+                (Sc88ProTab::Browser, "Browser"),
                 (Sc88ProTab::PartSynth, "Part Synth"),
-                (Sc88ProTab::Efx, "Insertion Effect (EFX)"),
+                (Sc88ProTab::Efx, "EFX"),
+                (Sc88ProTab::GlobalDelayEq, "Delay & EQ"),
             ] {
                 let is_active = self.active_tab == tab;
                 let text = if is_active {
@@ -204,19 +208,27 @@ impl Sc88ProUi {
                             } else {
                                 RichText::new(part_lbl).monospace()
                             };
-                            if ui
-                                .add(
-                                    egui::Button::new(part_btn)
-                                        .min_size(Vec2::new(40.0, 22.0))
-                                        .selected(is_selected),
-                                )
-                                .on_hover_text("Select active part")
-                                .clicked()
-                                && state.selected_part != part_idx
-                            {
-                                ctx.push_cmd(Sc88ProCmd::SelectPart { part: part_idx });
-                                ctx.unlatch_context_bank();
-                            }
+                            let led_intensity = if p.midi_channel < 16 {
+                                ctx.telemetry.channel_led[usize::from(p.midi_channel)]
+                            } else {
+                                0.0
+                            };
+                            ui.horizontal(|ui| {
+                                render_activity_led(ui, led_intensity, is_silenced);
+                                if ui
+                                    .add(
+                                        egui::Button::new(part_btn)
+                                            .min_size(Vec2::new(40.0, 22.0))
+                                            .selected(is_selected),
+                                    )
+                                    .on_hover_text("Select active part")
+                                    .clicked()
+                                    && state.selected_part != part_idx
+                                {
+                                    ctx.push_cmd(Sc88ProCmd::SelectPart { part: part_idx });
+                                    ctx.unlatch_context_bank();
+                                }
+                            });
 
                             let ch_text = if p.midi_channel < 16 {
                                 format!("{}", p.midi_channel + 1)
@@ -812,6 +824,362 @@ impl Sc88ProUi {
                 }
             });
     }
+
+    fn render_global_delay_eq_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        device: &Sc88Pro,
+        ctx: &mut HostUiContext<'_, Sc88Pro>,
+    ) {
+        let state = ctx.device_state().clone();
+        let host_bpm = ctx.host_bpm;
+        let viewport_w = (ui.available_width() - 16.0).max(240.0);
+
+        egui::ScrollArea::both()
+            .id_salt("global_delay_eq_scroll")
+            .min_scrolled_height(48.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_max_width(viewport_w);
+
+                // 1. Global Delay module with BPM-to-ms subdivision quick-sync buttons
+                hardware_module_frame(
+                    ui,
+                    "GLOBAL DELAY (40 01 50..5A)",
+                    Color32::from_rgb(80, 185, 245),
+                    |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            let macros: &[(u8, &str)] = &[
+                                (0, "Delay 1"),
+                                (1, "Delay 2"),
+                                (2, "Delay 3"),
+                                (3, "Delay 4"),
+                                (4, "Pan Delay 1"),
+                                (5, "Pan Delay 2"),
+                                (6, "Pan Delay 3"),
+                                (7, "Pan Delay 4"),
+                                (8, "Delay to Reverb"),
+                                (9, "Pan Repeat"),
+                            ];
+                            ui.label("Macro:");
+                            let mut mac = state.delay.r#macro;
+                            if ctx.learnable_combo(
+                                ui,
+                                device,
+                                "global_delay_macro",
+                                Sc88ProParamId::DelayMacro,
+                                &mut mac,
+                                macros,
+                                0,
+                                135.0,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::DelayMacro,
+                                    value: mac,
+                                });
+                            }
+
+                            ui.separator();
+                            let mut tc = state.delay.time_center;
+                            let tc_ms = global_delay_center_ms(tc);
+                            ui.label(format!("Time Center ({tc_ms:.1} ms):"));
+                            if ctx.learnable_slider(
+                                ui,
+                                device,
+                                Sc88ProParamId::DelayTimeCenter,
+                                &mut tc,
+                                0x01..=0x73,
+                                0x61,
+                                Some(|b| format!("{:.1} ms", global_delay_center_ms(b))),
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::DelayTimeCenter,
+                                    value: tc,
+                                });
+                            }
+                        });
+
+                        // BPM-to-ms musical subdivision buttons for Global Delay Time Center
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!("Sync @ {host_bpm:.1} BPM:"))
+                                    .size(10.5)
+                                    .weak(),
+                            );
+                            for sub in NoteSubdivision::ALL {
+                                let target_ms = subdivision_ms(host_bpm, sub);
+                                let snapped_byte = nearest_global_delay_center_byte(target_ms);
+                                let actual_ms = global_delay_center_ms(snapped_byte);
+                                let is_cur = state.delay.time_center == snapped_byte;
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(sub.short_label()).monospace().size(10.0),
+                                        )
+                                        .small()
+                                        .selected(is_cur),
+                                    )
+                                    .on_hover_text(format!(
+                                        "{} @ {:.1} BPM = {:.1} ms → {:.1} ms (0x{:02X})",
+                                        sub.short_label(),
+                                        host_bpm,
+                                        target_ms,
+                                        actual_ms,
+                                        snapped_byte
+                                    ))
+                                    .clicked()
+                                {
+                                    ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                        id: Sc88ProParamId::DelayTimeCenter,
+                                        value: snapped_byte,
+                                    });
+                                    ctx.set_status(format!(
+                                        "Global Delay Time Center → {} ({:.1} ms @ {:.1} BPM)",
+                                        sub.short_label(),
+                                        actual_ms,
+                                        host_bpm
+                                    ));
+                                }
+                            }
+                        });
+
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            let mut lvl = state.delay.level;
+                            let lvl_disp = format!("{lvl}");
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::DelayLevel,
+                                "Level",
+                                &mut lvl,
+                                0..=127,
+                                64,
+                                false,
+                                Color32::from_rgb(80, 185, 245),
+                                42.0,
+                                &lvl_disp,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::DelayLevel,
+                                    value: lvl,
+                                });
+                            }
+
+                            let mut fb = state.delay.feedback;
+                            let fb_pct = i32::from(fb) - 64;
+                            let fb_disp = format!("{fb_pct:+}");
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::DelayFeedback,
+                                "Feedback",
+                                &mut fb,
+                                0..=127,
+                                80,
+                                true,
+                                Color32::from_rgb(80, 185, 245),
+                                42.0,
+                                &fb_disp,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::DelayFeedback,
+                                    value: fb,
+                                });
+                            }
+
+                            let mut lpf = state.delay.pre_lpf;
+                            let lpf_disp = format!("{lpf}");
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::DelayPreLpf,
+                                "Pre-LPF",
+                                &mut lpf,
+                                0..=7,
+                                0,
+                                false,
+                                Color32::from_rgb(80, 185, 245),
+                                42.0,
+                                &lpf_disp,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::DelayPreLpf,
+                                    value: lpf,
+                                });
+                            }
+
+                            let mut to_rev = state.delay.send_to_reverb;
+                            let to_rev_disp = format!("{to_rev}");
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::DelaySendToReverb,
+                                "To Rev",
+                                &mut to_rev,
+                                0..=127,
+                                0,
+                                false,
+                                Color32::from_rgb(80, 185, 245),
+                                42.0,
+                                &to_rev_disp,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::DelaySendToReverb,
+                                    value: to_rev,
+                                });
+                            }
+                        });
+                    },
+                );
+
+                ui.add_space(6.0);
+
+                // 2. Global 2-Band EQ module
+                hardware_module_frame(
+                    ui,
+                    "GLOBAL 2-BAND EQ (40 02 00..03)",
+                    Color32::from_rgb(120, 215, 145),
+                    |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            let mut lf = state.eq.low_freq;
+                            if ctx.learnable_combo(
+                                ui,
+                                device,
+                                "global_eq_lf",
+                                Sc88ProParamId::EqLowFreq,
+                                &mut lf,
+                                &[(0, "200 Hz"), (1, "400 Hz")],
+                                0,
+                                80.0,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::EqLowFreq,
+                                    value: lf,
+                                });
+                            }
+
+                            let mut lg = state.eq.low_gain;
+                            let lg_disp = format!("{:+} dB", i32::from(lg) - 64);
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::EqLowGain,
+                                "Low Gain",
+                                &mut lg,
+                                0x34..=0x4C,
+                                0x40,
+                                true,
+                                Color32::from_rgb(120, 215, 145),
+                                42.0,
+                                &lg_disp,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::EqLowGain,
+                                    value: lg,
+                                });
+                            }
+
+                            let mut hf = state.eq.high_freq;
+                            if ctx.learnable_combo(
+                                ui,
+                                device,
+                                "global_eq_hf",
+                                Sc88ProParamId::EqHighFreq,
+                                &mut hf,
+                                &[(0, "3 kHz"), (1, "6 kHz")],
+                                1,
+                                80.0,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::EqHighFreq,
+                                    value: hf,
+                                });
+                            }
+
+                            let mut hg = state.eq.high_gain;
+                            let hg_disp = format!("{:+} dB", i32::from(hg) - 64);
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::EqHighGain,
+                                "High Gain",
+                                &mut hg,
+                                0x34..=0x4C,
+                                0x40,
+                                true,
+                                Color32::from_rgb(120, 215, 145),
+                                42.0,
+                                &hg_disp,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::EqHighGain,
+                                    value: hg,
+                                });
+                            }
+                        });
+                    },
+                );
+            });
+    }
+}
+
+/// Evaluates the SC-88Pro Global Delay Time Center (`0x01..=0x73`) piecewise table in ms.
+pub fn global_delay_center_ms(byte: u8) -> f64 {
+    let clamped = byte.clamp(0x01, 0x73);
+    for seg in &catalog().gs_params.delay_time_center_table {
+        if clamped >= seg.min_byte && clamped <= seg.max_byte {
+            let steps = f64::from(clamped - seg.min_byte);
+            return (f64::from(seg.min_ms) + steps * f64::from(seg.resolution_ms))
+                .min(f64::from(seg.max_ms));
+        }
+    }
+    f64::from(clamped)
+}
+
+/// Maps `target_ms` (clamped to hardware range) to the nearest valid Global Delay Time Center byte (`0x01..=0x73`).
+pub fn nearest_global_delay_center_byte(target_ms: f64) -> u8 {
+    let min_ms = global_delay_center_ms(0x01);
+    let max_ms = global_delay_center_ms(0x73);
+    let clamped = target_ms.clamp(min_ms, max_ms);
+    let mut best_byte = 0x01u8;
+    let mut best_err = f64::INFINITY;
+    for b in 0x01u8..=0x73u8 {
+        let err = (global_delay_center_ms(b) - clamped).abs();
+        if err < best_err {
+            best_err = err;
+            best_byte = b;
+        }
+    }
+    best_byte
+}
+
+fn render_activity_led(ui: &mut egui::Ui, intensity: f32, silenced: bool) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(9.0, 18.0), Sense::hover());
+    let t = intensity.clamp(0.0, 1.0);
+    let base = if silenced {
+        Color32::from_rgb(48, 30, 30)
+    } else {
+        Color32::from_rgb(24, 38, 30)
+    };
+    let lit = if silenced {
+        Color32::from_rgb(210, 95, 75)
+    } else {
+        Color32::from_rgb(65, 240, 130)
+    };
+    let lerp = |a: u8, b: u8| -> u8 { (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8 };
+    let color = Color32::from_rgb(lerp(base.r(), lit.r()), lerp(base.g(), lit.g()), lerp(base.b(), lit.b()));
+    let painter = ui.painter();
+    if t > 0.15 {
+        painter.circle_filled(rect.center(), 4.5, color.gamma_multiply(0.35));
+    }
+    painter.circle_filled(rect.center(), 3.0, color);
 }
 
 /// Shared 16-part quick selector strip (`P01..P16`) used consistently across tabs.
@@ -1226,6 +1594,10 @@ mod tests {
             // 3. Part Synth
             ui.active_tab = Sc88ProTab::PartSynth;
             assert_fits_viewport("PartSynth", vp, &mut ui, &mut persisted);
+
+            // 3b. Global Delay & 2-band EQ
+            ui.active_tab = Sc88ProTab::GlobalDelayEq;
+            assert_fits_viewport("GlobalDelayEq", vp, &mut ui, &mut persisted);
 
             // 4. EFX across representative topologies + Thru + search mode
             ui.active_tab = Sc88ProTab::Efx;

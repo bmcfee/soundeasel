@@ -16,12 +16,14 @@ use std::marker::PhantomData;
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use egui::RichText;
 use midi_host_core::{
     AuditionScheduler, AuditionTrigger, HostPersistedState, InputRouter, MidiAction,
     MidiBindingKey, MidiLearnEngine, MidiMappingTable, OutboundPacket, OutboundQueue,
-    SceneTriggerConfig, StemGate, SynthDevice, MAX_PACKET_LEN, NUM_SCENE_SLOTS,
+    SceneTriggerConfig, StemGate, SynthDevice, TelemetrySnapshot, VoiceActivityTracker,
+    WireTelemetry, DIN_MIDI_MAX_BYTES_PER_SEC, MAX_PACKET_LEN, NUM_SCENE_SLOTS,
 };
 use midi_host_ui::{
     render_host_toolbar, HostSessionState, HostToolbarState, HostUiAction, HostUiContext, SynthUi,
@@ -516,6 +518,14 @@ struct SharedPersistSync {
     stem_gate_bits: AtomicU32,
     /// Packed Follow-Active-Part config (`InputRouter::config_to_atomic_bits`).
     follow_config_bits: AtomicU16,
+    /// Host transport tempo (`f64::to_bits`, fallback `120.0`).
+    host_bpm_bits: AtomicU64,
+    /// Lock-free wire telemetry snapshot published from `process()`.
+    telem_bps: AtomicU32,
+    telem_peak_bps: AtomicU32,
+    telem_pending_sysex: AtomicU32,
+    telem_held_voices: AtomicU32,
+    telem_channel_led: [AtomicU8; 16],
 }
 
 impl SharedPersistSync {
@@ -525,6 +535,72 @@ impl SharedPersistSync {
             active_part_channel: AtomicU8::new(active_part_ch.unwrap_or(0xFF)),
             stem_gate_bits: AtomicU32::new(stem_gate.to_atomic_bits()),
             follow_config_bits: AtomicU16::new(InputRouter::new().config_to_atomic_bits()),
+            host_bpm_bits: AtomicU64::new(120.0f64.to_bits()),
+            telem_bps: AtomicU32::new(0),
+            telem_peak_bps: AtomicU32::new(0),
+            telem_pending_sysex: AtomicU32::new(0),
+            telem_held_voices: AtomicU32::new(0),
+            telem_channel_led: std::array::from_fn(|_| AtomicU8::new(0)),
+        }
+    }
+
+    #[inline]
+    fn store_host_bpm(&self, bpm: f64) {
+        let safe = if bpm.is_finite() && bpm > 0.0 {
+            bpm
+        } else {
+            120.0
+        };
+        self.host_bpm_bits.store(safe.to_bits(), Ordering::Relaxed);
+    }
+
+    #[inline]
+    fn load_host_bpm(&self) -> f64 {
+        let bpm = f64::from_bits(self.host_bpm_bits.load(Ordering::Relaxed));
+        if bpm.is_finite() && bpm > 0.0 {
+            bpm
+        } else {
+            120.0
+        }
+    }
+
+    #[inline]
+    fn publish_telemetry(&self, snap: &TelemetrySnapshot) {
+        self.telem_bps.store(snap.bytes_per_sec, Ordering::Relaxed);
+        self.telem_peak_bps
+            .store(snap.peak_bytes_per_sec, Ordering::Relaxed);
+        self.telem_pending_sysex
+            .store(u32::from(snap.pending_sysex), Ordering::Relaxed);
+        self.telem_held_voices
+            .store(u32::from(snap.total_held_voices), Ordering::Relaxed);
+        for (dst, &led) in self.telem_channel_led.iter().zip(snap.channel_led.iter()) {
+            let q = (led.clamp(0.0, 1.0) * 255.0).round() as u8;
+            dst.store(q, Ordering::Relaxed);
+        }
+    }
+
+    #[inline]
+    fn load_telemetry(&self) -> TelemetrySnapshot {
+        let bytes_per_sec = self.telem_bps.load(Ordering::Relaxed);
+        let peak_bytes_per_sec = self.telem_peak_bps.load(Ordering::Relaxed);
+        let pending_sysex = self
+            .telem_pending_sysex
+            .load(Ordering::Relaxed)
+            .min(u32::from(u16::MAX)) as u16;
+        let total_held_voices = self
+            .telem_held_voices
+            .load(Ordering::Relaxed)
+            .min(u32::from(u16::MAX)) as u16;
+        let channel_led = std::array::from_fn(|i| {
+            f32::from(self.telem_channel_led[i].load(Ordering::Relaxed)) / 255.0
+        });
+        TelemetrySnapshot {
+            bytes_per_sec,
+            peak_bytes_per_sec,
+            utilization: (bytes_per_sec as f32) / (DIN_MIDI_MAX_BYTES_PER_SEC as f32),
+            pending_sysex,
+            total_held_voices,
+            channel_led,
         }
     }
 
@@ -590,6 +666,8 @@ where
     audio_scene_populated: [bool; NUM_SCENE_SLOTS],
     audio_router: InputRouter,
     audio_audition: AuditionScheduler,
+    audio_telemetry: WireTelemetry,
+    audio_voices: VoiceActivityTracker,
     audio_last_active_ch: Option<u8>,
     audio_applied_host_gen: u64,
     from_gui_rx: rtrb::Consumer<UiToAudio<D>>,
@@ -692,6 +770,8 @@ where
             audio_scene_populated: [false; NUM_SCENE_SLOTS],
             audio_router: InputRouter::new(),
             audio_audition: AuditionScheduler::new(),
+            audio_telemetry: WireTelemetry::new(),
+            audio_voices: VoiceActivityTracker::new(),
             audio_last_active_ch: default_active_ch,
             audio_applied_host_gen: 0,
             from_gui_rx,
@@ -760,9 +840,29 @@ where
     fn process_rt_step<Io: EventIo>(
         &mut self,
         num_samples: u32,
-        io: &mut Io,
+        inner_io: &mut Io,
     ) -> ProcessStatus {
         let mut need_repaint = false;
+
+        let block_us = if num_samples > 0
+            && self.sample_rate_hz.is_finite()
+            && self.sample_rate_hz > 0.0
+        {
+            ((f64::from(num_samples) * 1_000_000.0) / self.sample_rate_hz).round() as u64
+        } else {
+            0
+        };
+        if block_us > 0 {
+            self.audio_telemetry.advance_us(block_us);
+            self.audio_voices.decay_us(block_us);
+        }
+
+        let mut io = TelemetryEventIo {
+            inner: inner_io,
+            telemetry: &mut self.audio_telemetry,
+            voices: &mut self.audio_voices,
+            sent_any: false,
+        };
 
         // If host called `state.load()` while active, wake GUI once to reload & resync
         let host_gen = self.params.state_json.host_load_gen();
@@ -1160,7 +1260,14 @@ where
             }
         }
 
-        if need_repaint {
+        let sent_any_midi = io.sent_any;
+        drop(io);
+        let snap = self
+            .audio_telemetry
+            .snapshot(self.audio_queue.sysex_len(), &self.audio_voices);
+        self.persist_sync.publish_telemetry(&snap);
+
+        if need_repaint || sent_any_midi {
             self.repaint_notifier.request_repaint();
         }
 
@@ -1212,12 +1319,49 @@ where
     where
         P: Plugin<SysExMessage = FixedSysEx>,
     {
+        let tempo = context.transport().tempo.unwrap_or(120.0);
+        self.persist_sync.store_host_bpm(tempo);
+
         let num_samples = buffer.samples() as u32;
         let mut io = ProcessContextIo {
             context,
             _marker: PhantomData,
         };
         self.process_rt_step(num_samples, &mut io)
+    }
+}
+
+struct TelemetryEventIo<'a, Io: EventIo> {
+    inner: &'a mut Io,
+    telemetry: &'a mut WireTelemetry,
+    voices: &'a mut VoiceActivityTracker,
+    sent_any: bool,
+}
+
+impl<Io: EventIo> EventIo for TelemetryEventIo<'_, Io> {
+    #[inline]
+    fn next_event(&mut self) -> Option<NoteEvent<FixedSysEx>> {
+        self.inner.next_event()
+    }
+
+    #[inline]
+    fn send_event(&mut self, ev: NoteEvent<FixedSysEx>) {
+        match &ev {
+            NoteEvent::MidiSysEx { message, .. } => {
+                self.telemetry.record_tx(message.as_slice().len());
+            }
+            NoteEvent::MidiProgramChange { .. } => {
+                self.telemetry.record_tx(2);
+            }
+            _ => {
+                if let Some((raw, len)) = note_event_to_short_midi(&ev) {
+                    self.telemetry.record_tx(len);
+                    self.voices.observe_midi(&raw[..len]);
+                }
+            }
+        }
+        self.sent_any = true;
+        self.inner.send_event(ev);
     }
 }
 
@@ -1572,6 +1716,12 @@ where
         let mut unlatched_all = false;
         let mut toolbar_state_replaced = false;
 
+        let host_bpm = self.persist_sync.load_host_bpm();
+        let telemetry = self.persist_sync.load_telemetry();
+        if telemetry.bytes_per_sec > 0 || telemetry.channel_led.iter().any(|&v| v > 0.01) {
+            ui.ctx().request_repaint_after(Duration::from_millis(50));
+        }
+
         // Top toolbar reusing midi_host_ui::render_host_toolbar (no standalone port pickers)
         egui::Panel::top("clap_host_toolbar").show(ui, |ui| {
             let mut host_ctx = HostUiContext::new(
@@ -1580,7 +1730,8 @@ where
                 tab_before,
                 &mut self.status_text,
             )
-            .with_session(&mut self.session);
+            .with_session(&mut self.session)
+            .with_telemetry(host_bpm, telemetry);
             render_host_toolbar(
                 ui,
                 &self.device,
@@ -1629,7 +1780,8 @@ where
                 &mut self.learn,
                 tab_before,
                 &mut self.status_text,
-            );
+            )
+            .with_telemetry(host_bpm, telemetry);
             self.device_ui.ui(ui, &self.device, &mut host_ctx);
             pending_cmds.extend(host_ctx.pending_cmds);
             pending_actions.extend(host_ctx.pending_actions);

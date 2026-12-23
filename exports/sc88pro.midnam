@@ -1,0 +1,2610 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE MIDINameDocument PUBLIC "-//MIDI Manufacturers Association//DTD MIDINameDocument 1.0//EN" "http://www.midi.org/dtds/MIDINameDocument10.dtd">
+<MIDINameDocument>
+  <Author>SoundEasel (scripts/export_bank_files.py)</Author>
+  <MasterDeviceNames>
+    <Manufacturer>Roland</Manufacturer>
+    <Model>SC-88Pro</Model>
+    <CustomDeviceMode Name="Default">
+      <ChannelNameSetAssignments>
+        <Assign Channel="1" NameSet="Melodic Parts" />
+        <Assign Channel="2" NameSet="Melodic Parts" />
+        <Assign Channel="3" NameSet="Melodic Parts" />
+        <Assign Channel="4" NameSet="Melodic Parts" />
+        <Assign Channel="5" NameSet="Melodic Parts" />
+        <Assign Channel="6" NameSet="Melodic Parts" />
+        <Assign Channel="7" NameSet="Melodic Parts" />
+        <Assign Channel="8" NameSet="Melodic Parts" />
+        <Assign Channel="9" NameSet="Melodic Parts" />
+        <Assign Channel="10" NameSet="Rhythm Part" />
+        <Assign Channel="11" NameSet="Melodic Parts" />
+        <Assign Channel="12" NameSet="Melodic Parts" />
+        <Assign Channel="13" NameSet="Melodic Parts" />
+        <Assign Channel="14" NameSet="Melodic Parts" />
+        <Assign Channel="15" NameSet="Melodic Parts" />
+        <Assign Channel="16" NameSet="Melodic Parts" />
+      </ChannelNameSetAssignments>
+    </CustomDeviceMode>
+    <ChannelNameSet Name="Melodic Parts">
+      <AvailableForChannels>
+        <AvailableChannel Channel="1" Available="true" />
+        <AvailableChannel Channel="2" Available="true" />
+        <AvailableChannel Channel="3" Available="true" />
+        <AvailableChannel Channel="4" Available="true" />
+        <AvailableChannel Channel="5" Available="true" />
+        <AvailableChannel Channel="6" Available="true" />
+        <AvailableChannel Channel="7" Available="true" />
+        <AvailableChannel Channel="8" Available="true" />
+        <AvailableChannel Channel="9" Available="true" />
+        <AvailableChannel Channel="10" Available="true" />
+        <AvailableChannel Channel="11" Available="true" />
+        <AvailableChannel Channel="12" Available="true" />
+        <AvailableChannel Channel="13" Available="true" />
+        <AvailableChannel Channel="14" Available="true" />
+        <AvailableChannel Channel="15" Available="true" />
+        <AvailableChannel Channel="16" Available="true" />
+      </AvailableForChannels>
+      <PatchBank Name="SC-88Pro Var 0 (MSB 0 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="0" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="0" Name="Piano 1" ProgramChange="0" />
+          <Patch Number="1" Name="Piano 2" ProgramChange="1" />
+          <Patch Number="2" Name="Piano 3" ProgramChange="2" />
+          <Patch Number="3" Name="Honky-tonk" ProgramChange="3" />
+          <Patch Number="4" Name="E.Piano 1" ProgramChange="4" />
+          <Patch Number="5" Name="E.Piano 2" ProgramChange="5" />
+          <Patch Number="6" Name="Harpsichord" ProgramChange="6" />
+          <Patch Number="7" Name="Clav." ProgramChange="7" />
+          <Patch Number="8" Name="Celesta" ProgramChange="8" />
+          <Patch Number="9" Name="Glockenspiel" ProgramChange="9" />
+          <Patch Number="10" Name="Music Box" ProgramChange="10" />
+          <Patch Number="11" Name="Vibraphone" ProgramChange="11" />
+          <Patch Number="12" Name="Marimba" ProgramChange="12" />
+          <Patch Number="13" Name="Xylophone" ProgramChange="13" />
+          <Patch Number="14" Name="Tubular-bell" ProgramChange="14" />
+          <Patch Number="15" Name="Santur" ProgramChange="15" />
+          <Patch Number="16" Name="Organ 1" ProgramChange="16" />
+          <Patch Number="17" Name="Organ 2" ProgramChange="17" />
+          <Patch Number="18" Name="Organ 3" ProgramChange="18" />
+          <Patch Number="19" Name="Church Org.1" ProgramChange="19" />
+          <Patch Number="20" Name="Reed Organ" ProgramChange="20" />
+          <Patch Number="21" Name="Accordion Fr" ProgramChange="21" />
+          <Patch Number="22" Name="Harmonica" ProgramChange="22" />
+          <Patch Number="23" Name="Bandoneon" ProgramChange="23" />
+          <Patch Number="24" Name="Nylon-str.Gt" ProgramChange="24" />
+          <Patch Number="25" Name="Steel-str.Gt" ProgramChange="25" />
+          <Patch Number="26" Name="Jazz Gt." ProgramChange="26" />
+          <Patch Number="27" Name="Clean Gt." ProgramChange="27" />
+          <Patch Number="28" Name="Muted Gt." ProgramChange="28" />
+          <Patch Number="29" Name="OverdriveGt" ProgramChange="29" />
+          <Patch Number="30" Name="DistortionGt" ProgramChange="30" />
+          <Patch Number="31" Name="Gt.Harmonics" ProgramChange="31" />
+          <Patch Number="32" Name="Acoustic Bs." ProgramChange="32" />
+          <Patch Number="33" Name="Fingered Bs." ProgramChange="33" />
+          <Patch Number="34" Name="Picked Bass" ProgramChange="34" />
+          <Patch Number="35" Name="Fretless Bs." ProgramChange="35" />
+          <Patch Number="36" Name="Slap Bass 1" ProgramChange="36" />
+          <Patch Number="37" Name="Slap Bass 2" ProgramChange="37" />
+          <Patch Number="38" Name="Synth Bass 1" ProgramChange="38" />
+          <Patch Number="39" Name="Synth Bass 2" ProgramChange="39" />
+          <Patch Number="40" Name="Violin" ProgramChange="40" />
+          <Patch Number="41" Name="Viola" ProgramChange="41" />
+          <Patch Number="42" Name="Cello" ProgramChange="42" />
+          <Patch Number="43" Name="Contrabass" ProgramChange="43" />
+          <Patch Number="44" Name="Tremolo Str" ProgramChange="44" />
+          <Patch Number="45" Name="PizzicatoStr" ProgramChange="45" />
+          <Patch Number="46" Name="Harp" ProgramChange="46" />
+          <Patch Number="47" Name="Timpani" ProgramChange="47" />
+          <Patch Number="48" Name="Strings" ProgramChange="48" />
+          <Patch Number="49" Name="SlowStrings" ProgramChange="49" />
+          <Patch Number="50" Name="Syn.Strings1" ProgramChange="50" />
+          <Patch Number="51" Name="Syn.Strings2" ProgramChange="51" />
+          <Patch Number="52" Name="Choir Aahs" ProgramChange="52" />
+          <Patch Number="53" Name="Voice Oohs" ProgramChange="53" />
+          <Patch Number="54" Name="SynVox" ProgramChange="54" />
+          <Patch Number="55" Name="OrchestraHit" ProgramChange="55" />
+          <Patch Number="56" Name="Trumpet" ProgramChange="56" />
+          <Patch Number="57" Name="Trombone" ProgramChange="57" />
+          <Patch Number="58" Name="Tuba" ProgramChange="58" />
+          <Patch Number="59" Name="MutedTrumpet" ProgramChange="59" />
+          <Patch Number="60" Name="French Horns" ProgramChange="60" />
+          <Patch Number="61" Name="Brass 1" ProgramChange="61" />
+          <Patch Number="62" Name="SynthBrass1" ProgramChange="62" />
+          <Patch Number="63" Name="SynthBrass 2" ProgramChange="63" />
+          <Patch Number="64" Name="Soprano Sax" ProgramChange="64" />
+          <Patch Number="65" Name="Alto Sax" ProgramChange="65" />
+          <Patch Number="66" Name="Tenor Sax" ProgramChange="66" />
+          <Patch Number="67" Name="Baritone Sax" ProgramChange="67" />
+          <Patch Number="68" Name="Oboe" ProgramChange="68" />
+          <Patch Number="69" Name="English Horn" ProgramChange="69" />
+          <Patch Number="70" Name="Bassoon" ProgramChange="70" />
+          <Patch Number="71" Name="Clarinet" ProgramChange="71" />
+          <Patch Number="72" Name="Piccolo" ProgramChange="72" />
+          <Patch Number="73" Name="Flute" ProgramChange="73" />
+          <Patch Number="74" Name="Recorder" ProgramChange="74" />
+          <Patch Number="75" Name="Pan Flute" ProgramChange="75" />
+          <Patch Number="76" Name="Bottle Blow" ProgramChange="76" />
+          <Patch Number="77" Name="Shakuhachi" ProgramChange="77" />
+          <Patch Number="78" Name="Whistle" ProgramChange="78" />
+          <Patch Number="79" Name="Ocarina" ProgramChange="79" />
+          <Patch Number="80" Name="Square Wave" ProgramChange="80" />
+          <Patch Number="81" Name="Saw Wave" ProgramChange="81" />
+          <Patch Number="82" Name="Syn.Calliope" ProgramChange="82" />
+          <Patch Number="83" Name="Chiffer Lead" ProgramChange="83" />
+          <Patch Number="84" Name="Charang" ProgramChange="84" />
+          <Patch Number="85" Name="Solo Vox" ProgramChange="85" />
+          <Patch Number="86" Name="5th Saw Wave" ProgramChange="86" />
+          <Patch Number="87" Name="Bass &amp; Lead" ProgramChange="87" />
+          <Patch Number="88" Name="Fantasia" ProgramChange="88" />
+          <Patch Number="89" Name="Warm Pad" ProgramChange="89" />
+          <Patch Number="90" Name="Polysynth" ProgramChange="90" />
+          <Patch Number="91" Name="Space Voice" ProgramChange="91" />
+          <Patch Number="92" Name="Bowed Glass" ProgramChange="92" />
+          <Patch Number="93" Name="Metal Pad" ProgramChange="93" />
+          <Patch Number="94" Name="Halo Pad" ProgramChange="94" />
+          <Patch Number="95" Name="Sweep Pad" ProgramChange="95" />
+          <Patch Number="96" Name="Ice Rain" ProgramChange="96" />
+          <Patch Number="97" Name="Soundtrack" ProgramChange="97" />
+          <Patch Number="98" Name="Crystal" ProgramChange="98" />
+          <Patch Number="99" Name="Atmosphere" ProgramChange="99" />
+          <Patch Number="100" Name="Brightness" ProgramChange="100" />
+          <Patch Number="101" Name="Goblin" ProgramChange="101" />
+          <Patch Number="102" Name="Echo Drops" ProgramChange="102" />
+          <Patch Number="103" Name="Star Theme" ProgramChange="103" />
+          <Patch Number="104" Name="Sitar" ProgramChange="104" />
+          <Patch Number="105" Name="Banjo" ProgramChange="105" />
+          <Patch Number="106" Name="Shamisen" ProgramChange="106" />
+          <Patch Number="107" Name="Koto" ProgramChange="107" />
+          <Patch Number="108" Name="Kalimba" ProgramChange="108" />
+          <Patch Number="109" Name="Bagpipe" ProgramChange="109" />
+          <Patch Number="110" Name="Fiddle" ProgramChange="110" />
+          <Patch Number="111" Name="Shanai" ProgramChange="111" />
+          <Patch Number="112" Name="Tinkle Bell" ProgramChange="112" />
+          <Patch Number="113" Name="Agogo" ProgramChange="113" />
+          <Patch Number="114" Name="Steel Drums" ProgramChange="114" />
+          <Patch Number="115" Name="Woodblock" ProgramChange="115" />
+          <Patch Number="116" Name="Taiko" ProgramChange="116" />
+          <Patch Number="117" Name="Melo. Tom 1" ProgramChange="117" />
+          <Patch Number="118" Name="Synth Drum" ProgramChange="118" />
+          <Patch Number="119" Name="Reverse Cym." ProgramChange="119" />
+          <Patch Number="120" Name="Gt.FretNoise" ProgramChange="120" />
+          <Patch Number="121" Name="Breath Noise" ProgramChange="121" />
+          <Patch Number="122" Name="Seashore" ProgramChange="122" />
+          <Patch Number="123" Name="Bird" ProgramChange="123" />
+          <Patch Number="124" Name="Telephone 1" ProgramChange="124" />
+          <Patch Number="125" Name="Helicopter" ProgramChange="125" />
+          <Patch Number="126" Name="Applause" ProgramChange="126" />
+          <Patch Number="127" Name="Gun Shot" ProgramChange="127" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 1 (MSB 1 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="1" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="2" Name="EG+Rhodes 1" ProgramChange="2" />
+          <Patch Number="6" Name="Harpsichord2" ProgramChange="6" />
+          <Patch Number="8" Name="Pop Celesta" ProgramChange="8" />
+          <Patch Number="11" Name="Pop Vibe." ProgramChange="11" />
+          <Patch Number="15" Name="Santur 2" ProgramChange="15" />
+          <Patch Number="16" Name="Organ 101" ProgramChange="16" />
+          <Patch Number="17" Name="Jazz Organ" ProgramChange="17" />
+          <Patch Number="22" Name="Harmonica 2" ProgramChange="22" />
+          <Patch Number="26" Name="Mellow Gt." ProgramChange="26" />
+          <Patch Number="27" Name="Clean Half" ProgramChange="27" />
+          <Patch Number="28" Name="Muted Dis.Gt" ProgramChange="28" />
+          <Patch Number="29" Name="Overdrive 2" ProgramChange="29" />
+          <Patch Number="30" Name="Dist. Gt2" ProgramChange="30" />
+          <Patch Number="32" Name="Rockabilly" ProgramChange="32" />
+          <Patch Number="33" Name="Fingered Bs2" ProgramChange="33" />
+          <Patch Number="34" Name="Picked Bass2" ProgramChange="34" />
+          <Patch Number="35" Name="Fretless Bs2" ProgramChange="35" />
+          <Patch Number="36" Name="Slap Pop" ProgramChange="36" />
+          <Patch Number="38" Name="SynthBass101" ProgramChange="38" />
+          <Patch Number="39" Name="SynthBass201" ProgramChange="39" />
+          <Patch Number="40" Name="Violin Atk" ProgramChange="40" />
+          <Patch Number="41" Name="Viola Atk." ProgramChange="41" />
+          <Patch Number="42" Name="Cello Atk." ProgramChange="42" />
+          <Patch Number="45" Name="Vcs&amp;Cbs Pizz" ProgramChange="45" />
+          <Patch Number="48" Name="Bright Str" ProgramChange="48" />
+          <Patch Number="49" Name="SlowStrings2" ProgramChange="49" />
+          <Patch Number="50" Name="OB Strings" ProgramChange="50" />
+          <Patch Number="51" Name="Syn.Strings5" ProgramChange="51" />
+          <Patch Number="56" Name="Trumpet 2" ProgramChange="56" />
+          <Patch Number="57" Name="Trombone 2" ProgramChange="57" />
+          <Patch Number="58" Name="Tuba 2" ProgramChange="58" />
+          <Patch Number="60" Name="Fr.Horn 2" ProgramChange="60" />
+          <Patch Number="61" Name="Brass ff" ProgramChange="61" />
+          <Patch Number="62" Name="JUNO Brass" ProgramChange="62" />
+          <Patch Number="63" Name="Soft Brass" ProgramChange="63" />
+          <Patch Number="66" Name="Tenor Sax" ProgramChange="66" />
+          <Patch Number="67" Name="Bari. Sax" ProgramChange="67" />
+          <Patch Number="72" Name="Piccolo" ProgramChange="72" />
+          <Patch Number="73" Name="Flute 2" ProgramChange="73" />
+          <Patch Number="77" Name="Shakuhachi" ProgramChange="77" />
+          <Patch Number="78" Name="Whistle 2" ProgramChange="78" />
+          <Patch Number="80" Name="MG Square" ProgramChange="80" />
+          <Patch Number="81" Name="OB2 Saw" ProgramChange="81" />
+          <Patch Number="82" Name="Vent Synth" ProgramChange="82" />
+          <Patch Number="83" Name="TB Lead" ProgramChange="83" />
+          <Patch Number="86" Name="Big Fives" ProgramChange="86" />
+          <Patch Number="87" Name="Big &amp; Raw" ProgramChange="87" />
+          <Patch Number="88" Name="Fantasia 2" ProgramChange="88" />
+          <Patch Number="89" Name="Thick Matrix" ProgramChange="89" />
+          <Patch Number="90" Name="80's PolySyn" ProgramChange="90" />
+          <Patch Number="91" Name="Heaven II" ProgramChange="91" />
+          <Patch Number="92" Name="SoftBellPad" ProgramChange="92" />
+          <Patch Number="93" Name="Tine Pad" ProgramChange="93" />
+          <Patch Number="94" Name="Vox Pad" ProgramChange="94" />
+          <Patch Number="95" Name="Polar Pad" ProgramChange="95" />
+          <Patch Number="96" Name="Harmo Rain" ProgramChange="96" />
+          <Patch Number="97" Name="Ancestral" ProgramChange="97" />
+          <Patch Number="98" Name="Syn Mallet" ProgramChange="98" />
+          <Patch Number="99" Name="Warm Atmos" ProgramChange="99" />
+          <Patch Number="100" Name="Shining Star" ProgramChange="100" />
+          <Patch Number="101" Name="Goblinson" ProgramChange="101" />
+          <Patch Number="102" Name="Echo Bell" ProgramChange="102" />
+          <Patch Number="103" Name="Star Theme 2" ProgramChange="103" />
+          <Patch Number="104" Name="Sitar 2" ProgramChange="104" />
+          <Patch Number="105" Name="Muted Banjo" ProgramChange="105" />
+          <Patch Number="106" Name="Tsugaru" ProgramChange="106" />
+          <Patch Number="107" Name="Gu Zheng" ProgramChange="107" />
+          <Patch Number="111" Name="Shanai 2" ProgramChange="111" />
+          <Patch Number="114" Name="Island Mlt" ProgramChange="114" />
+          <Patch Number="116" Name="Small Taiko" ProgramChange="116" />
+          <Patch Number="117" Name="Real Tom" ProgramChange="117" />
+          <Patch Number="119" Name="Reverse Cym2" ProgramChange="119" />
+          <Patch Number="120" Name="Gt.Cut Noise" ProgramChange="120" />
+          <Patch Number="121" Name="Fl.Key Click" ProgramChange="121" />
+          <Patch Number="122" Name="Rain" ProgramChange="122" />
+          <Patch Number="123" Name="Dog" ProgramChange="123" />
+          <Patch Number="124" Name="Telephone 2" ProgramChange="124" />
+          <Patch Number="125" Name="Car-Engine" ProgramChange="125" />
+          <Patch Number="126" Name="Laughing" ProgramChange="126" />
+          <Patch Number="127" Name="Machine Gun" ProgramChange="127" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 2 (MSB 2 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="2" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="2" Name="EG+Rhodes 2" ProgramChange="2" />
+          <Patch Number="17" Name="E.Organ 16+2" ProgramChange="17" />
+          <Patch Number="27" Name="Open Hard 1" ProgramChange="27" />
+          <Patch Number="28" Name="TC Muted Gt." ProgramChange="28" />
+          <Patch Number="29" Name="Overdrive 3" ProgramChange="29" />
+          <Patch Number="30" Name="Dazed Guitar" ProgramChange="30" />
+          <Patch Number="33" Name="Jazz Bass" ProgramChange="33" />
+          <Patch Number="34" Name="Picked Bass3" ProgramChange="34" />
+          <Patch Number="35" Name="Fretless Bs3" ProgramChange="35" />
+          <Patch Number="38" Name="CS Bass" ProgramChange="38" />
+          <Patch Number="39" Name="Modular Bass" ProgramChange="39" />
+          <Patch Number="45" Name="Chamber Pizz" ProgramChange="45" />
+          <Patch Number="48" Name="ChamberStr" ProgramChange="48" />
+          <Patch Number="50" Name="StackStrings" ProgramChange="50" />
+          <Patch Number="51" Name="JUNO Strings" ProgramChange="51" />
+          <Patch Number="56" Name="Trumpet" ProgramChange="56" />
+          <Patch Number="57" Name="Twin bones" ProgramChange="57" />
+          <Patch Number="60" Name="Horn + Orche" ProgramChange="60" />
+          <Patch Number="61" Name="Bones Sect." ProgramChange="61" />
+          <Patch Number="62" Name="StackBrass" ProgramChange="62" />
+          <Patch Number="63" Name="Warm Brass" ProgramChange="63" />
+          <Patch Number="73" Name="Flute Exp." ProgramChange="73" />
+          <Patch Number="80" Name="Hollow Mini" ProgramChange="80" />
+          <Patch Number="81" Name="Pulse Saw" ProgramChange="81" />
+          <Patch Number="82" Name="Pure PanLead" ProgramChange="82" />
+          <Patch Number="86" Name="5th Lead" ProgramChange="86" />
+          <Patch Number="87" Name="Fat &amp; Perky" ProgramChange="87" />
+          <Patch Number="88" Name="New Age Pad" ProgramChange="88" />
+          <Patch Number="89" Name="Horn Pad" ProgramChange="89" />
+          <Patch Number="90" Name="Polysynth 2" ProgramChange="90" />
+          <Patch Number="91" Name="SC Heaven" ProgramChange="91" />
+          <Patch Number="92" Name="JP8 Sqr Pad" ProgramChange="92" />
+          <Patch Number="93" Name="Panner Pad" ProgramChange="93" />
+          <Patch Number="94" Name="Vox Sweep" ProgramChange="94" />
+          <Patch Number="96" Name="African wood" ProgramChange="96" />
+          <Patch Number="97" Name="Prologue" ProgramChange="97" />
+          <Patch Number="98" Name="Soft Crystal" ProgramChange="98" />
+          <Patch Number="99" Name="Nylon Harp" ProgramChange="99" />
+          <Patch Number="100" Name="OB Stab" ProgramChange="100" />
+          <Patch Number="101" Name="50's Sci-Fi" ProgramChange="101" />
+          <Patch Number="102" Name="Echo Pan" ProgramChange="102" />
+          <Patch Number="104" Name="Detune Sitar" ProgramChange="104" />
+          <Patch Number="119" Name="Reverse Cym3" ProgramChange="119" />
+          <Patch Number="120" Name="String Slap" ProgramChange="120" />
+          <Patch Number="122" Name="Thunder" ProgramChange="122" />
+          <Patch Number="123" Name="Horse-Gallop" ProgramChange="123" />
+          <Patch Number="124" Name="DoorCreaking" ProgramChange="124" />
+          <Patch Number="125" Name="Car-Stop" ProgramChange="125" />
+          <Patch Number="126" Name="Screaming" ProgramChange="126" />
+          <Patch Number="127" Name="Lasergun" ProgramChange="127" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 3 (MSB 3 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="3" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="27" Name="Open Hard 2" ProgramChange="27" />
+          <Patch Number="29" Name="More Drive" ProgramChange="29" />
+          <Patch Number="30" Name="Distortion" ProgramChange="30" />
+          <Patch Number="33" Name="Jazz Bass 2" ProgramChange="33" />
+          <Patch Number="34" Name="Picked Bass4" ProgramChange="34" />
+          <Patch Number="35" Name="Fretless Bs4" ProgramChange="35" />
+          <Patch Number="38" Name="JP-4 Bass" ProgramChange="38" />
+          <Patch Number="39" Name="Seq Bass" ProgramChange="39" />
+          <Patch Number="45" Name="St.Pizzicato" ProgramChange="45" />
+          <Patch Number="48" Name="Cello sect." ProgramChange="48" />
+          <Patch Number="50" Name="JP Strings" ProgramChange="50" />
+          <Patch Number="60" Name="Wide FreHrns" ProgramChange="60" />
+          <Patch Number="62" Name="SH-5 Brass" ProgramChange="62" />
+          <Patch Number="73" Name="Flt Travelso" ProgramChange="73" />
+          <Patch Number="80" Name="Mellow FM" ProgramChange="80" />
+          <Patch Number="81" Name="Feline GR" ProgramChange="81" />
+          <Patch Number="86" Name="5th Ana.Clav" ProgramChange="86" />
+          <Patch Number="87" Name="JUNO Rave" ProgramChange="87" />
+          <Patch Number="88" Name="Bell Heaven" ProgramChange="88" />
+          <Patch Number="89" Name="Rotary Strng" ProgramChange="89" />
+          <Patch Number="90" Name="Poly King" ProgramChange="90" />
+          <Patch Number="92" Name="7thBelPad" ProgramChange="92" />
+          <Patch Number="96" Name="Anklung Pad" ProgramChange="96" />
+          <Patch Number="97" Name="Prologue 2" ProgramChange="97" />
+          <Patch Number="98" Name="Round Glock" ProgramChange="98" />
+          <Patch Number="99" Name="Harpvox" ProgramChange="99" />
+          <Patch Number="101" Name="Abduction" ProgramChange="101" />
+          <Patch Number="102" Name="Echo Pan 2" ProgramChange="102" />
+          <Patch Number="104" Name="Sitar 3" ProgramChange="104" />
+          <Patch Number="120" Name="Gt.CutNoise2" ProgramChange="120" />
+          <Patch Number="122" Name="Wind" ProgramChange="122" />
+          <Patch Number="123" Name="Bird 2" ProgramChange="123" />
+          <Patch Number="124" Name="Door" ProgramChange="124" />
+          <Patch Number="125" Name="Car-Pass" ProgramChange="125" />
+          <Patch Number="126" Name="Punch" ProgramChange="126" />
+          <Patch Number="127" Name="Explosion" ProgramChange="127" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 4 (MSB 4 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="4" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="27" Name="JC Clean Gt." ProgramChange="27" />
+          <Patch Number="30" Name="Dist.Fast" ProgramChange="30" />
+          <Patch Number="33" Name="Rock Bass" ProgramChange="33" />
+          <Patch Number="35" Name="Syn Fretless" ProgramChange="35" />
+          <Patch Number="38" Name="JP-8 Bass" ProgramChange="38" />
+          <Patch Number="39" Name="MG Bass" ProgramChange="39" />
+          <Patch Number="62" Name="MKS Brass" ProgramChange="62" />
+          <Patch Number="80" Name="CC Solo" ProgramChange="80" />
+          <Patch Number="81" Name="Big Lead" ProgramChange="81" />
+          <Patch Number="87" Name="JP8 BsLead 1" ProgramChange="87" />
+          <Patch Number="89" Name="OB Soft Pad" ProgramChange="89" />
+          <Patch Number="96" Name="Rattle Pad" ProgramChange="96" />
+          <Patch Number="97" Name="Hols Strings" ProgramChange="97" />
+          <Patch Number="98" Name="Loud Glock" ProgramChange="98" />
+          <Patch Number="99" Name="HollowReleas" ProgramChange="99" />
+          <Patch Number="101" Name="Auhbient" ProgramChange="101" />
+          <Patch Number="102" Name="Big Panner" ProgramChange="102" />
+          <Patch Number="120" Name="Dist.CutNoiz" ProgramChange="120" />
+          <Patch Number="122" Name="Stream" ProgramChange="122" />
+          <Patch Number="123" Name="Kitty" ProgramChange="123" />
+          <Patch Number="124" Name="Scratch" ProgramChange="124" />
+          <Patch Number="125" Name="Car-Crash" ProgramChange="125" />
+          <Patch Number="126" Name="Heart Beat" ProgramChange="126" />
+          <Patch Number="127" Name="Eruption" ProgramChange="127" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 5 (MSB 5 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="5" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="35" Name="Mr.Smooth" ProgramChange="35" />
+          <Patch Number="38" Name="P5 Bass" ProgramChange="38" />
+          <Patch Number="39" Name="Mg Oct Bass 1" ProgramChange="39" />
+          <Patch Number="80" Name="Shmoog" ProgramChange="80" />
+          <Patch Number="81" Name="Velo Lead" ProgramChange="81" />
+          <Patch Number="87" Name="JP8 BsLead 2" ProgramChange="87" />
+          <Patch Number="98" Name="GlockenChime" ProgramChange="98" />
+          <Patch Number="99" Name="Nylon+Rhodes" ProgramChange="99" />
+          <Patch Number="101" Name="LFO Pad" ProgramChange="101" />
+          <Patch Number="102" Name="Reso Panner" ProgramChange="102" />
+          <Patch Number="120" Name="Bass Slide" ProgramChange="120" />
+          <Patch Number="122" Name="Bubble" ProgramChange="122" />
+          <Patch Number="123" Name="Growl" ProgramChange="123" />
+          <Patch Number="124" Name="Wind Chimes" ProgramChange="124" />
+          <Patch Number="125" Name="Siren" ProgramChange="125" />
+          <Patch Number="126" Name="Footsteps" ProgramChange="126" />
+          <Patch Number="127" Name="Big Shot" ProgramChange="127" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 6 (MSB 6 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="6" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="38" Name="JPMG Bass" ProgramChange="38" />
+          <Patch Number="39" Name="MG Oct Bass2" ProgramChange="39" />
+          <Patch Number="80" Name="LM Square" ProgramChange="80" />
+          <Patch Number="81" Name="GR-300" ProgramChange="81" />
+          <Patch Number="87" Name="SH-5 Bs.Lead" ProgramChange="87" />
+          <Patch Number="98" Name="Clear Bells" ProgramChange="98" />
+          <Patch Number="99" Name="Ambient Pad" ProgramChange="99" />
+          <Patch Number="101" Name="Random Str" ProgramChange="101" />
+          <Patch Number="102" Name="Water Piano" ProgramChange="102" />
+          <Patch Number="120" Name="Pick Scrape" ProgramChange="120" />
+          <Patch Number="122" Name="Wind 2" ProgramChange="122" />
+          <Patch Number="125" Name="Train" ProgramChange="125" />
+          <Patch Number="126" Name="Applause 2" ProgramChange="126" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 7 (MSB 7 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="7" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="39" Name="MG Blip Bs" ProgramChange="39" />
+          <Patch Number="81" Name="LA Saw" ProgramChange="81" />
+          <Patch Number="98" Name="ChristmasBel" ProgramChange="98" />
+          <Patch Number="99" Name="Invisible" ProgramChange="99" />
+          <Patch Number="101" Name="Random Pad" ProgramChange="101" />
+          <Patch Number="124" Name="Scratch 2" ProgramChange="124" />
+          <Patch Number="125" Name="Jetplane" ProgramChange="125" />
+          <Patch Number="126" Name="Small Club" ProgramChange="126" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 8 (MSB 8 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="8" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="0" Name="Piano 1w" ProgramChange="0" />
+          <Patch Number="1" Name="Piano 2w" ProgramChange="1" />
+          <Patch Number="2" Name="Piano 3w" ProgramChange="2" />
+          <Patch Number="3" Name="Honky-tonk 2" ProgramChange="3" />
+          <Patch Number="4" Name="St.Soft EP" ProgramChange="4" />
+          <Patch Number="5" Name="Detuned EP 2" ProgramChange="5" />
+          <Patch Number="6" Name="Coupled Hps." ProgramChange="6" />
+          <Patch Number="7" Name="Comp Clav." ProgramChange="7" />
+          <Patch Number="11" Name="Vibraphone w" ProgramChange="11" />
+          <Patch Number="12" Name="Marimba w" ProgramChange="12" />
+          <Patch Number="14" Name="Church Bell" ProgramChange="14" />
+          <Patch Number="15" Name="Cimbalom" ProgramChange="15" />
+          <Patch Number="16" Name="Trem. Organ" ProgramChange="16" />
+          <Patch Number="17" Name="Chorus Or.2" ProgramChange="17" />
+          <Patch Number="18" Name="Rotary Org." ProgramChange="18" />
+          <Patch Number="19" Name="Church Org.2" ProgramChange="19" />
+          <Patch Number="20" Name="Wind Organ" ProgramChange="20" />
+          <Patch Number="21" Name="Accordion It" ProgramChange="21" />
+          <Patch Number="23" Name="Bandoneon 2" ProgramChange="23" />
+          <Patch Number="24" Name="Ukulele" ProgramChange="24" />
+          <Patch Number="25" Name="12-str.Gt" ProgramChange="25" />
+          <Patch Number="26" Name="Pedal Steel" ProgramChange="26" />
+          <Patch Number="27" Name="Chorus Gt." ProgramChange="27" />
+          <Patch Number="28" Name="Funk Pop" ProgramChange="28" />
+          <Patch Number="29" Name="LP OverDrvGt" ProgramChange="29" />
+          <Patch Number="30" Name="Feedback Gt." ProgramChange="30" />
+          <Patch Number="31" Name="Gt. Feedback" ProgramChange="31" />
+          <Patch Number="32" Name="Wild A.Bass" ProgramChange="32" />
+          <Patch Number="33" Name="ChorusJazzBs" ProgramChange="33" />
+          <Patch Number="34" Name="Muted PickBs" ProgramChange="34" />
+          <Patch Number="35" Name="Wood+FlessBs" ProgramChange="35" />
+          <Patch Number="36" Name="Reso Slap" ProgramChange="36" />
+          <Patch Number="37" Name="FM Slap" ProgramChange="37" />
+          <Patch Number="38" Name="Acid Bass" ProgramChange="38" />
+          <Patch Number="39" Name="Beef FM Bass" ProgramChange="39" />
+          <Patch Number="40" Name="Slow Violin" ProgramChange="40" />
+          <Patch Number="44" Name="Slow Tremolo" ProgramChange="44" />
+          <Patch Number="45" Name="Solo Pizz." ProgramChange="45" />
+          <Patch Number="48" Name="Orchestra" ProgramChange="48" />
+          <Patch Number="49" Name="Legato Str." ProgramChange="49" />
+          <Patch Number="50" Name="Syn.Strings3" ProgramChange="50" />
+          <Patch Number="51" Name="Air Strings" ProgramChange="51" />
+          <Patch Number="52" Name="St.ChoirAahs" ProgramChange="52" />
+          <Patch Number="53" Name="Voice Dahs" ProgramChange="53" />
+          <Patch Number="54" Name="Syn.Voice" ProgramChange="54" />
+          <Patch Number="55" Name="Impact Hit" ProgramChange="55" />
+          <Patch Number="56" Name="Flugel Horn" ProgramChange="56" />
+          <Patch Number="57" Name="Bs. Trombone" ProgramChange="57" />
+          <Patch Number="59" Name="Muted Horns" ProgramChange="59" />
+          <Patch Number="60" Name="F.Hrn Slow" ProgramChange="60" />
+          <Patch Number="61" Name="Brass 2" ProgramChange="61" />
+          <Patch Number="62" Name="Pro Brass" ProgramChange="62" />
+          <Patch Number="63" Name="SynBrass sfz" ProgramChange="63" />
+          <Patch Number="64" Name="SopranoExp." ProgramChange="64" />
+          <Patch Number="65" Name="AltoSax Exp." ProgramChange="65" />
+          <Patch Number="66" Name="BreathyTn." ProgramChange="66" />
+          <Patch Number="68" Name="Oboe Exp." ProgramChange="68" />
+          <Patch Number="71" Name="Bs Clarinet" ProgramChange="71" />
+          <Patch Number="72" Name="Nay" ProgramChange="72" />
+          <Patch Number="73" Name="Flute + Vln" ProgramChange="73" />
+          <Patch Number="75" Name="Kawala" ProgramChange="75" />
+          <Patch Number="80" Name="2600 Sine" ProgramChange="80" />
+          <Patch Number="81" Name="Doctor Solo" ProgramChange="81" />
+          <Patch Number="83" Name="Mad Lead" ProgramChange="83" />
+          <Patch Number="84" Name="Dist.Lead" ProgramChange="84" />
+          <Patch Number="85" Name="Vox Lead" ProgramChange="85" />
+          <Patch Number="86" Name="4th Lead" ProgramChange="86" />
+          <Patch Number="89" Name="Octave Pad" ProgramChange="89" />
+          <Patch Number="90" Name="Power Stack" ProgramChange="90" />
+          <Patch Number="91" Name="Cosmic Voice" ProgramChange="91" />
+          <Patch Number="94" Name="Horror Pad" ProgramChange="94" />
+          <Patch Number="95" Name="Converge" ProgramChange="95" />
+          <Patch Number="96" Name="Clavi Pad" ProgramChange="96" />
+          <Patch Number="97" Name="Rave" ProgramChange="97" />
+          <Patch Number="98" Name="Vibra Bells" ProgramChange="98" />
+          <Patch Number="99" Name="Pulsey Key" ProgramChange="99" />
+          <Patch Number="100" Name="Org Bell" ProgramChange="100" />
+          <Patch Number="101" Name="LowBirds Pad" ProgramChange="101" />
+          <Patch Number="102" Name="Pan Sequence" ProgramChange="102" />
+          <Patch Number="103" Name="Dream Pad" ProgramChange="103" />
+          <Patch Number="104" Name="Tambra" ProgramChange="104" />
+          <Patch Number="105" Name="Rabab" ProgramChange="105" />
+          <Patch Number="106" Name="Syn Shamisen" ProgramChange="106" />
+          <Patch Number="107" Name="Taisho Koto" ProgramChange="107" />
+          <Patch Number="108" Name="Sanza" ProgramChange="108" />
+          <Patch Number="109" Name="Didgeridoo" ProgramChange="109" />
+          <Patch Number="110" Name="Er Hu" ProgramChange="110" />
+          <Patch Number="111" Name="Pungi" ProgramChange="111" />
+          <Patch Number="112" Name="Bonang" ProgramChange="112" />
+          <Patch Number="113" Name="Atarigane" ProgramChange="113" />
+          <Patch Number="115" Name="Castanets" ProgramChange="115" />
+          <Patch Number="116" Name="Concert BD" ProgramChange="116" />
+          <Patch Number="117" Name="Melo. Tom 2" ProgramChange="117" />
+          <Patch Number="118" Name="808 Tom" ProgramChange="118" />
+          <Patch Number="119" Name="Rev.Snare 1" ProgramChange="119" />
+          <Patch Number="120" Name="Gt. FX Menu" ProgramChange="120" />
+          <Patch Number="124" Name="ScratchKey" ProgramChange="124" />
+          <Patch Number="125" Name="Starship" ProgramChange="125" />
+          <Patch Number="126" Name="ApplauseWave" ProgramChange="126" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 9 (MSB 9 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="9" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="4" Name="Cho.E.Piano" ProgramChange="4" />
+          <Patch Number="11" Name="Vibraphones" ProgramChange="11" />
+          <Patch Number="14" Name="Carillon" ProgramChange="14" />
+          <Patch Number="16" Name="Organ.o" ProgramChange="16" />
+          <Patch Number="17" Name="Octave Organ" ProgramChange="17" />
+          <Patch Number="21" Name="Dist. Accord" ProgramChange="21" />
+          <Patch Number="25" Name="Nylon+Steel" ProgramChange="25" />
+          <Patch Number="27" Name="JC Chorus Gt" ProgramChange="27" />
+          <Patch Number="29" Name="LP OverDrv" ProgramChange="29" />
+          <Patch Number="30" Name="Feedback Gt2" ProgramChange="30" />
+          <Patch Number="31" Name="Gt.Feedback2" ProgramChange="31" />
+          <Patch Number="36" Name="Unison Slap" ProgramChange="36" />
+          <Patch Number="38" Name="TB303 Bass" ProgramChange="38" />
+          <Patch Number="39" Name="Dly Bass" ProgramChange="39" />
+          <Patch Number="44" Name="Suspense Str" ProgramChange="44" />
+          <Patch Number="48" Name="Orchestra 2" ProgramChange="48" />
+          <Patch Number="49" Name="Warm Strings" ProgramChange="49" />
+          <Patch Number="50" Name="Syn.Strings4" ProgramChange="50" />
+          <Patch Number="52" Name="Melted Choir" ProgramChange="52" />
+          <Patch Number="54" Name="Silent Night" ProgramChange="54" />
+          <Patch Number="55" Name="Philly Hit" ProgramChange="55" />
+          <Patch Number="60" Name="Dual Horns" ProgramChange="60" />
+          <Patch Number="61" Name="Brass 3" ProgramChange="61" />
+          <Patch Number="62" Name="P5 Brass" ProgramChange="62" />
+          <Patch Number="63" Name="OB Brass" ProgramChange="63" />
+          <Patch Number="65" Name="Grow Sax" ProgramChange="65" />
+          <Patch Number="66" Name="St.Tenor Sax" ProgramChange="66" />
+          <Patch Number="72" Name="Nay Tremolo" ProgramChange="72" />
+          <Patch Number="80" Name="Sine Lead" ProgramChange="80" />
+          <Patch Number="81" Name="Fat Saw Lead" ProgramChange="81" />
+          <Patch Number="84" Name="Acid Guitar1" ProgramChange="84" />
+          <Patch Number="85" Name="LFO Vox" ProgramChange="85" />
+          <Patch Number="89" Name="Stack Pad" ProgramChange="89" />
+          <Patch Number="90" Name="Octave Stack" ProgramChange="90" />
+          <Patch Number="91" Name="Auh Vox" ProgramChange="91" />
+          <Patch Number="95" Name="Shwimmer" ProgramChange="95" />
+          <Patch Number="98" Name="Digi Bells" ProgramChange="98" />
+          <Patch Number="99" Name="Noise Piano" ProgramChange="99" />
+          <Patch Number="101" Name="Falling Down" ProgramChange="101" />
+          <Patch Number="102" Name="Aqua" ProgramChange="102" />
+          <Patch Number="103" Name="Silky Pad" ProgramChange="103" />
+          <Patch Number="105" Name="San Xian" ProgramChange="105" />
+          <Patch Number="110" Name="Gao Hu" ProgramChange="110" />
+          <Patch Number="112" Name="Gender" ProgramChange="112" />
+          <Patch Number="117" Name="Rock Tom" ProgramChange="117" />
+          <Patch Number="118" Name="Elec Perc" ProgramChange="118" />
+          <Patch Number="119" Name="Rev.Snare 2" ProgramChange="119" />
+          <Patch Number="120" Name="Bartok Pizz." ProgramChange="120" />
+          <Patch Number="124" Name="TapeRewind" ProgramChange="124" />
+          <Patch Number="125" Name="Burst Noise" ProgramChange="125" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 10 (MSB 10 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="10" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="4" Name="SilentRhodes" ProgramChange="4" />
+          <Patch Number="38" Name="Tekno Bass" ProgramChange="38" />
+          <Patch Number="39" Name="X Wire Bass" ProgramChange="39" />
+          <Patch Number="48" Name="Tremolo Orch" ProgramChange="48" />
+          <Patch Number="49" Name="St.Slow Str." ProgramChange="49" />
+          <Patch Number="52" Name="Church Choir" ProgramChange="52" />
+          <Patch Number="55" Name="Double Hit" ProgramChange="55" />
+          <Patch Number="61" Name="Brass sfz" ProgramChange="61" />
+          <Patch Number="63" Name="Reso Brass" ProgramChange="63" />
+          <Patch Number="80" Name="KG Lead" ProgramChange="80" />
+          <Patch Number="84" Name="Acid Guitar2" ProgramChange="84" />
+          <Patch Number="90" Name="Reso Stack" ProgramChange="90" />
+          <Patch Number="91" Name="AuhAuh" ProgramChange="91" />
+          <Patch Number="95" Name="Celestial Pd" ProgramChange="95" />
+          <Patch Number="98" Name="Music Bell" ProgramChange="98" />
+          <Patch Number="101" Name="LFO RAVE" ProgramChange="101" />
+          <Patch Number="112" Name="Gamelan Gong" ProgramChange="112" />
+          <Patch Number="118" Name="Sine Perc." ProgramChange="118" />
+          <Patch Number="120" Name="Guitar Slap" ProgramChange="120" />
+          <Patch Number="124" Name="Phono Noise" ProgramChange="124" />
+          <Patch Number="125" Name="Calculating" ProgramChange="125" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 11 (MSB 11 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="11" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="38" Name="TB303 Bass 2" ProgramChange="38" />
+          <Patch Number="39" Name="WireStr Bss" ProgramChange="39" />
+          <Patch Number="48" Name="Choir Str." ProgramChange="48" />
+          <Patch Number="55" Name="Perc.Hit" ProgramChange="55" />
+          <Patch Number="81" Name="D-50 Fat Saw" ProgramChange="81" />
+          <Patch Number="90" Name="Techno Stack" ProgramChange="90" />
+          <Patch Number="91" Name="Vocorderman" ProgramChange="91" />
+          <Patch Number="95" Name="Bag Sweep" ProgramChange="95" />
+          <Patch Number="98" Name="Analog Bell" ProgramChange="98" />
+          <Patch Number="101" Name="LFO Horror" ProgramChange="101" />
+          <Patch Number="112" Name="St.Gamelan" ProgramChange="112" />
+          <Patch Number="118" Name="606 Tom" ProgramChange="118" />
+          <Patch Number="120" Name="Chord Stroke" ProgramChange="120" />
+          <Patch Number="124" Name="MC-500 Beep" ProgramChange="124" />
+          <Patch Number="125" Name="Perc. Bang" ProgramChange="125" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 12 (MSB 12 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="12" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="38" Name="Kicked TB303" ProgramChange="38" />
+          <Patch Number="39" Name="Blip Bass" ProgramChange="39" />
+          <Patch Number="48" Name="Strings+Horn" ProgramChange="48" />
+          <Patch Number="55" Name="Shock Wave" ProgramChange="55" />
+          <Patch Number="101" Name="LFO Techno" ProgramChange="101" />
+          <Patch Number="112" Name="Jang-Gu" ProgramChange="112" />
+          <Patch Number="118" Name="909 Tom" ProgramChange="118" />
+          <Patch Number="120" Name="Biwa Stroke" ProgramChange="120" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 13 (MSB 13 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="13" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="38" Name="TB303 Saw Bs" ProgramChange="38" />
+          <Patch Number="39" Name="RubberBass 1" ProgramChange="39" />
+          <Patch Number="101" Name="Alternative" ProgramChange="101" />
+          <Patch Number="120" Name="Biwa Tremolo" ProgramChange="120" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 14 (MSB 14 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="14" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="38" Name="Rubber303 Bs" ProgramChange="38" />
+          <Patch Number="101" Name="UFO FX" ProgramChange="101" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 15 (MSB 15 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="15" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="38" Name="Reso 303 Bs" ProgramChange="38" />
+          <Patch Number="101" Name="Gargle Man" ProgramChange="101" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 16 (MSB 16 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="16" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="0" Name="European Pf" ProgramChange="0" />
+          <Patch Number="1" Name="Dance Piano" ProgramChange="1" />
+          <Patch Number="4" Name="FM+SA EP" ProgramChange="4" />
+          <Patch Number="5" Name="St.FM EP" ProgramChange="5" />
+          <Patch Number="6" Name="Harpsi.w" ProgramChange="6" />
+          <Patch Number="7" Name="Reso Clav." ProgramChange="7" />
+          <Patch Number="12" Name="Barafon" ProgramChange="12" />
+          <Patch Number="15" Name="Zither 1" ProgramChange="15" />
+          <Patch Number="16" Name="60's Organ 1" ProgramChange="16" />
+          <Patch Number="18" Name="Rotary Org.S" ProgramChange="18" />
+          <Patch Number="19" Name="Church Org.3" ProgramChange="19" />
+          <Patch Number="21" Name="Cho. Accord" ProgramChange="21" />
+          <Patch Number="23" Name="Bandoneon 3" ProgramChange="23" />
+          <Patch Number="24" Name="Nylon Gt.o" ProgramChange="24" />
+          <Patch Number="25" Name="Mandolin" ProgramChange="25" />
+          <Patch Number="27" Name="TC FrontPick" ProgramChange="27" />
+          <Patch Number="28" Name="Funk Gt.2" ProgramChange="28" />
+          <Patch Number="30" Name="Power Guitar" ProgramChange="30" />
+          <Patch Number="31" Name="Ac.Gt.Harmnx" ProgramChange="31" />
+          <Patch Number="32" Name="+ OHH" ProgramChange="32" />
+          <Patch Number="33" Name="F.Bass/Harm." ProgramChange="33" />
+          <Patch Number="34" Name="P.Bass/Harm." ProgramChange="34" />
+          <Patch Number="38" Name="Reso SH Bass" ProgramChange="38" />
+          <Patch Number="39" Name="RubberBass 2" ProgramChange="39" />
+          <Patch Number="45" Name="Solo Spic." ProgramChange="45" />
+          <Patch Number="46" Name="Synth Harp" ProgramChange="46" />
+          <Patch Number="48" Name="St. Strings" ProgramChange="48" />
+          <Patch Number="50" Name="High Strings" ProgramChange="50" />
+          <Patch Number="52" Name="Choir Hahs" ProgramChange="52" />
+          <Patch Number="54" Name="VP330 Choir" ProgramChange="54" />
+          <Patch Number="55" Name="Lo Fi Rave" ProgramChange="55" />
+          <Patch Number="56" Name="4th Trumpets" ProgramChange="56" />
+          <Patch Number="60" Name="Synth Horn" ProgramChange="60" />
+          <Patch Number="61" Name="Brass Fall" ProgramChange="61" />
+          <Patch Number="62" Name="Oct SynBrass" ProgramChange="62" />
+          <Patch Number="63" Name="Velo Brass 1" ProgramChange="63" />
+          <Patch Number="65" Name="AltoSax + Tp" ProgramChange="65" />
+          <Patch Number="68" Name="Multi Reed" ProgramChange="68" />
+          <Patch Number="71" Name="Multi Wind" ProgramChange="71" />
+          <Patch Number="72" Name="Di" ProgramChange="72" />
+          <Patch Number="73" Name="Tron Flute" ProgramChange="73" />
+          <Patch Number="75" Name="Zampona" ProgramChange="75" />
+          <Patch Number="80" Name="P5 Square" ProgramChange="80" />
+          <Patch Number="81" Name="Waspy Synth" ProgramChange="81" />
+          <Patch Number="84" Name="P5 Sync Lead" ProgramChange="84" />
+          <Patch Number="98" Name="Choral Bells" ProgramChange="98" />
+          <Patch Number="101" Name="Sweep FX" ProgramChange="101" />
+          <Patch Number="103" Name="New Century" ProgramChange="103" />
+          <Patch Number="104" Name="Tamboura" ProgramChange="104" />
+          <Patch Number="105" Name="Gopichant" ProgramChange="105" />
+          <Patch Number="107" Name="Kanoon" ProgramChange="107" />
+          <Patch Number="111" Name="Hichiriki" ProgramChange="111" />
+          <Patch Number="112" Name="RAMA Cymbal" ProgramChange="112" />
+          <Patch Number="113" Name="Tambourine" ProgramChange="113" />
+          <Patch Number="115" Name="Angklung" ProgramChange="115" />
+          <Patch Number="116" Name="Jungle BD" ProgramChange="116" />
+          <Patch Number="117" Name="Rash SD" ProgramChange="117" />
+          <Patch Number="119" Name="Rev.Kick 1" ProgramChange="119" />
+          <Patch Number="122" Name="Pink Noise" ProgramChange="122" />
+          <Patch Number="126" Name="Voice One" ProgramChange="126" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 17 (MSB 17 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="17" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="4" Name="Dist E.Piano" ProgramChange="4" />
+          <Patch Number="12" Name="Barafon 2" ProgramChange="12" />
+          <Patch Number="15" Name="Zither 2" ProgramChange="15" />
+          <Patch Number="16" Name="60's Organ 2" ProgramChange="16" />
+          <Patch Number="18" Name="Rock Organ 1" ProgramChange="18" />
+          <Patch Number="25" Name="Mandolin 2" ProgramChange="25" />
+          <Patch Number="27" Name="TC Rear Pick" ProgramChange="27" />
+          <Patch Number="30" Name="Power Gt.2" ProgramChange="30" />
+          <Patch Number="38" Name="303 Sqr Bs" ProgramChange="38" />
+          <Patch Number="39" Name="SH101 Bass 1" ProgramChange="39" />
+          <Patch Number="50" Name="Hybrid Str." ProgramChange="50" />
+          <Patch Number="54" Name="Vinyl Choir" ProgramChange="54" />
+          <Patch Number="55" Name="Techno Hit" ProgramChange="55" />
+          <Patch Number="61" Name="Trumpet Fall" ProgramChange="61" />
+          <Patch Number="62" Name="Hybrid Brass" ProgramChange="62" />
+          <Patch Number="63" Name="Transbrass" ProgramChange="63" />
+          <Patch Number="75" Name="Zampona Atk" ProgramChange="75" />
+          <Patch Number="80" Name="OB Square" ProgramChange="80" />
+          <Patch Number="81" Name="PM Lead" ProgramChange="81" />
+          <Patch Number="84" Name="Fat Sync Lead" ProgramChange="84" />
+          <Patch Number="98" Name="Air Bells" ProgramChange="98" />
+          <Patch Number="103" Name="7th Atmos." ProgramChange="103" />
+          <Patch Number="115" Name="Angkl Rhythm" ProgramChange="115" />
+          <Patch Number="116" Name="Techno BD" ProgramChange="116" />
+          <Patch Number="117" Name="House SD" ProgramChange="117" />
+          <Patch Number="119" Name="Rev.ConBD" ProgramChange="119" />
+          <Patch Number="122" Name="White Noise" ProgramChange="122" />
+          <Patch Number="126" Name="Voice Two" ProgramChange="126" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 18 (MSB 18 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="18" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="16" Name="60's Organ 3" ProgramChange="16" />
+          <Patch Number="18" Name="Rock Organ 2" ProgramChange="18" />
+          <Patch Number="25" Name="MandolinTrem" ProgramChange="25" />
+          <Patch Number="27" Name="TC Clean ff" ProgramChange="27" />
+          <Patch Number="30" Name="5th Dist." ProgramChange="30" />
+          <Patch Number="38" Name="TB303 DistBs" ProgramChange="38" />
+          <Patch Number="39" Name="SH101 Bass 2" ProgramChange="39" />
+          <Patch Number="55" Name="Dist.Hit" ProgramChange="55" />
+          <Patch Number="80" Name="JP-8 Square" ProgramChange="80" />
+          <Patch Number="81" Name="CS Saw Lead" ProgramChange="81" />
+          <Patch Number="84" Name="Rock Lead" ProgramChange="84" />
+          <Patch Number="98" Name="Bell Harp" ProgramChange="98" />
+          <Patch Number="103" Name="Galaxy Way" ProgramChange="103" />
+          <Patch Number="116" Name="Bounce" ProgramChange="116" />
+          <Patch Number="117" Name="Jungle SD" ProgramChange="117" />
+          <Patch Number="126" Name="Voice Three" ProgramChange="126" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 19 (MSB 19 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="19" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="16" Name="Farf Organ" ProgramChange="16" />
+          <Patch Number="27" Name="TC Clean 2" ProgramChange="27" />
+          <Patch Number="39" Name="Smooth Bass" ProgramChange="39" />
+          <Patch Number="55" Name="Bam Hit" ProgramChange="55" />
+          <Patch Number="84" Name="5th DecaSync" ProgramChange="84" />
+          <Patch Number="98" Name="Gamelimba" ProgramChange="98" />
+          <Patch Number="107" Name="Kanoon+Choir" ProgramChange="107" />
+          <Patch Number="117" Name="909 SD" ProgramChange="117" />
+          <Patch Number="126" Name="Voice Tah" ProgramChange="126" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 20 (MSB 20 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="20" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="39" Name="SH101 Bass 3" ProgramChange="39" />
+          <Patch Number="55" Name="Bit Hit" ProgramChange="55" />
+          <Patch Number="84" Name="Dirty Sync" ProgramChange="84" />
+          <Patch Number="98" Name="JUNO Bell" ProgramChange="98" />
+          <Patch Number="126" Name="Voice Whey" ProgramChange="126" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 21 (MSB 21 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="21" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="39" Name="Spike Bass" ProgramChange="39" />
+          <Patch Number="55" Name="Bim Hit" ProgramChange="55" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 22 (MSB 22 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="22" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="39" Name="House Bass" ProgramChange="39" />
+          <Patch Number="55" Name="Technorg Hit" ProgramChange="55" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 23 (MSB 23 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="23" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="39" Name="KG Bass" ProgramChange="39" />
+          <Patch Number="55" Name="Rave Hit" ProgramChange="55" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 24 (MSB 24 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="24" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="0" Name="Piano + Str." ProgramChange="0" />
+          <Patch Number="4" Name="Wurly" ProgramChange="4" />
+          <Patch Number="5" Name="Hard FM EP" ProgramChange="5" />
+          <Patch Number="6" Name="Harpsi.o" ProgramChange="6" />
+          <Patch Number="7" Name="Clav.o" ProgramChange="7" />
+          <Patch Number="12" Name="Log drum" ProgramChange="12" />
+          <Patch Number="15" Name="Dulcimer" ProgramChange="15" />
+          <Patch Number="16" Name="Cheese Organ" ProgramChange="16" />
+          <Patch Number="18" Name="Rotary Org.F" ProgramChange="18" />
+          <Patch Number="19" Name="Organ Flute" ProgramChange="19" />
+          <Patch Number="21" Name="Hard Accord" ProgramChange="21" />
+          <Patch Number="24" Name="Velo Harmnix" ProgramChange="24" />
+          <Patch Number="30" Name="Rock Rhythm" ProgramChange="30" />
+          <Patch Number="31" Name="E.Bass Harm." ProgramChange="31" />
+          <Patch Number="38" Name="Arpeggio Bs" ProgramChange="38" />
+          <Patch Number="39" Name="Sync Bass" ProgramChange="39" />
+          <Patch Number="48" Name="Velo Strings" ProgramChange="48" />
+          <Patch Number="50" Name="Tron Strings" ProgramChange="50" />
+          <Patch Number="52" Name="Chorus Lahs" ProgramChange="52" />
+          <Patch Number="55" Name="Strings Hit" ProgramChange="55" />
+          <Patch Number="56" Name="Bright Tp." ProgramChange="56" />
+          <Patch Number="60" Name="F.Horn Rip" ProgramChange="60" />
+          <Patch Number="61" Name="Octave Brass" ProgramChange="61" />
+          <Patch Number="80" Name="Pulse Lead" ProgramChange="80" />
+          <Patch Number="81" Name="MG Saw 1" ProgramChange="81" />
+          <Patch Number="84" Name="JUNO Sub Osc" ProgramChange="84" />
+          <Patch Number="105" Name="Oud" ProgramChange="105" />
+          <Patch Number="107" Name="Oct Harp" ProgramChange="107" />
+          <Patch Number="111" Name="Mizmar" ProgramChange="111" />
+          <Patch Number="115" Name="Finger Snaps" ProgramChange="115" />
+          <Patch Number="119" Name="Rev.Tom 1" ProgramChange="119" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 25 (MSB 25 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="25" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="4" Name="Hard Rhodes" ProgramChange="4" />
+          <Patch Number="16" Name="D-50 Organ" ProgramChange="16" />
+          <Patch Number="21" Name="Soft Accord" ProgramChange="21" />
+          <Patch Number="30" Name="Rock Rhythm2" ProgramChange="30" />
+          <Patch Number="39" Name="MG 5th Bass" ProgramChange="39" />
+          <Patch Number="50" Name="Noiz Strings" ProgramChange="50" />
+          <Patch Number="55" Name="Stack Hit" ProgramChange="55" />
+          <Patch Number="56" Name="Warm Tp." ProgramChange="56" />
+          <Patch Number="61" Name="Brass + Reed" ProgramChange="61" />
+          <Patch Number="80" Name="JP8 PulseLd1" ProgramChange="80" />
+          <Patch Number="81" Name="MG Saw 2" ProgramChange="81" />
+          <Patch Number="119" Name="Rev.Tom 2" ProgramChange="119" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 26 (MSB 26 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="26" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="4" Name="MellowRhodes" ProgramChange="4" />
+          <Patch Number="16" Name="JUNO Organ" ProgramChange="16" />
+          <Patch Number="39" Name="RND Bass" ProgramChange="39" />
+          <Patch Number="80" Name="JP8 PulseLd2" ProgramChange="80" />
+          <Patch Number="81" Name="OB Saw 1" ProgramChange="81" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 27 (MSB 27 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="27" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="16" Name="Hybrid Organ" ProgramChange="16" />
+          <Patch Number="39" Name="WowMG Bass" ProgramChange="39" />
+          <Patch Number="80" Name="MG Reso. Pls" ProgramChange="80" />
+          <Patch Number="81" Name="OB Saw 2" ProgramChange="81" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 28 (MSB 28 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="28" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="16" Name="VS Organ" ProgramChange="16" />
+          <Patch Number="39" Name="Bubble Bass" ProgramChange="39" />
+          <Patch Number="81" Name="D-50 Saw" ProgramChange="81" />
+          <Patch Number="105" Name="Oud+Strings" ProgramChange="105" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 29 (MSB 29 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="29" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="16" Name="Digi Church" ProgramChange="16" />
+          <Patch Number="81" Name="SH-101 Saw" ProgramChange="81" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 30 (MSB 30 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="30" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="81" Name="CS Saw" ProgramChange="81" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 31 (MSB 31 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="31" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="81" Name="MG Saw Lead" ProgramChange="81" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 32 (MSB 32 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="32" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="6" Name="Synth Harpsi" ProgramChange="6" />
+          <Patch Number="7" Name="Analog Clav." ProgramChange="7" />
+          <Patch Number="16" Name="70's E.Organ" ProgramChange="16" />
+          <Patch Number="17" Name="Perc.Organ" ProgramChange="17" />
+          <Patch Number="19" Name="Trem.Flute" ProgramChange="19" />
+          <Patch Number="24" Name="Nylon Gt 2" ProgramChange="24" />
+          <Patch Number="25" Name="Steel Gt.2" ProgramChange="25" />
+          <Patch Number="48" Name="Oct Strings1" ProgramChange="48" />
+          <Patch Number="52" Name="Chorus Aahs" ProgramChange="52" />
+          <Patch Number="56" Name="Syn. Trumpet" ProgramChange="56" />
+          <Patch Number="81" Name="OB Saw Lead" ProgramChange="81" />
+          <Patch Number="105" Name="Pi Pa" ProgramChange="105" />
+          <Patch Number="111" Name="Suona 1" ProgramChange="111" />
+          <Patch Number="115" Name="909 HandClap" ProgramChange="115" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 33 (MSB 33 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="33" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="7" Name="JP8 Clav. 1" ProgramChange="7" />
+          <Patch Number="16" Name="Even Bar" ProgramChange="16" />
+          <Patch Number="19" Name="Theater Org." ProgramChange="19" />
+          <Patch Number="48" Name="Oct Strings2" ProgramChange="48" />
+          <Patch Number="52" Name="Male Aah+Str" ProgramChange="52" />
+          <Patch Number="81" Name="P5 Saw Lead" ProgramChange="81" />
+          <Patch Number="111" Name="Suona 2" ProgramChange="111" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 34 (MSB 34 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="34" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="81" Name="MG unison" ProgramChange="81" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 35 (MSB 35 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="35" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="7" Name="JP8 Clav. 2" ProgramChange="7" />
+          <Patch Number="81" Name="Oct Saw Lead" ProgramChange="81" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 40 (MSB 40 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="40" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="16" Name="Organ Bass" ProgramChange="16" />
+          <Patch Number="24" Name="Lequint Gt." ProgramChange="24" />
+          <Patch Number="81" Name="SequenceSaw1" ProgramChange="81" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 41 (MSB 41 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="41" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="81" Name="SequenceSaw2" ProgramChange="81" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 42 (MSB 42 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="42" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="81" Name="Reso Saw" ProgramChange="81" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 43 (MSB 43 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="43" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="81" Name="Cheese Saw 1" ProgramChange="81" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 44 (MSB 44 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="44" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="81" Name="Cheese Saw 2" ProgramChange="81" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 45 (MSB 45 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="45" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="81" Name="Rhythmic Saw" ProgramChange="81" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88Pro Var 48 (MSB 48 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="48" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="16" Name="5th Organ" ProgramChange="16" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 0 (MSB 0 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="0" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="0" Name="Piano 1" ProgramChange="0" />
+          <Patch Number="1" Name="Piano 2" ProgramChange="1" />
+          <Patch Number="2" Name="Piano 3" ProgramChange="2" />
+          <Patch Number="3" Name="Honky-tonk" ProgramChange="3" />
+          <Patch Number="4" Name="E.Piano 1" ProgramChange="4" />
+          <Patch Number="5" Name="E.Piano 2" ProgramChange="5" />
+          <Patch Number="6" Name="Harpsichord" ProgramChange="6" />
+          <Patch Number="7" Name="Clav." ProgramChange="7" />
+          <Patch Number="8" Name="Celesta" ProgramChange="8" />
+          <Patch Number="9" Name="Glocknspiel" ProgramChange="9" />
+          <Patch Number="10" Name="Music Box" ProgramChange="10" />
+          <Patch Number="11" Name="Vibraphone" ProgramChange="11" />
+          <Patch Number="12" Name="Marimba" ProgramChange="12" />
+          <Patch Number="13" Name="Xylophone" ProgramChange="13" />
+          <Patch Number="14" Name="Tubularbell" ProgramChange="14" />
+          <Patch Number="15" Name="Santur" ProgramChange="15" />
+          <Patch Number="16" Name="Organ 1" ProgramChange="16" />
+          <Patch Number="17" Name="Organ 2" ProgramChange="17" />
+          <Patch Number="18" Name="Organ 3" ProgramChange="18" />
+          <Patch Number="19" Name="ChurchOrg.1" ProgramChange="19" />
+          <Patch Number="20" Name="Reed Organ" ProgramChange="20" />
+          <Patch Number="21" Name="AccordionFr" ProgramChange="21" />
+          <Patch Number="22" Name="Harmonica" ProgramChange="22" />
+          <Patch Number="23" Name="Bandoneon" ProgramChange="23" />
+          <Patch Number="24" Name="Nylonstr.Gt" ProgramChange="24" />
+          <Patch Number="25" Name="Steelstr.Gt" ProgramChange="25" />
+          <Patch Number="26" Name="Jazz Gt." ProgramChange="26" />
+          <Patch Number="27" Name="Clean Gt." ProgramChange="27" />
+          <Patch Number="28" Name="Muted Gt." ProgramChange="28" />
+          <Patch Number="29" Name="OverdriveGt" ProgramChange="29" />
+          <Patch Number="30" Name="DistortionGt" ProgramChange="30" />
+          <Patch Number="31" Name="Gt.Harmonix" ProgramChange="31" />
+          <Patch Number="32" Name="AcousticBs." ProgramChange="32" />
+          <Patch Number="33" Name="FingeredBs." ProgramChange="33" />
+          <Patch Number="34" Name="Picked Bass" ProgramChange="34" />
+          <Patch Number="35" Name="FretlessBs." ProgramChange="35" />
+          <Patch Number="36" Name="Slap Bass 1" ProgramChange="36" />
+          <Patch Number="37" Name="Slap Bass 2" ProgramChange="37" />
+          <Patch Number="38" Name="SynthBass 1" ProgramChange="38" />
+          <Patch Number="39" Name="SynthBass 2" ProgramChange="39" />
+          <Patch Number="40" Name="Violin" ProgramChange="40" />
+          <Patch Number="41" Name="Viola" ProgramChange="41" />
+          <Patch Number="42" Name="Cello" ProgramChange="42" />
+          <Patch Number="43" Name="Contrabass" ProgramChange="43" />
+          <Patch Number="44" Name="Tremolo Str" ProgramChange="44" />
+          <Patch Number="45" Name="Pizz. Str." ProgramChange="45" />
+          <Patch Number="46" Name="Harp" ProgramChange="46" />
+          <Patch Number="47" Name="Timpani" ProgramChange="47" />
+          <Patch Number="48" Name="Strings" ProgramChange="48" />
+          <Patch Number="49" Name="SlowStrings" ProgramChange="49" />
+          <Patch Number="50" Name="SynStrings1" ProgramChange="50" />
+          <Patch Number="51" Name="SynStrings2" ProgramChange="51" />
+          <Patch Number="52" Name="Choir Aahs" ProgramChange="52" />
+          <Patch Number="53" Name="Voice Oohs" ProgramChange="53" />
+          <Patch Number="54" Name="SynVox" ProgramChange="54" />
+          <Patch Number="55" Name="Orch. Hit" ProgramChange="55" />
+          <Patch Number="56" Name="Trumpet" ProgramChange="56" />
+          <Patch Number="57" Name="Trombone" ProgramChange="57" />
+          <Patch Number="58" Name="Tuba" ProgramChange="58" />
+          <Patch Number="59" Name="Muted Tp." ProgramChange="59" />
+          <Patch Number="60" Name="FrenchHorns" ProgramChange="60" />
+          <Patch Number="61" Name="Brass 1" ProgramChange="61" />
+          <Patch Number="62" Name="SynthBrass1" ProgramChange="62" />
+          <Patch Number="63" Name="Syn.Brass 2" ProgramChange="63" />
+          <Patch Number="64" Name="Soprano Sax" ProgramChange="64" />
+          <Patch Number="65" Name="Alto Sax" ProgramChange="65" />
+          <Patch Number="66" Name="Tenor Sax" ProgramChange="66" />
+          <Patch Number="67" Name="BaritoneSax" ProgramChange="67" />
+          <Patch Number="68" Name="Oboe" ProgramChange="68" />
+          <Patch Number="69" Name="EnglishHorn" ProgramChange="69" />
+          <Patch Number="70" Name="Bassoon" ProgramChange="70" />
+          <Patch Number="71" Name="Clarinet" ProgramChange="71" />
+          <Patch Number="72" Name="Piccolo" ProgramChange="72" />
+          <Patch Number="73" Name="Flute" ProgramChange="73" />
+          <Patch Number="74" Name="Recorder" ProgramChange="74" />
+          <Patch Number="75" Name="Pan Flute" ProgramChange="75" />
+          <Patch Number="76" Name="Bottle Blow" ProgramChange="76" />
+          <Patch Number="77" Name="Shakuhachi" ProgramChange="77" />
+          <Patch Number="78" Name="Whistle" ProgramChange="78" />
+          <Patch Number="79" Name="Ocarina" ProgramChange="79" />
+          <Patch Number="80" Name="Square Wave" ProgramChange="80" />
+          <Patch Number="81" Name="Saw Wave" ProgramChange="81" />
+          <Patch Number="82" Name="SynCalliope" ProgramChange="82" />
+          <Patch Number="83" Name="ChifferLead" ProgramChange="83" />
+          <Patch Number="84" Name="Charang" ProgramChange="84" />
+          <Patch Number="85" Name="Solo Vox" ProgramChange="85" />
+          <Patch Number="86" Name="5th Saw" ProgramChange="86" />
+          <Patch Number="87" Name="Bass &amp; Lead" ProgramChange="87" />
+          <Patch Number="88" Name="Fantasia" ProgramChange="88" />
+          <Patch Number="89" Name="Warm Pad" ProgramChange="89" />
+          <Patch Number="90" Name="Polysynth" ProgramChange="90" />
+          <Patch Number="91" Name="Space Voice" ProgramChange="91" />
+          <Patch Number="92" Name="Bowed Glass" ProgramChange="92" />
+          <Patch Number="93" Name="Metal Pad" ProgramChange="93" />
+          <Patch Number="94" Name="Halo Pad" ProgramChange="94" />
+          <Patch Number="95" Name="Sweep Pad" ProgramChange="95" />
+          <Patch Number="96" Name="Ice Rain" ProgramChange="96" />
+          <Patch Number="97" Name="Soundtrack" ProgramChange="97" />
+          <Patch Number="98" Name="Crystal" ProgramChange="98" />
+          <Patch Number="99" Name="Atmosphere" ProgramChange="99" />
+          <Patch Number="100" Name="Brightness" ProgramChange="100" />
+          <Patch Number="101" Name="Goblin" ProgramChange="101" />
+          <Patch Number="102" Name="Echo Drops" ProgramChange="102" />
+          <Patch Number="103" Name="Star Theme" ProgramChange="103" />
+          <Patch Number="104" Name="Sitar" ProgramChange="104" />
+          <Patch Number="105" Name="Banjo" ProgramChange="105" />
+          <Patch Number="106" Name="Shamisen" ProgramChange="106" />
+          <Patch Number="107" Name="Koto" ProgramChange="107" />
+          <Patch Number="108" Name="Kalimba" ProgramChange="108" />
+          <Patch Number="109" Name="Bagpipe" ProgramChange="109" />
+          <Patch Number="110" Name="Fiddle" ProgramChange="110" />
+          <Patch Number="111" Name="Shanai" ProgramChange="111" />
+          <Patch Number="112" Name="Tinkle Bell" ProgramChange="112" />
+          <Patch Number="113" Name="Agogo" ProgramChange="113" />
+          <Patch Number="114" Name="Steel Drums" ProgramChange="114" />
+          <Patch Number="115" Name="Woodblock" ProgramChange="115" />
+          <Patch Number="116" Name="Taiko" ProgramChange="116" />
+          <Patch Number="117" Name="Melo. Tom 1" ProgramChange="117" />
+          <Patch Number="118" Name="Synth Drum" ProgramChange="118" />
+          <Patch Number="119" Name="Reverse Cym" ProgramChange="119" />
+          <Patch Number="120" Name="Gt.FretNoiz" ProgramChange="120" />
+          <Patch Number="121" Name="BreathNoise" ProgramChange="121" />
+          <Patch Number="122" Name="Seashore" ProgramChange="122" />
+          <Patch Number="123" Name="Bird" ProgramChange="123" />
+          <Patch Number="124" Name="Telephone 1" ProgramChange="124" />
+          <Patch Number="125" Name="Helicopter" ProgramChange="125" />
+          <Patch Number="126" Name="Applause" ProgramChange="126" />
+          <Patch Number="127" Name="Gun Shot" ProgramChange="127" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 1 (MSB 1 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="1" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="2" Name="EG+Rhodes 1" ProgramChange="2" />
+          <Patch Number="11" Name="Hard Vibe" ProgramChange="11" />
+          <Patch Number="15" Name="Santur 2" ProgramChange="15" />
+          <Patch Number="16" Name="Organ 101" ProgramChange="16" />
+          <Patch Number="17" Name="Organ 201" ProgramChange="17" />
+          <Patch Number="22" Name="Harmonica 2" ProgramChange="22" />
+          <Patch Number="26" Name="Mellow Gt." ProgramChange="26" />
+          <Patch Number="28" Name="MutedDis.Gt" ProgramChange="28" />
+          <Patch Number="30" Name="Dist. Gt2" ProgramChange="30" />
+          <Patch Number="33" Name="FingeredBs2" ProgramChange="33" />
+          <Patch Number="35" Name="FretlessBs2" ProgramChange="35" />
+          <Patch Number="38" Name="Syn.Bass101" ProgramChange="38" />
+          <Patch Number="39" Name="Syn.Bass201" ProgramChange="39" />
+          <Patch Number="48" Name="Strings 2" ProgramChange="48" />
+          <Patch Number="49" Name="Slow Str. 2" ProgramChange="49" />
+          <Patch Number="50" Name="OB Strings" ProgramChange="50" />
+          <Patch Number="56" Name="Trumpet 2" ProgramChange="56" />
+          <Patch Number="57" Name="Trombone 2" ProgramChange="57" />
+          <Patch Number="58" Name="Tuba 2" ProgramChange="58" />
+          <Patch Number="60" Name="Fr.Horn 2" ProgramChange="60" />
+          <Patch Number="62" Name="Poly Brass" ProgramChange="62" />
+          <Patch Number="63" Name="Soft Brass" ProgramChange="63" />
+          <Patch Number="80" Name="Square" ProgramChange="80" />
+          <Patch Number="81" Name="Saw" ProgramChange="81" />
+          <Patch Number="82" Name="Vent Synth" ProgramChange="82" />
+          <Patch Number="86" Name="Big Fives" ProgramChange="86" />
+          <Patch Number="87" Name="Big &amp; Raw" ProgramChange="87" />
+          <Patch Number="88" Name="Fantasia 2" ProgramChange="88" />
+          <Patch Number="89" Name="Thick Pad" ProgramChange="89" />
+          <Patch Number="90" Name="80'sPolySyn" ProgramChange="90" />
+          <Patch Number="91" Name="Heaven II" ProgramChange="91" />
+          <Patch Number="93" Name="Tine Pad" ProgramChange="93" />
+          <Patch Number="95" Name="Polar Pad" ProgramChange="95" />
+          <Patch Number="96" Name="Harmo Rain" ProgramChange="96" />
+          <Patch Number="97" Name="Ancestral" ProgramChange="97" />
+          <Patch Number="98" Name="Syn Mallet" ProgramChange="98" />
+          <Patch Number="99" Name="Warm Atmos" ProgramChange="99" />
+          <Patch Number="101" Name="Goblinson" ProgramChange="101" />
+          <Patch Number="102" Name="Echo Bell" ProgramChange="102" />
+          <Patch Number="103" Name="StarTheme 2" ProgramChange="103" />
+          <Patch Number="104" Name="Sitar 2" ProgramChange="104" />
+          <Patch Number="105" Name="Muted Banjo" ProgramChange="105" />
+          <Patch Number="106" Name="Tsugaru" ProgramChange="106" />
+          <Patch Number="111" Name="Shanai 2" ProgramChange="111" />
+          <Patch Number="117" Name="Real Tom" ProgramChange="117" />
+          <Patch Number="119" Name="ReverseCym2" ProgramChange="119" />
+          <Patch Number="120" Name="Gt.CutNoise" ProgramChange="120" />
+          <Patch Number="121" Name="Fl.KeyClick" ProgramChange="121" />
+          <Patch Number="122" Name="Rain" ProgramChange="122" />
+          <Patch Number="123" Name="Dog" ProgramChange="123" />
+          <Patch Number="124" Name="Telephone 2" ProgramChange="124" />
+          <Patch Number="125" Name="Car-Engine" ProgramChange="125" />
+          <Patch Number="126" Name="Laughing" ProgramChange="126" />
+          <Patch Number="127" Name="Machine Gun" ProgramChange="127" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 2 (MSB 2 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="2" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="2" Name="EG+Rhodes 2" ProgramChange="2" />
+          <Patch Number="30" Name="DazedGuitar" ProgramChange="30" />
+          <Patch Number="33" Name="Jazz Bass" ProgramChange="33" />
+          <Patch Number="35" Name="FretlessBs3" ProgramChange="35" />
+          <Patch Number="39" Name="ModularBass" ProgramChange="39" />
+          <Patch Number="80" Name="Hollow Mini" ProgramChange="80" />
+          <Patch Number="81" Name="Pulse Saw" ProgramChange="81" />
+          <Patch Number="82" Name="PurePanLead" ProgramChange="82" />
+          <Patch Number="87" Name="Fat &amp; Perky" ProgramChange="87" />
+          <Patch Number="89" Name="Horn Pad" ProgramChange="89" />
+          <Patch Number="93" Name="Panner Pad" ProgramChange="93" />
+          <Patch Number="96" Name="AfricanWood" ProgramChange="96" />
+          <Patch Number="97" Name="Prologue" ProgramChange="97" />
+          <Patch Number="98" Name="SoftCrystal" ProgramChange="98" />
+          <Patch Number="99" Name="Nylon Harp" ProgramChange="99" />
+          <Patch Number="101" Name="50's Sci-Fi" ProgramChange="101" />
+          <Patch Number="102" Name="Echo Pan" ProgramChange="102" />
+          <Patch Number="104" Name="DetuneSitar" ProgramChange="104" />
+          <Patch Number="120" Name="String Slap" ProgramChange="120" />
+          <Patch Number="122" Name="Thunder" ProgramChange="122" />
+          <Patch Number="123" Name="HorseGallop" ProgramChange="123" />
+          <Patch Number="124" Name="Creaking" ProgramChange="124" />
+          <Patch Number="125" Name="Car-Stop" ProgramChange="125" />
+          <Patch Number="126" Name="Screaming" ProgramChange="126" />
+          <Patch Number="127" Name="Lasergun" ProgramChange="127" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 3 (MSB 3 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="3" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="35" Name="FretlessBs4" ProgramChange="35" />
+          <Patch Number="39" Name="Seq Bass" ProgramChange="39" />
+          <Patch Number="80" Name="Mellow FM" ProgramChange="80" />
+          <Patch Number="81" Name="Feline GR" ProgramChange="81" />
+          <Patch Number="89" Name="RotaryStrng" ProgramChange="89" />
+          <Patch Number="98" Name="Round Glock" ProgramChange="98" />
+          <Patch Number="99" Name="Harpvox" ProgramChange="99" />
+          <Patch Number="102" Name="Echo Pan 2" ProgramChange="102" />
+          <Patch Number="120" Name="Gt.CutNz. 2" ProgramChange="120" />
+          <Patch Number="122" Name="Wind" ProgramChange="122" />
+          <Patch Number="123" Name="Bird 2" ProgramChange="123" />
+          <Patch Number="124" Name="Door" ProgramChange="124" />
+          <Patch Number="125" Name="Car-Pass" ProgramChange="125" />
+          <Patch Number="126" Name="Punch" ProgramChange="126" />
+          <Patch Number="127" Name="Explosion" ProgramChange="127" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 4 (MSB 4 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="4" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="35" Name="SynFretless" ProgramChange="35" />
+          <Patch Number="80" Name="CC Solo" ProgramChange="80" />
+          <Patch Number="81" Name="Big Lead" ProgramChange="81" />
+          <Patch Number="89" Name="Soft Pad" ProgramChange="89" />
+          <Patch Number="98" Name="Loud Glock" ProgramChange="98" />
+          <Patch Number="99" Name="HollowRels." ProgramChange="99" />
+          <Patch Number="102" Name="Big Panner" ProgramChange="102" />
+          <Patch Number="120" Name="Dist.CutNz." ProgramChange="120" />
+          <Patch Number="122" Name="Stream" ProgramChange="122" />
+          <Patch Number="123" Name="Kitty" ProgramChange="123" />
+          <Patch Number="124" Name="Scratch" ProgramChange="124" />
+          <Patch Number="125" Name="Car-Crash" ProgramChange="125" />
+          <Patch Number="126" Name="Heart Beat" ProgramChange="126" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 5 (MSB 5 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="5" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="35" Name="Mr.Smooth" ProgramChange="35" />
+          <Patch Number="80" Name="Shmoog" ProgramChange="80" />
+          <Patch Number="81" Name="Velo Lead" ProgramChange="81" />
+          <Patch Number="98" Name="GlocknChime" ProgramChange="98" />
+          <Patch Number="99" Name="NylonRhodes" ProgramChange="99" />
+          <Patch Number="102" Name="Reso Panner" ProgramChange="102" />
+          <Patch Number="120" Name="Bass Slide" ProgramChange="120" />
+          <Patch Number="122" Name="Bubble" ProgramChange="122" />
+          <Patch Number="123" Name="Growl" ProgramChange="123" />
+          <Patch Number="124" Name="Wind Chimes" ProgramChange="124" />
+          <Patch Number="125" Name="Siren" ProgramChange="125" />
+          <Patch Number="126" Name="Footsteps" ProgramChange="126" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 6 (MSB 6 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="6" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="80" Name="LM Square" ProgramChange="80" />
+          <Patch Number="81" Name="GR-300" ProgramChange="81" />
+          <Patch Number="98" Name="Clear Bells" ProgramChange="98" />
+          <Patch Number="99" Name="Ambient Pad" ProgramChange="99" />
+          <Patch Number="102" Name="Water Piano" ProgramChange="102" />
+          <Patch Number="120" Name="Pick Scrape" ProgramChange="120" />
+          <Patch Number="125" Name="Train" ProgramChange="125" />
+          <Patch Number="126" Name="Applause 2" ProgramChange="126" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 7 (MSB 7 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="7" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="81" Name="LA Saw" ProgramChange="81" />
+          <Patch Number="98" Name="X'mas Bell" ProgramChange="98" />
+          <Patch Number="124" Name="Scratch 2" ProgramChange="124" />
+          <Patch Number="125" Name="Jetplane" ProgramChange="125" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 8 (MSB 8 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="8" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="0" Name="Piano 1w" ProgramChange="0" />
+          <Patch Number="1" Name="Piano 2w" ProgramChange="1" />
+          <Patch Number="2" Name="Piano 3w" ProgramChange="2" />
+          <Patch Number="3" Name="Old Upright" ProgramChange="3" />
+          <Patch Number="4" Name="St.Soft EP" ProgramChange="4" />
+          <Patch Number="5" Name="Detuned EP2" ProgramChange="5" />
+          <Patch Number="6" Name="Coupled Hps" ProgramChange="6" />
+          <Patch Number="11" Name="Vib.w" ProgramChange="11" />
+          <Patch Number="12" Name="Marimba w" ProgramChange="12" />
+          <Patch Number="14" Name="Church Bell" ProgramChange="14" />
+          <Patch Number="15" Name="Cimbalom" ProgramChange="15" />
+          <Patch Number="16" Name="DetunedOr.1" ProgramChange="16" />
+          <Patch Number="17" Name="DetunedOr.2" ProgramChange="17" />
+          <Patch Number="18" Name="Rotary Org." ProgramChange="18" />
+          <Patch Number="19" Name="ChurchOrg.2" ProgramChange="19" />
+          <Patch Number="21" Name="AccordionIt" ProgramChange="21" />
+          <Patch Number="24" Name="Ukulele" ProgramChange="24" />
+          <Patch Number="25" Name="12-str.Gt" ProgramChange="25" />
+          <Patch Number="26" Name="Pedal Steel" ProgramChange="26" />
+          <Patch Number="27" Name="Chorus Gt." ProgramChange="27" />
+          <Patch Number="28" Name="Funk Pop" ProgramChange="28" />
+          <Patch Number="30" Name="FeedbackGt." ProgramChange="30" />
+          <Patch Number="31" Name="Gt.Feedback" ProgramChange="31" />
+          <Patch Number="34" Name="MutePickBs." ProgramChange="34" />
+          <Patch Number="36" Name="Reso Slap" ProgramChange="36" />
+          <Patch Number="38" Name="Acid Bass" ProgramChange="38" />
+          <Patch Number="39" Name="Beef FMBass" ProgramChange="39" />
+          <Patch Number="40" Name="Slow Violin" ProgramChange="40" />
+          <Patch Number="44" Name="SlowTremolo" ProgramChange="44" />
+          <Patch Number="48" Name="Orchestra" ProgramChange="48" />
+          <Patch Number="49" Name="Legato Str." ProgramChange="49" />
+          <Patch Number="50" Name="SynStrings3" ProgramChange="50" />
+          <Patch Number="52" Name="St.Choir" ProgramChange="52" />
+          <Patch Number="54" Name="Syn.Voice" ProgramChange="54" />
+          <Patch Number="55" Name="Impact Hit" ProgramChange="55" />
+          <Patch Number="56" Name="Flugel Horn" ProgramChange="56" />
+          <Patch Number="60" Name="Fr.HornSolo" ProgramChange="60" />
+          <Patch Number="61" Name="Brass 2" ProgramChange="61" />
+          <Patch Number="62" Name="Syn.Brass 3" ProgramChange="62" />
+          <Patch Number="63" Name="Syn.Brass 4" ProgramChange="63" />
+          <Patch Number="65" Name="Hyper Alto" ProgramChange="65" />
+          <Patch Number="66" Name="BreathyTnr." ProgramChange="66" />
+          <Patch Number="71" Name="Bs Clarinet" ProgramChange="71" />
+          <Patch Number="75" Name="Kawala" ProgramChange="75" />
+          <Patch Number="80" Name="Sine Wave" ProgramChange="80" />
+          <Patch Number="81" Name="Doctor Solo" ProgramChange="81" />
+          <Patch Number="84" Name="Dist.Lead" ProgramChange="84" />
+          <Patch Number="95" Name="Converge" ProgramChange="95" />
+          <Patch Number="96" Name="Clavi Pad" ProgramChange="96" />
+          <Patch Number="97" Name="Rave" ProgramChange="97" />
+          <Patch Number="98" Name="Vibra Bells" ProgramChange="98" />
+          <Patch Number="104" Name="Tambra" ProgramChange="104" />
+          <Patch Number="105" Name="Rabab" ProgramChange="105" />
+          <Patch Number="107" Name="Taisho Koto" ProgramChange="107" />
+          <Patch Number="111" Name="Pungi" ProgramChange="111" />
+          <Patch Number="112" Name="Bonang" ProgramChange="112" />
+          <Patch Number="113" Name="Atarigane" ProgramChange="113" />
+          <Patch Number="115" Name="Castanets" ProgramChange="115" />
+          <Patch Number="116" Name="Concert BD" ProgramChange="116" />
+          <Patch Number="117" Name="Melo. Tom 2" ProgramChange="117" />
+          <Patch Number="118" Name="808 Tom" ProgramChange="118" />
+          <Patch Number="119" Name="Rev.Snare 1" ProgramChange="119" />
+          <Patch Number="125" Name="Starship" ProgramChange="125" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 9 (MSB 9 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="9" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="14" Name="Carillon" ProgramChange="14" />
+          <Patch Number="16" Name="Organ 109" ProgramChange="16" />
+          <Patch Number="25" Name="Nylon+Steel" ProgramChange="25" />
+          <Patch Number="30" Name="FeedbackGt2" ProgramChange="30" />
+          <Patch Number="38" Name="TB303 Bass" ProgramChange="38" />
+          <Patch Number="39" Name="X Wire Bass" ProgramChange="39" />
+          <Patch Number="44" Name="SuspenseStr" ProgramChange="44" />
+          <Patch Number="48" Name="Orchestra 2" ProgramChange="48" />
+          <Patch Number="49" Name="WarmStrings" ProgramChange="49" />
+          <Patch Number="52" Name="Mello Choir" ProgramChange="52" />
+          <Patch Number="55" Name="Philly Hit" ProgramChange="55" />
+          <Patch Number="62" Name="Quack Brass" ProgramChange="62" />
+          <Patch Number="95" Name="Shwimmer" ProgramChange="95" />
+          <Patch Number="98" Name="Digi Bells" ProgramChange="98" />
+          <Patch Number="112" Name="Gender" ProgramChange="112" />
+          <Patch Number="117" Name="Rock Tom" ProgramChange="117" />
+          <Patch Number="118" Name="Elec Perc" ProgramChange="118" />
+          <Patch Number="119" Name="Rev.Snare 2" ProgramChange="119" />
+          <Patch Number="125" Name="Burst Noise" ProgramChange="125" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 10 (MSB 10 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="10" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="38" Name="Tekno Bass" ProgramChange="38" />
+          <Patch Number="48" Name="TremoloOrch" ProgramChange="48" />
+          <Patch Number="49" Name="St.SlowStr." ProgramChange="49" />
+          <Patch Number="55" Name="Double Hit" ProgramChange="55" />
+          <Patch Number="95" Name="CelestialPd" ProgramChange="95" />
+          <Patch Number="112" Name="GamelanGong" ProgramChange="112" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 11 (MSB 11 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="11" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="48" Name="Choir Str." ProgramChange="48" />
+          <Patch Number="112" Name="St.Gamelan" ProgramChange="112" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 16 (MSB 16 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="16" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="0" Name="Piano 1d" ProgramChange="0" />
+          <Patch Number="4" Name="FM+SA EP" ProgramChange="4" />
+          <Patch Number="5" Name="St.FM EP" ProgramChange="5" />
+          <Patch Number="6" Name="Harpsi.w" ProgramChange="6" />
+          <Patch Number="12" Name="Barafon" ProgramChange="12" />
+          <Patch Number="16" Name="60'sOrgan 1" ProgramChange="16" />
+          <Patch Number="18" Name="RotaryOrg.S" ProgramChange="18" />
+          <Patch Number="19" Name="ChurchOrg.3" ProgramChange="19" />
+          <Patch Number="24" Name="Nylon Gt.o" ProgramChange="24" />
+          <Patch Number="25" Name="Mandolin" ProgramChange="25" />
+          <Patch Number="28" Name="Funk Gt.2" ProgramChange="28" />
+          <Patch Number="30" Name="PowerGuitar" ProgramChange="30" />
+          <Patch Number="31" Name="Ac.Gt.Harm." ProgramChange="31" />
+          <Patch Number="38" Name="Reso SHBass" ProgramChange="38" />
+          <Patch Number="39" Name="Rubber Bass" ProgramChange="39" />
+          <Patch Number="48" Name="St.Strings" ProgramChange="48" />
+          <Patch Number="55" Name="Lo Fi Rave" ProgramChange="55" />
+          <Patch Number="60" Name="Horn Orch" ProgramChange="60" />
+          <Patch Number="61" Name="Brass Fall" ProgramChange="61" />
+          <Patch Number="62" Name="OctaveBrass" ProgramChange="62" />
+          <Patch Number="63" Name="VeloBrass 1" ProgramChange="63" />
+          <Patch Number="81" Name="Waspy Synth" ProgramChange="81" />
+          <Patch Number="98" Name="ChoralBells" ProgramChange="98" />
+          <Patch Number="104" Name="Tamboura" ProgramChange="104" />
+          <Patch Number="105" Name="Gopichant" ProgramChange="105" />
+          <Patch Number="107" Name="Kanoon" ProgramChange="107" />
+          <Patch Number="111" Name="Hichiriki" ProgramChange="111" />
+          <Patch Number="112" Name="RAMA Cymbal" ProgramChange="112" />
+          <Patch Number="119" Name="Rev.Kick 1" ProgramChange="119" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 17 (MSB 17 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="17" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="12" Name="Barafon 2" ProgramChange="12" />
+          <Patch Number="16" Name="60'sOrgan 2" ProgramChange="16" />
+          <Patch Number="30" Name="Power Gt.2" ProgramChange="30" />
+          <Patch Number="39" Name="SH101Bass 1" ProgramChange="39" />
+          <Patch Number="63" Name="VeloBrass 2" ProgramChange="63" />
+          <Patch Number="98" Name="Air Bells" ProgramChange="98" />
+          <Patch Number="119" Name="Rev.ConBD" ProgramChange="119" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 18 (MSB 18 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="18" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="16" Name="60'sOrgan 3" ProgramChange="16" />
+          <Patch Number="30" Name="5th Dist." ProgramChange="30" />
+          <Patch Number="39" Name="SH101Bass 2" ProgramChange="39" />
+          <Patch Number="98" Name="Bell Harp" ProgramChange="98" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 19 (MSB 19 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="19" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="39" Name="Smooth Bass" ProgramChange="39" />
+          <Patch Number="98" Name="Gamelimba" ProgramChange="98" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 24 (MSB 24 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="24" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="4" Name="60'sE.Piano" ProgramChange="4" />
+          <Patch Number="5" Name="Hard FM EP" ProgramChange="5" />
+          <Patch Number="6" Name="Harpsi.o" ProgramChange="6" />
+          <Patch Number="12" Name="Log drum" ProgramChange="12" />
+          <Patch Number="16" Name="CheeseOrgan" ProgramChange="16" />
+          <Patch Number="18" Name="RotaryOrg.F" ProgramChange="18" />
+          <Patch Number="19" Name="Organ Flute" ProgramChange="19" />
+          <Patch Number="24" Name="VeloHarmnix" ProgramChange="24" />
+          <Patch Number="30" Name="Rock Rhythm" ProgramChange="30" />
+          <Patch Number="48" Name="VeloStrings" ProgramChange="48" />
+          <Patch Number="56" Name="Bright Tp." ProgramChange="56" />
+          <Patch Number="105" Name="Oud" ProgramChange="105" />
+          <Patch Number="119" Name="Rev.Tom 1" ProgramChange="119" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 25 (MSB 25 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="25" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="4" Name="Hard Rhodes" ProgramChange="4" />
+          <Patch Number="30" Name="RockRhythm2" ProgramChange="30" />
+          <Patch Number="56" Name="Warm Tp." ProgramChange="56" />
+          <Patch Number="119" Name="Rev.Tom 2" ProgramChange="119" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 26 (MSB 26 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="26" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="4" Name="MellwRhodes" ProgramChange="4" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 32 (MSB 32 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="32" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="16" Name="Organ 4" ProgramChange="16" />
+          <Patch Number="17" Name="Organ 5" ProgramChange="17" />
+          <Patch Number="19" Name="Trem.Flute" ProgramChange="19" />
+          <Patch Number="24" Name="Nylon Gt.2" ProgramChange="24" />
+          <Patch Number="25" Name="Steel Gt.2" ProgramChange="25" />
+          <Patch Number="52" Name="ChoirAahs 2" ProgramChange="52" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 33 (MSB 33 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="33" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="16" Name="Even Bar" ProgramChange="16" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Var 40 (MSB 40 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="40" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="16" Name="Organ Bass" ProgramChange="16" />
+          <Patch Number="24" Name="Lequint Gt." ProgramChange="24" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Var 0 (MSB 0 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="0" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="0" Name="Piano 1" ProgramChange="0" />
+          <Patch Number="1" Name="Piano 2" ProgramChange="1" />
+          <Patch Number="2" Name="Piano 3" ProgramChange="2" />
+          <Patch Number="3" Name="Honky-tonk" ProgramChange="3" />
+          <Patch Number="4" Name="E.Piano 1" ProgramChange="4" />
+          <Patch Number="5" Name="E.Piano 2" ProgramChange="5" />
+          <Patch Number="6" Name="Harpsichord" ProgramChange="6" />
+          <Patch Number="7" Name="Clav." ProgramChange="7" />
+          <Patch Number="8" Name="Celesta" ProgramChange="8" />
+          <Patch Number="9" Name="Glockenspl" ProgramChange="9" />
+          <Patch Number="10" Name="Music Box" ProgramChange="10" />
+          <Patch Number="11" Name="Vibraphone" ProgramChange="11" />
+          <Patch Number="12" Name="Marimba" ProgramChange="12" />
+          <Patch Number="13" Name="Xylophone" ProgramChange="13" />
+          <Patch Number="14" Name="Tubularbell" ProgramChange="14" />
+          <Patch Number="15" Name="Santur" ProgramChange="15" />
+          <Patch Number="16" Name="Organ 1" ProgramChange="16" />
+          <Patch Number="17" Name="Organ 2" ProgramChange="17" />
+          <Patch Number="18" Name="Organ 3" ProgramChange="18" />
+          <Patch Number="19" Name="Church Org1" ProgramChange="19" />
+          <Patch Number="20" Name="Reed Organ" ProgramChange="20" />
+          <Patch Number="21" Name="Accordion F" ProgramChange="21" />
+          <Patch Number="22" Name="Harmonica" ProgramChange="22" />
+          <Patch Number="23" Name="Bandoneon" ProgramChange="23" />
+          <Patch Number="24" Name="Nylon Gt." ProgramChange="24" />
+          <Patch Number="25" Name="Steel Gt." ProgramChange="25" />
+          <Patch Number="26" Name="Jazz Gt." ProgramChange="26" />
+          <Patch Number="27" Name="Clean Gt." ProgramChange="27" />
+          <Patch Number="28" Name="Muted Gt." ProgramChange="28" />
+          <Patch Number="29" Name="OverdriveGt" ProgramChange="29" />
+          <Patch Number="30" Name="Dist.Gt." ProgramChange="30" />
+          <Patch Number="31" Name="Gt.Harmonix" ProgramChange="31" />
+          <Patch Number="32" Name="Acoustic Bs" ProgramChange="32" />
+          <Patch Number="33" Name="Fingered Bs" ProgramChange="33" />
+          <Patch Number="34" Name="Picked Bass" ProgramChange="34" />
+          <Patch Number="35" Name="Fretless Bs" ProgramChange="35" />
+          <Patch Number="36" Name="Slap Bass 1" ProgramChange="36" />
+          <Patch Number="37" Name="Slap Bass 2" ProgramChange="37" />
+          <Patch Number="38" Name="Syn.Bass 1" ProgramChange="38" />
+          <Patch Number="39" Name="Syn.Bass 2" ProgramChange="39" />
+          <Patch Number="40" Name="Violin" ProgramChange="40" />
+          <Patch Number="41" Name="Viola" ProgramChange="41" />
+          <Patch Number="42" Name="Cello" ProgramChange="42" />
+          <Patch Number="43" Name="Contrabass" ProgramChange="43" />
+          <Patch Number="44" Name="Tremolo Str" ProgramChange="44" />
+          <Patch Number="45" Name="Pizzicato" ProgramChange="45" />
+          <Patch Number="46" Name="Harp" ProgramChange="46" />
+          <Patch Number="47" Name="Timpani" ProgramChange="47" />
+          <Patch Number="48" Name="Strings" ProgramChange="48" />
+          <Patch Number="49" Name="SlowStrings" ProgramChange="49" />
+          <Patch Number="50" Name="SynStrings1" ProgramChange="50" />
+          <Patch Number="51" Name="SynStrings2" ProgramChange="51" />
+          <Patch Number="52" Name="Choir Aahs" ProgramChange="52" />
+          <Patch Number="53" Name="Voice Oohs" ProgramChange="53" />
+          <Patch Number="54" Name="SynVox" ProgramChange="54" />
+          <Patch Number="55" Name="Orchest.Hit" ProgramChange="55" />
+          <Patch Number="56" Name="Trumpet" ProgramChange="56" />
+          <Patch Number="57" Name="Trombone" ProgramChange="57" />
+          <Patch Number="58" Name="Tuba" ProgramChange="58" />
+          <Patch Number="59" Name="MuteTrumpet" ProgramChange="59" />
+          <Patch Number="60" Name="French Horn" ProgramChange="60" />
+          <Patch Number="61" Name="Brass 1" ProgramChange="61" />
+          <Patch Number="62" Name="Syn.Brass 1" ProgramChange="62" />
+          <Patch Number="63" Name="Syn.Brass 2" ProgramChange="63" />
+          <Patch Number="64" Name="Soprano Sax" ProgramChange="64" />
+          <Patch Number="65" Name="Alto Sax" ProgramChange="65" />
+          <Patch Number="66" Name="Tenor Sax" ProgramChange="66" />
+          <Patch Number="67" Name="BaritoneSax" ProgramChange="67" />
+          <Patch Number="68" Name="Oboe" ProgramChange="68" />
+          <Patch Number="69" Name="EnglishHorn" ProgramChange="69" />
+          <Patch Number="70" Name="Bassoon" ProgramChange="70" />
+          <Patch Number="71" Name="Clarinet" ProgramChange="71" />
+          <Patch Number="72" Name="Piccolo" ProgramChange="72" />
+          <Patch Number="73" Name="Flute" ProgramChange="73" />
+          <Patch Number="74" Name="Recorder" ProgramChange="74" />
+          <Patch Number="75" Name="Pan Flute" ProgramChange="75" />
+          <Patch Number="76" Name="Bottle Blow" ProgramChange="76" />
+          <Patch Number="77" Name="Shakuhachi" ProgramChange="77" />
+          <Patch Number="78" Name="Whistle" ProgramChange="78" />
+          <Patch Number="79" Name="Ocarina" ProgramChange="79" />
+          <Patch Number="80" Name="Square Wave" ProgramChange="80" />
+          <Patch Number="81" Name="Saw Wave" ProgramChange="81" />
+          <Patch Number="82" Name="SynCalliope" ProgramChange="82" />
+          <Patch Number="83" Name="ChifferLead" ProgramChange="83" />
+          <Patch Number="84" Name="Charang" ProgramChange="84" />
+          <Patch Number="85" Name="Solo Vox" ProgramChange="85" />
+          <Patch Number="86" Name="5th Saw" ProgramChange="86" />
+          <Patch Number="87" Name="Bass &amp; Lead" ProgramChange="87" />
+          <Patch Number="88" Name="Fantasia" ProgramChange="88" />
+          <Patch Number="89" Name="Warm Pad" ProgramChange="89" />
+          <Patch Number="90" Name="Polysynth" ProgramChange="90" />
+          <Patch Number="91" Name="Space Voice" ProgramChange="91" />
+          <Patch Number="92" Name="Bowed Glass" ProgramChange="92" />
+          <Patch Number="93" Name="Metal Pad" ProgramChange="93" />
+          <Patch Number="94" Name="Halo Pad" ProgramChange="94" />
+          <Patch Number="95" Name="Sweep Pad" ProgramChange="95" />
+          <Patch Number="96" Name="Ice Rain" ProgramChange="96" />
+          <Patch Number="97" Name="Soundtrack" ProgramChange="97" />
+          <Patch Number="98" Name="Crystal" ProgramChange="98" />
+          <Patch Number="99" Name="Atmosphere" ProgramChange="99" />
+          <Patch Number="100" Name="Brightness" ProgramChange="100" />
+          <Patch Number="101" Name="Goblin" ProgramChange="101" />
+          <Patch Number="102" Name="Echo Drops" ProgramChange="102" />
+          <Patch Number="103" Name="Star Theme" ProgramChange="103" />
+          <Patch Number="104" Name="Sitar" ProgramChange="104" />
+          <Patch Number="105" Name="Banjo" ProgramChange="105" />
+          <Patch Number="106" Name="Shamisen" ProgramChange="106" />
+          <Patch Number="107" Name="Koto" ProgramChange="107" />
+          <Patch Number="108" Name="Kalimba" ProgramChange="108" />
+          <Patch Number="109" Name="Bagpipe" ProgramChange="109" />
+          <Patch Number="110" Name="Fiddle" ProgramChange="110" />
+          <Patch Number="111" Name="Shanai" ProgramChange="111" />
+          <Patch Number="112" Name="Tinkle Bell" ProgramChange="112" />
+          <Patch Number="113" Name="Agogo" ProgramChange="113" />
+          <Patch Number="114" Name="Steel Drums" ProgramChange="114" />
+          <Patch Number="115" Name="Woodblock" ProgramChange="115" />
+          <Patch Number="116" Name="Taiko" ProgramChange="116" />
+          <Patch Number="117" Name="Melo. Tom 1" ProgramChange="117" />
+          <Patch Number="118" Name="Synth Drum" ProgramChange="118" />
+          <Patch Number="119" Name="Reverse Cym" ProgramChange="119" />
+          <Patch Number="120" Name="Gt.FretNoiz" ProgramChange="120" />
+          <Patch Number="121" Name="BreathNoise" ProgramChange="121" />
+          <Patch Number="122" Name="Seashore" ProgramChange="122" />
+          <Patch Number="123" Name="Bird" ProgramChange="123" />
+          <Patch Number="124" Name="Telephone 1" ProgramChange="124" />
+          <Patch Number="125" Name="Helicopter" ProgramChange="125" />
+          <Patch Number="126" Name="Applause" ProgramChange="126" />
+          <Patch Number="127" Name="Gun Shot" ProgramChange="127" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Var 1 (MSB 1 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="1" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="38" Name="Syn.Bass101" ProgramChange="38" />
+          <Patch Number="57" Name="Trombone 2" ProgramChange="57" />
+          <Patch Number="60" Name="Fr.Horn 2" ProgramChange="60" />
+          <Patch Number="80" Name="Square" ProgramChange="80" />
+          <Patch Number="81" Name="Saw" ProgramChange="81" />
+          <Patch Number="98" Name="Syn Mallet" ProgramChange="98" />
+          <Patch Number="102" Name="Echo Bell" ProgramChange="102" />
+          <Patch Number="104" Name="Sitar 2" ProgramChange="104" />
+          <Patch Number="120" Name="Gt.CutNoise" ProgramChange="120" />
+          <Patch Number="121" Name="Fl.KeyClick" ProgramChange="121" />
+          <Patch Number="122" Name="Rain" ProgramChange="122" />
+          <Patch Number="123" Name="Dog" ProgramChange="123" />
+          <Patch Number="124" Name="Telephone 2" ProgramChange="124" />
+          <Patch Number="125" Name="Car-Engine" ProgramChange="125" />
+          <Patch Number="126" Name="Laughing" ProgramChange="126" />
+          <Patch Number="127" Name="Machine Gun" ProgramChange="127" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Var 2 (MSB 2 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="2" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="102" Name="Echo Pan" ProgramChange="102" />
+          <Patch Number="120" Name="String Slap" ProgramChange="120" />
+          <Patch Number="122" Name="Thunder" ProgramChange="122" />
+          <Patch Number="123" Name="HorseGallop" ProgramChange="123" />
+          <Patch Number="124" Name="Creaking" ProgramChange="124" />
+          <Patch Number="125" Name="Car-Stop" ProgramChange="125" />
+          <Patch Number="126" Name="Screaming" ProgramChange="126" />
+          <Patch Number="127" Name="Lasergun" ProgramChange="127" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Var 3 (MSB 3 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="3" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="122" Name="Wind" ProgramChange="122" />
+          <Patch Number="123" Name="Bird 2" ProgramChange="123" />
+          <Patch Number="124" Name="Door" ProgramChange="124" />
+          <Patch Number="125" Name="Car-Pass" ProgramChange="125" />
+          <Patch Number="126" Name="Punch" ProgramChange="126" />
+          <Patch Number="127" Name="Explosion" ProgramChange="127" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Var 4 (MSB 4 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="4" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="122" Name="Stream" ProgramChange="122" />
+          <Patch Number="124" Name="Scratch" ProgramChange="124" />
+          <Patch Number="125" Name="Car-Crash" ProgramChange="125" />
+          <Patch Number="126" Name="Heart Beat" ProgramChange="126" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Var 5 (MSB 5 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="5" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="122" Name="Bubble" ProgramChange="122" />
+          <Patch Number="124" Name="Wind Chimes" ProgramChange="124" />
+          <Patch Number="125" Name="Siren" ProgramChange="125" />
+          <Patch Number="126" Name="Footsteps" ProgramChange="126" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Var 6 (MSB 6 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="6" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="125" Name="Train" ProgramChange="125" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Var 7 (MSB 7 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="7" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="125" Name="Jetplane" ProgramChange="125" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Var 8 (MSB 8 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="8" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="0" Name="Piano 1w" ProgramChange="0" />
+          <Patch Number="1" Name="Piano 2w" ProgramChange="1" />
+          <Patch Number="2" Name="Piano 3w" ProgramChange="2" />
+          <Patch Number="3" Name="HonkyTonk w" ProgramChange="3" />
+          <Patch Number="4" Name="Detuned EP1" ProgramChange="4" />
+          <Patch Number="5" Name="Detuned EP2" ProgramChange="5" />
+          <Patch Number="6" Name="Coupled Hps" ProgramChange="6" />
+          <Patch Number="11" Name="Vib.w" ProgramChange="11" />
+          <Patch Number="12" Name="Marimba w" ProgramChange="12" />
+          <Patch Number="14" Name="Church Bell" ProgramChange="14" />
+          <Patch Number="16" Name="Detuned Or1" ProgramChange="16" />
+          <Patch Number="17" Name="Detuned Or2" ProgramChange="17" />
+          <Patch Number="19" Name="Church Org2" ProgramChange="19" />
+          <Patch Number="21" Name="Accordion I" ProgramChange="21" />
+          <Patch Number="24" Name="Ukulele" ProgramChange="24" />
+          <Patch Number="25" Name="12-str.Gt" ProgramChange="25" />
+          <Patch Number="26" Name="Hawaiian Gt" ProgramChange="26" />
+          <Patch Number="27" Name="Chorus Gt." ProgramChange="27" />
+          <Patch Number="28" Name="Funk Gt." ProgramChange="28" />
+          <Patch Number="30" Name="Feedback Gt" ProgramChange="30" />
+          <Patch Number="31" Name="Gt.Feedback" ProgramChange="31" />
+          <Patch Number="38" Name="Syn.Bass 3" ProgramChange="38" />
+          <Patch Number="39" Name="Syn.Bass 4" ProgramChange="39" />
+          <Patch Number="40" Name="Slow Violin" ProgramChange="40" />
+          <Patch Number="48" Name="Orchestra" ProgramChange="48" />
+          <Patch Number="50" Name="SynStrings3" ProgramChange="50" />
+          <Patch Number="61" Name="Brass 2" ProgramChange="61" />
+          <Patch Number="62" Name="Syn.Brass 3" ProgramChange="62" />
+          <Patch Number="63" Name="Syn.Brass 4" ProgramChange="63" />
+          <Patch Number="80" Name="Sine Wave" ProgramChange="80" />
+          <Patch Number="81" Name="Doctor Solo" ProgramChange="81" />
+          <Patch Number="107" Name="Taisho Koto" ProgramChange="107" />
+          <Patch Number="115" Name="Castanets" ProgramChange="115" />
+          <Patch Number="116" Name="Concert BD" ProgramChange="116" />
+          <Patch Number="117" Name="Melo. Tom 2" ProgramChange="117" />
+          <Patch Number="118" Name="808 Tom" ProgramChange="118" />
+          <Patch Number="125" Name="Starship" ProgramChange="125" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Var 9 (MSB 9 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="9" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="14" Name="Carillon" ProgramChange="14" />
+          <Patch Number="118" Name="Elec Perc" ProgramChange="118" />
+          <Patch Number="125" Name="Burst Noise" ProgramChange="125" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Var 16 (MSB 16 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="16" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="0" Name="Piano 1d" ProgramChange="0" />
+          <Patch Number="4" Name="E.Piano 1v" ProgramChange="4" />
+          <Patch Number="5" Name="E.Piano 2v" ProgramChange="5" />
+          <Patch Number="6" Name="Harpsi.w" ProgramChange="6" />
+          <Patch Number="16" Name="60's Organ1" ProgramChange="16" />
+          <Patch Number="19" Name="Church Org3" ProgramChange="19" />
+          <Patch Number="24" Name="Nylon Gt.o" ProgramChange="24" />
+          <Patch Number="25" Name="Mandolin" ProgramChange="25" />
+          <Patch Number="28" Name="Funk Gt.2" ProgramChange="28" />
+          <Patch Number="39" Name="Rubber Bass" ProgramChange="39" />
+          <Patch Number="62" Name="Analog Brs1" ProgramChange="62" />
+          <Patch Number="63" Name="Analog Brs2" ProgramChange="63" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Var 24 (MSB 24 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="24" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="4" Name="60s E.Piano" ProgramChange="4" />
+          <Patch Number="6" Name="Harpsi.o" ProgramChange="6" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Var 32 (MSB 32 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="32" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="16" Name="Organ 4" ProgramChange="16" />
+          <Patch Number="17" Name="Organ 5" ProgramChange="17" />
+          <Patch Number="24" Name="Nylon Gt.2" ProgramChange="24" />
+          <Patch Number="52" Name="Choir Aahs2" ProgramChange="52" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Var 126 (MSB 126 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="126" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="0" Name="Piano 2" ProgramChange="0" />
+          <Patch Number="1" Name="Piano 2" ProgramChange="1" />
+          <Patch Number="2" Name="Piano 2" ProgramChange="2" />
+          <Patch Number="3" Name="Honky-tonk" ProgramChange="3" />
+          <Patch Number="4" Name="Piano 1" ProgramChange="4" />
+          <Patch Number="5" Name="Piano 2" ProgramChange="5" />
+          <Patch Number="6" Name="Piano 2" ProgramChange="6" />
+          <Patch Number="7" Name="E.Piano 1" ProgramChange="7" />
+          <Patch Number="8" Name="Detuned EP1" ProgramChange="8" />
+          <Patch Number="9" Name="E.Piano 2" ProgramChange="9" />
+          <Patch Number="10" Name="Steel Gt." ProgramChange="10" />
+          <Patch Number="11" Name="Steel Gt." ProgramChange="11" />
+          <Patch Number="12" Name="12-str.Gt" ProgramChange="12" />
+          <Patch Number="13" Name="Funk Gt." ProgramChange="13" />
+          <Patch Number="14" Name="Muted Gt." ProgramChange="14" />
+          <Patch Number="15" Name="Slap Bass 1" ProgramChange="15" />
+          <Patch Number="16" Name="Slap Bass 1" ProgramChange="16" />
+          <Patch Number="17" Name="Slap Bass 1" ProgramChange="17" />
+          <Patch Number="18" Name="Slap Bass 1" ProgramChange="18" />
+          <Patch Number="19" Name="Slap Bass 2" ProgramChange="19" />
+          <Patch Number="20" Name="Slap Bass 2" ProgramChange="20" />
+          <Patch Number="21" Name="Slap Bass 2" ProgramChange="21" />
+          <Patch Number="22" Name="Slap Bass 2" ProgramChange="22" />
+          <Patch Number="23" Name="Fingered Bs" ProgramChange="23" />
+          <Patch Number="24" Name="Fingered Bs" ProgramChange="24" />
+          <Patch Number="25" Name="Picked Bass" ProgramChange="25" />
+          <Patch Number="26" Name="Picked Bass" ProgramChange="26" />
+          <Patch Number="27" Name="Fretless Bs" ProgramChange="27" />
+          <Patch Number="28" Name="Acoustic Bs" ProgramChange="28" />
+          <Patch Number="29" Name="Choir Aahs" ProgramChange="29" />
+          <Patch Number="30" Name="Choir Aahs" ProgramChange="30" />
+          <Patch Number="31" Name="Choir Aahs" ProgramChange="31" />
+          <Patch Number="32" Name="Choir Aahs" ProgramChange="32" />
+          <Patch Number="33" Name="SlowStrings" ProgramChange="33" />
+          <Patch Number="34" Name="Strings" ProgramChange="34" />
+          <Patch Number="35" Name="SynStrings3" ProgramChange="35" />
+          <Patch Number="36" Name="SynStrings3" ProgramChange="36" />
+          <Patch Number="37" Name="Organ 1" ProgramChange="37" />
+          <Patch Number="38" Name="Organ 1" ProgramChange="38" />
+          <Patch Number="39" Name="Organ 1" ProgramChange="39" />
+          <Patch Number="40" Name="Organ 2" ProgramChange="40" />
+          <Patch Number="41" Name="Organ 1" ProgramChange="41" />
+          <Patch Number="42" Name="Organ 1" ProgramChange="42" />
+          <Patch Number="43" Name="Organ 2" ProgramChange="43" />
+          <Patch Number="44" Name="Organ 2" ProgramChange="44" />
+          <Patch Number="45" Name="Organ 2" ProgramChange="45" />
+          <Patch Number="46" Name="Trumpet" ProgramChange="46" />
+          <Patch Number="47" Name="Trumpet" ProgramChange="47" />
+          <Patch Number="48" Name="Trombone" ProgramChange="48" />
+          <Patch Number="49" Name="Trombone" ProgramChange="49" />
+          <Patch Number="50" Name="Trombone" ProgramChange="50" />
+          <Patch Number="51" Name="Trombone" ProgramChange="51" />
+          <Patch Number="52" Name="Trombone" ProgramChange="52" />
+          <Patch Number="53" Name="Trombone" ProgramChange="53" />
+          <Patch Number="54" Name="Alto Sax" ProgramChange="54" />
+          <Patch Number="55" Name="Tenor Sax" ProgramChange="55" />
+          <Patch Number="56" Name="BaritoneSax" ProgramChange="56" />
+          <Patch Number="57" Name="Alto Sax" ProgramChange="57" />
+          <Patch Number="58" Name="Brass 1" ProgramChange="58" />
+          <Patch Number="59" Name="Brass 1" ProgramChange="59" />
+          <Patch Number="60" Name="Brass 2" ProgramChange="60" />
+          <Patch Number="61" Name="Brass 2" ProgramChange="61" />
+          <Patch Number="62" Name="Brass 1" ProgramChange="62" />
+          <Patch Number="63" Name="Orchest.Hit" ProgramChange="63" />
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Var 127 (MSB 127 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="127" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="0" Name="Acou Piano1" ProgramChange="0" />
+          <Patch Number="1" Name="Acou Piano2" ProgramChange="1" />
+          <Patch Number="2" Name="Acou Piano3" ProgramChange="2" />
+          <Patch Number="3" Name="Elec Piano1" ProgramChange="3" />
+          <Patch Number="4" Name="Elec Piano2" ProgramChange="4" />
+          <Patch Number="5" Name="Elec Piano3" ProgramChange="5" />
+          <Patch Number="6" Name="Elec Piano4" ProgramChange="6" />
+          <Patch Number="7" Name="Honkytonk" ProgramChange="7" />
+          <Patch Number="8" Name="Elec Org 1" ProgramChange="8" />
+          <Patch Number="9" Name="Elec Org 2" ProgramChange="9" />
+          <Patch Number="10" Name="Elec Org 3" ProgramChange="10" />
+          <Patch Number="11" Name="Elec Org 4" ProgramChange="11" />
+          <Patch Number="12" Name="Pipe Org 1" ProgramChange="12" />
+          <Patch Number="13" Name="Pipe Org 2" ProgramChange="13" />
+          <Patch Number="14" Name="Pipe Org 3" ProgramChange="14" />
+          <Patch Number="15" Name="Accordion" ProgramChange="15" />
+          <Patch Number="16" Name="Harpsi 1" ProgramChange="16" />
+          <Patch Number="17" Name="Harpsi 2" ProgramChange="17" />
+          <Patch Number="18" Name="Harpsi 3" ProgramChange="18" />
+          <Patch Number="19" Name="Clavi 1" ProgramChange="19" />
+          <Patch Number="20" Name="Clavi 2" ProgramChange="20" />
+          <Patch Number="21" Name="Clavi 3" ProgramChange="21" />
+          <Patch Number="22" Name="Celesta 1" ProgramChange="22" />
+          <Patch Number="23" Name="Celesta 2" ProgramChange="23" />
+          <Patch Number="24" Name="Syn Brass 1" ProgramChange="24" />
+          <Patch Number="25" Name="Syn Brass 2" ProgramChange="25" />
+          <Patch Number="26" Name="Syn Brass 3" ProgramChange="26" />
+          <Patch Number="27" Name="Syn Brass 4" ProgramChange="27" />
+          <Patch Number="28" Name="Syn Bass 1" ProgramChange="28" />
+          <Patch Number="29" Name="Syn Bass 2" ProgramChange="29" />
+          <Patch Number="30" Name="Syn Bass 3" ProgramChange="30" />
+          <Patch Number="31" Name="Syn Bass 4" ProgramChange="31" />
+          <Patch Number="32" Name="Fantasy" ProgramChange="32" />
+          <Patch Number="33" Name="Harmo Pan" ProgramChange="33" />
+          <Patch Number="34" Name="Chorale" ProgramChange="34" />
+          <Patch Number="35" Name="Glasses" ProgramChange="35" />
+          <Patch Number="36" Name="Soundtrack" ProgramChange="36" />
+          <Patch Number="37" Name="Atmosphere" ProgramChange="37" />
+          <Patch Number="38" Name="Warm Bell" ProgramChange="38" />
+          <Patch Number="39" Name="Funny Vox" ProgramChange="39" />
+          <Patch Number="40" Name="Echo Bell" ProgramChange="40" />
+          <Patch Number="41" Name="Ice Rain" ProgramChange="41" />
+          <Patch Number="42" Name="Oboe 2001" ProgramChange="42" />
+          <Patch Number="43" Name="Echo Pan" ProgramChange="43" />
+          <Patch Number="44" Name="Doctor Solo" ProgramChange="44" />
+          <Patch Number="45" Name="School Daze" ProgramChange="45" />
+          <Patch Number="46" Name="Bellsinger" ProgramChange="46" />
+          <Patch Number="47" Name="Square Wave" ProgramChange="47" />
+          <Patch Number="48" Name="Str Sect 1" ProgramChange="48" />
+          <Patch Number="49" Name="Str Sect 2" ProgramChange="49" />
+          <Patch Number="50" Name="Str Sect 3" ProgramChange="50" />
+          <Patch Number="51" Name="Pizzicato" ProgramChange="51" />
+          <Patch Number="52" Name="Violin 1" ProgramChange="52" />
+          <Patch Number="53" Name="Violin 2" ProgramChange="53" />
+          <Patch Number="54" Name="Cello 1" ProgramChange="54" />
+          <Patch Number="55" Name="Cello 2" ProgramChange="55" />
+          <Patch Number="56" Name="Contrabass" ProgramChange="56" />
+          <Patch Number="57" Name="Harp 1" ProgramChange="57" />
+          <Patch Number="58" Name="Harp 2" ProgramChange="58" />
+          <Patch Number="59" Name="Guitar 1" ProgramChange="59" />
+          <Patch Number="60" Name="Guitar 2" ProgramChange="60" />
+          <Patch Number="61" Name="Elec Gtr 1" ProgramChange="61" />
+          <Patch Number="62" Name="Elec Gtr 2" ProgramChange="62" />
+          <Patch Number="63" Name="Sitar" ProgramChange="63" />
+          <Patch Number="64" Name="Acou Bass 1" ProgramChange="64" />
+          <Patch Number="65" Name="Acou Bass 2" ProgramChange="65" />
+          <Patch Number="66" Name="Elec Bass 1" ProgramChange="66" />
+          <Patch Number="67" Name="Elec Bass 2" ProgramChange="67" />
+          <Patch Number="68" Name="Slap Bass 1" ProgramChange="68" />
+          <Patch Number="69" Name="Slap Bass 2" ProgramChange="69" />
+          <Patch Number="70" Name="Fretless 1" ProgramChange="70" />
+          <Patch Number="71" Name="Fretless 2" ProgramChange="71" />
+          <Patch Number="72" Name="Flute 1" ProgramChange="72" />
+          <Patch Number="73" Name="Flute 2" ProgramChange="73" />
+          <Patch Number="74" Name="Piccolo 1" ProgramChange="74" />
+          <Patch Number="75" Name="Piccolo 2" ProgramChange="75" />
+          <Patch Number="76" Name="Recorder" ProgramChange="76" />
+          <Patch Number="77" Name="Pan Pipes" ProgramChange="77" />
+          <Patch Number="78" Name="Sax 1" ProgramChange="78" />
+          <Patch Number="79" Name="Sax 2" ProgramChange="79" />
+          <Patch Number="80" Name="Sax 3" ProgramChange="80" />
+          <Patch Number="81" Name="Sax 4" ProgramChange="81" />
+          <Patch Number="82" Name="Clarinet 1" ProgramChange="82" />
+          <Patch Number="83" Name="Clarinet 2" ProgramChange="83" />
+          <Patch Number="84" Name="Oboe" ProgramChange="84" />
+          <Patch Number="85" Name="Engl Horn" ProgramChange="85" />
+          <Patch Number="86" Name="Bassoon" ProgramChange="86" />
+          <Patch Number="87" Name="Harmonica" ProgramChange="87" />
+          <Patch Number="88" Name="Trumpet 1" ProgramChange="88" />
+          <Patch Number="89" Name="Trumpet 2" ProgramChange="89" />
+          <Patch Number="90" Name="Trombone 1" ProgramChange="90" />
+          <Patch Number="91" Name="Trombone 2" ProgramChange="91" />
+          <Patch Number="92" Name="Fr Horn 1" ProgramChange="92" />
+          <Patch Number="93" Name="Fr Horn 2" ProgramChange="93" />
+          <Patch Number="94" Name="Tuba" ProgramChange="94" />
+          <Patch Number="95" Name="Brs Sect 1" ProgramChange="95" />
+          <Patch Number="96" Name="Brs Sect 2" ProgramChange="96" />
+          <Patch Number="97" Name="Vibe 1" ProgramChange="97" />
+          <Patch Number="98" Name="Vibe 2" ProgramChange="98" />
+          <Patch Number="99" Name="Syn Mallet" ProgramChange="99" />
+          <Patch Number="100" Name="Windbell" ProgramChange="100" />
+          <Patch Number="101" Name="Glock" ProgramChange="101" />
+          <Patch Number="102" Name="Tube Bell" ProgramChange="102" />
+          <Patch Number="103" Name="Xylophone" ProgramChange="103" />
+          <Patch Number="104" Name="Marimba" ProgramChange="104" />
+          <Patch Number="105" Name="Koto" ProgramChange="105" />
+          <Patch Number="106" Name="Sho" ProgramChange="106" />
+          <Patch Number="107" Name="Shakuhachi" ProgramChange="107" />
+          <Patch Number="108" Name="Whistle 1" ProgramChange="108" />
+          <Patch Number="109" Name="Whistle 2" ProgramChange="109" />
+          <Patch Number="110" Name="Bottleblow" ProgramChange="110" />
+          <Patch Number="111" Name="Breathpipe" ProgramChange="111" />
+          <Patch Number="112" Name="Timpani" ProgramChange="112" />
+          <Patch Number="113" Name="Melodic Tom" ProgramChange="113" />
+          <Patch Number="114" Name="Deep Snare" ProgramChange="114" />
+          <Patch Number="115" Name="Elec Perc 1" ProgramChange="115" />
+          <Patch Number="116" Name="Elec Perc 2" ProgramChange="116" />
+          <Patch Number="117" Name="Taiko" ProgramChange="117" />
+          <Patch Number="118" Name="Taiko Rim" ProgramChange="118" />
+          <Patch Number="119" Name="Cymbal" ProgramChange="119" />
+          <Patch Number="120" Name="Castanets" ProgramChange="120" />
+          <Patch Number="121" Name="Triangle" ProgramChange="121" />
+          <Patch Number="122" Name="Orche Hit" ProgramChange="122" />
+          <Patch Number="123" Name="Telephone" ProgramChange="123" />
+          <Patch Number="124" Name="Bird Tweet" ProgramChange="124" />
+          <Patch Number="125" Name="OneNote Jam" ProgramChange="125" />
+          <Patch Number="126" Name="Water Bell" ProgramChange="126" />
+          <Patch Number="127" Name="Jungle Tune" ProgramChange="127" />
+        </PatchNameList>
+      </PatchBank>
+    </ChannelNameSet>
+    <ChannelNameSet Name="Rhythm Part">
+      <AvailableForChannels>
+        <AvailableChannel Channel="1" Available="true" />
+        <AvailableChannel Channel="2" Available="true" />
+        <AvailableChannel Channel="3" Available="true" />
+        <AvailableChannel Channel="4" Available="true" />
+        <AvailableChannel Channel="5" Available="true" />
+        <AvailableChannel Channel="6" Available="true" />
+        <AvailableChannel Channel="7" Available="true" />
+        <AvailableChannel Channel="8" Available="true" />
+        <AvailableChannel Channel="9" Available="true" />
+        <AvailableChannel Channel="10" Available="true" />
+        <AvailableChannel Channel="11" Available="true" />
+        <AvailableChannel Channel="12" Available="true" />
+        <AvailableChannel Channel="13" Available="true" />
+        <AvailableChannel Channel="14" Available="true" />
+        <AvailableChannel Channel="15" Available="true" />
+        <AvailableChannel Channel="16" Available="true" />
+      </AvailableForChannels>
+      <PatchBank Name="SC-88Pro Drum Sets (MSB 0 / LSB 3)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="0" />
+          <ControlChange Control="32" Value="3" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="0" Name="STANDARD 1" ProgramChange="0">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="1" Name="STANDARD 2" ProgramChange="1">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="2" Name="STANDARD 3" ProgramChange="2">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="8" Name="ROOM" ProgramChange="8">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="9" Name="HIP HOP" ProgramChange="9">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="10" Name="JUNGLE" ProgramChange="10">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="11" Name="TECHNO" ProgramChange="11">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="16" Name="POWER" ProgramChange="16">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="24" Name="ELECTRONIC" ProgramChange="24">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="25" Name="TR-808" ProgramChange="25">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="26" Name="DANCE" ProgramChange="26">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="27" Name="CR-78" ProgramChange="27">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="28" Name="TR-606" ProgramChange="28">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="29" Name="TR-707" ProgramChange="29">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="30" Name="TR-909" ProgramChange="30">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="32" Name="JAZZ" ProgramChange="32">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="40" Name="BRUSH" ProgramChange="40">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="48" Name="ORCHESTRA" ProgramChange="48">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="49" Name="ETHNIC" ProgramChange="49">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="50" Name="KICK &amp; SNARE" ProgramChange="50">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="52" Name="ASIA" ProgramChange="52">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="53" Name="CYMBAL&amp;CLAPS" ProgramChange="53">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="56" Name="SFX" ProgramChange="56">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="57" Name="RHYTHM FX" ProgramChange="57">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="58" Name="RHYTHM FX 2" ProgramChange="58">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-88 Drum Sets (MSB 0 / LSB 2)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="0" />
+          <ControlChange Control="32" Value="2" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="0" Name="STANDARD 1" ProgramChange="0">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="1" Name="STANDARD 2" ProgramChange="1">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="8" Name="ROOM" ProgramChange="8">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="16" Name="POWER" ProgramChange="16">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="24" Name="ELECTRONIC" ProgramChange="24">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="25" Name="TR-808/909" ProgramChange="25">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="26" Name="DANCE" ProgramChange="26">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="32" Name="JAZZ" ProgramChange="32">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="40" Name="BRUSH" ProgramChange="40">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="48" Name="ORCHESTRA" ProgramChange="48">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="49" Name="ETHNIC" ProgramChange="49">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="50" Name="KICK &amp; SNARE" ProgramChange="50">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="56" Name="SFX" ProgramChange="56">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="57" Name="RHYTHM FX" ProgramChange="57">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+        </PatchNameList>
+      </PatchBank>
+      <PatchBank Name="SC-55 Drum Sets (MSB 0 / LSB 1)">
+        <MIDICommands>
+          <ControlChange Control="0" Value="0" />
+          <ControlChange Control="32" Value="1" />
+        </MIDICommands>
+        <PatchNameList>
+          <Patch Number="0" Name="STANDARD" ProgramChange="0">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="8" Name="ROOM" ProgramChange="8">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="16" Name="POWER" ProgramChange="16">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="24" Name="ELECTRONIC" ProgramChange="24">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="25" Name="TR-808" ProgramChange="25">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="32" Name="JAZZ" ProgramChange="32">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="40" Name="BRUSH" ProgramChange="40">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="48" Name="ORCHESTRA" ProgramChange="48">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="56" Name="SFX" ProgramChange="56">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+          <Patch Number="127" Name="CM-64/32L" ProgramChange="127">
+            <UsesNoteNameList Name="GS Standard 1 Drum Notes" />
+          </Patch>
+        </PatchNameList>
+      </PatchBank>
+    </ChannelNameSet>
+    <NoteNameList Name="GS Standard 1 Drum Notes">
+      <Note Number="0" Name="Standard 1 Kick 1" />
+      <Note Number="1" Name="Standard 1 Kick 2" />
+      <Note Number="2" Name="Standard 2 Kick 1" />
+      <Note Number="3" Name="Standard 2 Kick 2" />
+      <Note Number="4" Name="Kick Drum 1" />
+      <Note Number="5" Name="Kick Drum 2" />
+      <Note Number="6" Name="Jazz Kick 1" />
+      <Note Number="7" Name="Jazz Kick 2" />
+      <Note Number="8" Name="Room Kick 1" />
+      <Note Number="9" Name="Room Kick 2" />
+      <Note Number="10" Name="Power Kick 1" />
+      <Note Number="11" Name="Power Kick 2" />
+      <Note Number="12" Name="Electric Kick 2" />
+      <Note Number="13" Name="Electric Kick 1" />
+      <Note Number="14" Name="TR-808 Kick" />
+      <Note Number="15" Name="TR-909 Kick" />
+      <Note Number="16" Name="Dance Kick" />
+      <Note Number="17" Name="Voice One" />
+      <Note Number="18" Name="Voice Two" />
+      <Note Number="19" Name="Voice Three" />
+      <Note Number="22" Name="MC-500 Beep 1" />
+      <Note Number="23" Name="MC-500 Beep 2" />
+      <Note Number="24" Name="Concert SD" />
+      <Note Number="25" Name="Snare Roll" />
+      <Note Number="26" Name="Finger Snap 2" />
+      <Note Number="27" Name="High Q" />
+      <Note Number="28" Name="Slap" />
+      <Note Number="29" Name="Scratch Push" />
+      <Note Number="30" Name="Scratch Pull" />
+      <Note Number="31" Name="Sticks" />
+      <Note Number="32" Name="Square Click" />
+      <Note Number="33" Name="Metronome Click" />
+      <Note Number="34" Name="Metronome Bell" />
+      <Note Number="35" Name="Standard 1 Kick 2" />
+      <Note Number="36" Name="Standard 1 Kick 1" />
+      <Note Number="37" Name="Side Stick" />
+      <Note Number="38" Name="Standard 1 Snare 1" />
+      <Note Number="39" Name="TR-909 Hand Clap" />
+      <Note Number="40" Name="Standard 1 Snare 2" />
+      <Note Number="41" Name="Low Tom 2" />
+      <Note Number="42" Name="Closed Hi-Hat" />
+      <Note Number="43" Name="Low Tom 1" />
+      <Note Number="44" Name="Pedal Hi-Hat" />
+      <Note Number="45" Name="Mid Tom 2" />
+      <Note Number="46" Name="Open Hi-Hat" />
+      <Note Number="47" Name="Mid Tom 1" />
+      <Note Number="48" Name="High Tom 2" />
+      <Note Number="49" Name="Crash Cymbal1" />
+      <Note Number="50" Name="High Tom 1" />
+      <Note Number="51" Name="Ride Cymbal 1" />
+      <Note Number="52" Name="Chinese Cymbal" />
+      <Note Number="53" Name="Ride Bell" />
+      <Note Number="54" Name="Tambourine" />
+      <Note Number="55" Name="Splash Cymbal" />
+      <Note Number="56" Name="Cowbell" />
+      <Note Number="57" Name="Crash Cymbal 2" />
+      <Note Number="58" Name="Vibra-slap" />
+      <Note Number="59" Name="Ride Cymbal 2" />
+      <Note Number="60" Name="High Bongo" />
+      <Note Number="61" Name="Low Bongo" />
+      <Note Number="62" Name="Mute High Conga" />
+      <Note Number="63" Name="Open High Conga" />
+      <Note Number="64" Name="Low Conga" />
+      <Note Number="65" Name="High Timbale" />
+      <Note Number="66" Name="Low Timbale" />
+      <Note Number="67" Name="High Agogo" />
+      <Note Number="68" Name="Low Agogo" />
+      <Note Number="69" Name="Cabasa" />
+      <Note Number="70" Name="Maracas" />
+      <Note Number="71" Name="Short High Whistle" />
+      <Note Number="72" Name="Long Low Whistle" />
+      <Note Number="73" Name="Short Guiro" />
+      <Note Number="74" Name="Long Guiro" />
+      <Note Number="75" Name="Claves" />
+      <Note Number="76" Name="High Wood Block" />
+      <Note Number="77" Name="Low Wood Block" />
+      <Note Number="78" Name="Mute Cuica" />
+      <Note Number="79" Name="Open Cuica" />
+      <Note Number="80" Name="Mute Triangle" />
+      <Note Number="81" Name="Open Triangle" />
+      <Note Number="82" Name="Shaker" />
+      <Note Number="83" Name="Jingle Bell" />
+      <Note Number="84" Name="Bell Tree" />
+      <Note Number="85" Name="Castanets" />
+      <Note Number="86" Name="Mute Surdo" />
+      <Note Number="87" Name="Open Surdo" />
+      <Note Number="88" Name="Applause 2" />
+      <Note Number="97" Name="Standard 1 Snare1" />
+      <Note Number="98" Name="Standard 1 Snare 2" />
+      <Note Number="99" Name="Standard 2 Snare 1" />
+      <Note Number="100" Name="Standard 2 Snare 2" />
+      <Note Number="101" Name="Snare Drum 2" />
+      <Note Number="102" Name="Standard 1 Snare 1" />
+      <Note Number="103" Name="Standard 1 Snare 2" />
+      <Note Number="104" Name="Standard 1 Snare 3" />
+      <Note Number="105" Name="Jazz Snare 1" />
+      <Note Number="106" Name="Jazz Snare 2" />
+      <Note Number="107" Name="Room Snare 1" />
+      <Note Number="108" Name="Room Snare 2" />
+      <Note Number="109" Name="Power Snare 1" />
+      <Note Number="110" Name="Power Snare 2" />
+      <Note Number="111" Name="Gated Snare" />
+      <Note Number="112" Name="Dance Snare 1" />
+      <Note Number="113" Name="Dance Snare 2" />
+      <Note Number="114" Name="Disco Snare" />
+      <Note Number="115" Name="Electric Snare 2" />
+      <Note Number="116" Name="Electric Snare" />
+      <Note Number="117" Name="Electric Snare 3" />
+      <Note Number="118" Name="TR-707 Snare 1" />
+      <Note Number="119" Name="TR-808 Snare 1" />
+      <Note Number="120" Name="TR-808 Snare 2" />
+      <Note Number="121" Name="TR-909 Snare 1" />
+      <Note Number="122" Name="TR-909 Snare 2" />
+      <Note Number="123" Name="Rap Snare" />
+      <Note Number="124" Name="Jungle Snare 1" />
+      <Note Number="125" Name="House Snare 1" />
+      <Note Number="126" Name="House Snare" />
+      <Note Number="127" Name="House Snare 2" />
+    </NoteNameList>
+  </MasterDeviceNames>
+</MIDINameDocument>

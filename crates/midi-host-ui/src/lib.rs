@@ -14,8 +14,8 @@ use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Sh
 use midi_host_core::{
     emit_panic, export_device_setup_smf, export_device_sync_syx, AbBuffer, AuditionMode,
     AuditionTrigger, BindingBadge, HostPersistedState, MidiLearnEngine, OutboundQueue,
-    SceneTriggerConfig, SceneTriggerKind, StateHistory, SyncScope, SynthDevice, DEFAULT_SMF_BPM,
-    DEFAULT_SMF_PPQN, NUM_SCENE_SLOTS,
+    SceneTriggerConfig, SceneTriggerKind, StateHistory, SyncScope, SynthDevice, TelemetrySnapshot,
+    DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN, DIN_MIDI_MAX_BYTES_PER_SEC, NUM_SCENE_SLOTS,
 };
 
 /// High-level host actions emitted by [`render_host_toolbar`].
@@ -116,6 +116,10 @@ pub struct HostUiContext<'a, D: SynthDevice> {
     pub learn: &'a mut MidiLearnEngine<D::ParamId>,
     /// Active UI tab ID (used for Context Bank badge resolution).
     pub active_tab_id: u8,
+    /// Current host/transport tempo in BPM (used for tempo-synced delay subdivisions).
+    pub host_bpm: f64,
+    /// Latest real-time DIN MIDI bandwidth & voice-activity telemetry snapshot.
+    pub telemetry: TelemetrySnapshot,
     /// Edit commands produced by UI controls during the current frame.
     pub pending_cmds: Vec<D::EditCmd>,
     /// Host-level toolbar actions triggered during the current frame.
@@ -147,6 +151,8 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             persisted,
             learn,
             active_tab_id,
+            host_bpm: DEFAULT_SMF_BPM,
+            telemetry: TelemetrySnapshot::default(),
             pending_cmds: Vec::new(),
             pending_actions: Vec::new(),
             session: None,
@@ -162,6 +168,18 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
     #[inline]
     pub fn with_session(mut self, session: &'a mut HostSessionState<D::State>) -> Self {
         self.session = Some(session);
+        self
+    }
+
+    /// Attaches live host tempo (BPM) and DIN MIDI / voice telemetry to this frame's context.
+    #[inline]
+    pub fn with_telemetry(mut self, host_bpm: f64, telemetry: TelemetrySnapshot) -> Self {
+        self.host_bpm = if host_bpm.is_finite() && host_bpm > 0.0 {
+            host_bpm
+        } else {
+            DEFAULT_SMF_BPM
+        };
+        self.telemetry = telemetry;
         self
     }
 
@@ -1338,7 +1356,7 @@ pub fn render_host_toolbar<D: SynthDevice>(
         });
     }
 
-    // Row 1: Device brand + Host MIDI I/O routing
+    // Row 1: Device brand + Host MIDI I/O routing + Compact DIN MIDI Telemetry Strip
     ui.spacing_mut().item_spacing = Vec2::new(5.0, 3.0);
     ui.spacing_mut().button_padding = Vec2::new(5.0, 2.5);
     ui.horizontal_wrapped(|ui| {
@@ -1350,6 +1368,8 @@ pub fn render_host_toolbar<D: SynthDevice>(
         );
         ui.separator();
         port_controls(ui);
+        ui.separator();
+        render_telemetry_strip(ui, &ctx.telemetry);
     });
 
     ui.add_space(1.0);
@@ -1757,6 +1777,74 @@ pub fn render_host_toolbar<D: SynthDevice>(
 
     render_file_modal(ui, device, ctx, out, toolbar);
     render_scene_modals(ui, ctx, toolbar);
+}
+
+fn render_telemetry_strip(ui: &mut egui::Ui, telemetry: &TelemetrySnapshot) {
+    let util = telemetry.utilization.clamp(0.0, 1.0);
+    let bar_color = if telemetry.utilization > 0.85 {
+        Color32::from_rgb(235, 75, 65)
+    } else if telemetry.utilization > 0.65 {
+        Color32::from_rgb(245, 185, 65)
+    } else {
+        Color32::from_rgb(70, 195, 130)
+    };
+
+    let (bar_rect, bar_resp) = ui.allocate_exact_size(Vec2::new(112.0, 15.0), Sense::hover());
+    let painter = ui.painter_at(bar_rect);
+    painter.rect_filled(bar_rect, CornerRadius::same(3), Color32::from_rgb(20, 23, 29));
+    if util > 0.001 {
+        let fill_w = (bar_rect.width() * util).max(2.0);
+        let fill_rect = Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, bar_rect.height()));
+        painter.rect_filled(fill_rect, CornerRadius::same(3), bar_color.gamma_multiply(0.55));
+    }
+    painter.rect_stroke(
+        bar_rect,
+        CornerRadius::same(3),
+        Stroke::new(1.0, bar_color.gamma_multiply(0.8)),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        bar_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        format!("{} / {} B/s", telemetry.bytes_per_sec, DIN_MIDI_MAX_BYTES_PER_SEC),
+        egui::FontId::monospace(9.5),
+        Color32::WHITE,
+    );
+    bar_resp.on_hover_text(format!(
+        "DIN MIDI wire bandwidth: {} / {} B/s ({:.1}%, peak {} B/s)",
+        telemetry.bytes_per_sec,
+        DIN_MIDI_MAX_BYTES_PER_SEC,
+        telemetry.utilization * 100.0,
+        telemetry.peak_bytes_per_sec
+    ));
+
+    let q_color = if telemetry.pending_sysex > 0 {
+        Color32::from_rgb(245, 185, 65)
+    } else {
+        Color32::from_gray(165)
+    };
+    ui.label(
+        RichText::new(format!("Q:{}", telemetry.pending_sysex))
+            .monospace()
+            .size(10.0)
+            .color(q_color),
+    )
+    .on_hover_text("Pending paced SysEx packets in OutboundQueue");
+
+    let v_color = if telemetry.total_held_voices >= 56 {
+        Color32::from_rgb(235, 95, 75)
+    } else if telemetry.total_held_voices > 0 {
+        Color32::from_rgb(130, 215, 170)
+    } else {
+        Color32::from_gray(165)
+    };
+    ui.label(
+        RichText::new(format!("V:{}/64", telemetry.total_held_voices))
+            .monospace()
+            .size(10.0)
+            .color(v_color),
+    )
+    .on_hover_text("Active held MIDI voices (SC-88Pro 64-voice polyphony reference)");
 }
 
 fn render_scene_strip<D: SynthDevice>(

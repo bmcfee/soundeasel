@@ -13,6 +13,8 @@ pub mod routing;
 pub mod scene;
 pub mod smf;
 pub mod syx;
+pub mod telemetry;
+pub mod tempo;
 
 pub use device::{SyncScope, SynthDevice};
 pub use learn::{
@@ -32,3 +34,7 @@ pub use scene::{
 };
 pub use smf::{export_device_setup_smf, export_paced_smf, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN};
 pub use syx::{drain_syx_bytes, export_device_sync_syx};
+pub use telemetry::{
+    TelemetrySnapshot, VoiceActivityTracker, WireTelemetry, DIN_MIDI_MAX_BYTES_PER_SEC,
+};
+pub use tempo::{subdivision_ms, NoteSubdivision};

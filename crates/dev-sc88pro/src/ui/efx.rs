@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 use egui::{
     Color32, CornerRadius, CursorIcon, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2,
 };
+use midi_host_core::{subdivision_ms, NoteSubdivision};
 use midi_host_ui::HostUiContext;
 
 use crate::data::{catalog, EfxAlgorithm, EfxControlKind, EfxParameter};
@@ -201,6 +202,7 @@ impl Sc88ProUi {
 
         egui::ScrollArea::both()
             .id_salt("efx_hardware_scroll")
+            .min_scrolled_height(48.0)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.set_max_width(viewport_w);
@@ -2522,25 +2524,120 @@ fn render_efx_knob_param(
         .efx_control
         .map(|c| if c == 1 { "[C1]" } else { "[C2]" });
 
-    if ctx.learnable_knob(
-        ui,
-        device,
-        param_id,
-        label,
-        &mut val,
-        param.min..=param.max,
-        param.default,
-        bipolar,
-        accent,
-        diameter,
-        &disp,
-        ctrl_tag,
-    ) {
-        ctx.push_cmd(Sc88ProCmd::SetEfxParam {
-            param_index: slot,
-            value: val,
-        });
+    let is_delay_ms = is_efx_delay_time_ms(param);
+    ui.vertical(|ui| {
+        if ctx.learnable_knob(
+            ui,
+            device,
+            param_id,
+            label,
+            &mut val,
+            param.min..=param.max,
+            param.default,
+            bipolar,
+            accent,
+            diameter,
+            &disp,
+            ctrl_tag,
+        ) {
+            ctx.push_cmd(Sc88ProCmd::SetEfxParam {
+                param_index: slot,
+                value: val,
+            });
+        }
+
+        if is_delay_ms {
+            let bpm = ctx.host_bpm;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.spacing_mut().button_padding = Vec2::new(2.5, 1.0);
+                for sub in NoteSubdivision::ALL {
+                    let target_ms = subdivision_ms(bpm, sub);
+                    if let Some(snapped) = nearest_efx_delay_byte(param, target_ms) {
+                        let actual_disp = format_efx_value(param, snapped);
+                        let is_cur = val == snapped;
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(sub.short_label()).monospace().size(8.5),
+                                )
+                                .small()
+                                .selected(is_cur),
+                            )
+                            .on_hover_text(format!(
+                                "{} @ {:.1} BPM = {:.1} ms → {}",
+                                sub.short_label(),
+                                bpm,
+                                target_ms,
+                                actual_disp
+                            ))
+                            .clicked()
+                        {
+                            ctx.push_cmd(Sc88ProCmd::SetEfxParam {
+                                param_index: slot,
+                                value: snapped,
+                            });
+                            ctx.set_status(format!(
+                                "EFX {label} → {} ({actual_disp} @ {bpm:.1} BPM)",
+                                sub.short_label()
+                            ));
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Returns `true` when `param` is a millisecond-based EFX delay time parameter.
+pub fn is_efx_delay_time_ms(param: &EfxParameter) -> bool {
+    if param.unit.as_deref() != Some("ms") {
+        return false;
     }
+    let name_lower = param.name.to_lowercase();
+    name_lower.contains("dly") || name_lower.contains("delay")
+}
+
+/// Parses the millisecond value of `param` at raw Roland byte `raw`, if numeric.
+fn efx_param_ms_value(param: &EfxParameter, raw: u8) -> Option<f64> {
+    if let Some(tid) = param.data_table_id {
+        let tbl = catalog().efx.data_tables.get(&tid.to_string())?;
+        let s = tbl.values.get(&raw.to_string())?;
+        return s.parse::<f64>().ok();
+    }
+    match param.display_formula.as_deref() {
+        Some("(value + 1) * 5") => Some(f64::from(raw) * 5.0 + 5.0),
+        _ => None,
+    }
+}
+
+/// Maps `target_ms` (clamped to `param`'s valid hardware ms range) to the nearest
+/// valid Roland byte value in `param.min..=param.max`.
+pub fn nearest_efx_delay_byte(param: &EfxParameter, target_ms: f64) -> Option<u8> {
+    let mut min_ms = f64::INFINITY;
+    let mut max_ms = f64::NEG_INFINITY;
+    for b in param.min..=param.max {
+        if let Some(ms) = efx_param_ms_value(param, b) {
+            min_ms = min_ms.min(ms);
+            max_ms = max_ms.max(ms);
+        }
+    }
+    if !min_ms.is_finite() || !max_ms.is_finite() {
+        return None;
+    }
+    let clamped = target_ms.clamp(min_ms, max_ms);
+    let mut best_byte = None;
+    let mut best_err = f64::INFINITY;
+    for b in param.min..=param.max {
+        if let Some(ms) = efx_param_ms_value(param, b) {
+            let err = (ms - clamped).abs();
+            if err < best_err {
+                best_err = err;
+                best_byte = Some(b);
+            }
+        }
+    }
+    best_byte
 }
 
 #[allow(clippy::too_many_arguments)]
