@@ -1,7 +1,7 @@
 //! Dedicated `egui` editor and Local Patch Bank librarian for the Yamaha Reface CS.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
 use midi_host_core::{
@@ -12,20 +12,22 @@ use midi_host_ui::{default_patches_dir, HostUiContext, SynthUi};
 
 use crate::cs::{RefaceCs, RefaceCsCmd, RefaceCsParamId, RefaceCsState, CS_TG_LEN};
 use crate::data::cs_catalog;
+use crate::ui::browser_util::{
+    detect_soundmondo_dir, filter_entries, next_random_index, sanitize_filename,
+    scan_patch_directory, LibraryEntry,
+};
 
-#[derive(Clone, Debug)]
-struct BankEntry {
-    path: PathBuf,
-    display_name: String,
-    is_syx: bool,
-}
-
-/// Yamaha Reface CS `egui` editor with signal-path layout and directory-backed Local Patch Bank.
+/// Yamaha Reface CS `egui` editor with signal-path layout and directory-backed Local Patch Bank
+/// (virtualized for fast browsing across 10k+ SoundMondo `.syx` archives).
 pub struct RefaceCsUi {
     bank_dir: PathBuf,
     bank_dir_draft: String,
-    bank_entries: Vec<BankEntry>,
+    bank_entries: Vec<LibraryEntry>,
+    bank_filtered: Vec<usize>,
+    bank_search: String,
+    bank_selected_path: Option<PathBuf>,
     bank_initialized: bool,
+    rng_state: u64,
     save_as_syx: bool,
     receive_ch_choice: u8,
     pending_pull_save_seq: Option<u64>,
@@ -63,13 +65,22 @@ impl Default for CsLayoutRects {
 
 impl Default for RefaceCsUi {
     fn default() -> Self {
-        let dir = default_patches_dir().join("reface_cs");
+        let user_dir = default_patches_dir().join("reface_cs");
+        let dir = if !user_dir.is_dir() {
+            detect_soundmondo_dir("CS").unwrap_or(user_dir)
+        } else {
+            user_dir
+        };
         let draft = dir.display().to_string();
         Self {
             bank_dir: dir,
             bank_dir_draft: draft,
             bank_entries: Vec::new(),
+            bank_filtered: Vec::new(),
+            bank_search: String::new(),
+            bank_selected_path: None,
             bank_initialized: false,
+            rng_state: 0x5EED_C500_8765_4321,
             save_as_syx: false,
             receive_ch_choice: 0,
             pending_pull_save_seq: None,
@@ -81,53 +92,39 @@ impl Default for RefaceCsUi {
 }
 
 impl RefaceCsUi {
-    fn refresh_bank(&mut self) {
-        self.bank_entries.clear();
-        if let Ok(read_dir) = fs::read_dir(&self.bank_dir) {
-            for entry in read_dir.flatten() {
-                let p = entry.path();
-                let ext = p
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|s| s.to_ascii_lowercase());
-                if matches!(ext.as_deref(), Some("json" | "syx")) {
-                    let is_syx = ext.as_deref() == Some("syx");
-                    let stem = p
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("patch")
-                        .to_string();
-                    self.bank_entries.push(BankEntry {
-                        path: p,
-                        display_name: stem,
-                        is_syx,
-                    });
-                }
-            }
+    fn user_patches_dir() -> PathBuf {
+        default_patches_dir().join("reface_cs")
+    }
+
+    fn is_inside_soundmondo(path: &Path) -> bool {
+        detect_soundmondo_dir("CS")
+            .map(|sm| path.starts_with(&sm))
+            .unwrap_or(false)
+    }
+
+    fn safe_save_dir(&self) -> PathBuf {
+        if Self::is_inside_soundmondo(&self.bank_dir) {
+            Self::user_patches_dir()
+        } else {
+            self.bank_dir.clone()
         }
-        self.bank_entries
-            .sort_by(|a, b| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()));
+    }
+
+    fn refresh_bank(&mut self) {
+        self.bank_entries = scan_patch_directory(&self.bank_dir);
+        self.bank_filtered = filter_entries(&self.bank_entries, &self.bank_search);
         self.bank_initialized = true;
     }
 
-    fn sanitize_filename(name: &str) -> String {
-        let cleaned: String = name
-            .trim()
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let trimmed = cleaned.trim();
-        if trimmed.is_empty() {
-            "reface_cs_patch".to_string()
-        } else {
-            trimmed.replace(' ', "_")
-        }
+    fn rebuild_filter(&mut self) {
+        self.bank_filtered = filter_entries(&self.bank_entries, &self.bank_search);
+    }
+
+    fn current_filtered_pos(&self) -> Option<usize> {
+        let sel = self.bank_selected_path.as_ref()?;
+        self.bank_filtered
+            .iter()
+            .position(|&idx| self.bank_entries.get(idx).is_some_and(|e| &e.path == sel))
     }
 
     fn save_current_to_bank(
@@ -136,10 +133,11 @@ impl RefaceCsUi {
         persisted: &HostPersistedState<RefaceCs>,
         as_syx: bool,
     ) -> Result<PathBuf, String> {
-        fs::create_dir_all(&self.bank_dir).map_err(|e| e.to_string())?;
-        let base = Self::sanitize_filename(&persisted.device_state.patch_name);
+        let target_dir = self.safe_save_dir();
+        fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+        let base = sanitize_filename(&persisted.device_state.patch_name, "reface_cs_patch");
         let ext = if as_syx { "syx" } else { "json" };
-        let path = self.bank_dir.join(format!("{base}.{ext}"));
+        let path = target_dir.join(format!("{base}.{ext}"));
         if as_syx {
             let bytes = export_device_sync_syx(device, &persisted.device_state, false);
             fs::write(&path, bytes).map_err(|e| e.to_string())?;
@@ -147,14 +145,16 @@ impl RefaceCsUi {
             let json = serde_json::to_string_pretty(persisted).map_err(|e| e.to_string())?;
             fs::write(&path, format!("{json}\n")).map_err(|e| e.to_string())?;
         }
-        self.refresh_bank();
+        if target_dir == self.bank_dir {
+            self.refresh_bank();
+        }
         Ok(path)
     }
 
     fn load_bank_entry(
         &self,
         device: &RefaceCs,
-        entry: &BankEntry,
+        entry: &LibraryEntry,
     ) -> Result<(Option<String>, [u8; CS_TG_LEN]), String> {
         if entry.is_syx {
             let raw = fs::read(&entry.path).map_err(|e| e.to_string())?;
@@ -182,6 +182,35 @@ impl RefaceCsUi {
             } else {
                 Err("Unrecognized Reface CS JSON patch format".to_string())
             }
+        }
+    }
+
+    fn load_filtered_at(
+        &mut self,
+        filtered_pos: usize,
+        device: &RefaceCs,
+        ctx: &mut HostUiContext<'_, RefaceCs>,
+    ) {
+        let Some(&entry_idx) = self.bank_filtered.get(filtered_pos) else {
+            return;
+        };
+        let Some(entry) = self.bank_entries.get(entry_idx).cloned() else {
+            return;
+        };
+        match self.load_bank_entry(device, &entry) {
+            Ok((name, tg_bytes)) => {
+                self.bank_selected_path = Some(entry.path.clone());
+                ctx.push_cmd(RefaceCsCmd::LoadPatch {
+                    patch_name: name.clone(),
+                    tg_bytes,
+                });
+                ctx.unlatch_all();
+                ctx.set_status(format!(
+                    "Loaded \"{}\" from patch bank",
+                    name.unwrap_or_else(|| entry.display_name)
+                ));
+            }
+            Err(e) => ctx.set_status(format!("Load failed: {e}")),
         }
     }
 
@@ -296,14 +325,34 @@ impl RefaceCsUi {
                 ui.set_max_width(inner_w);
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("LOCAL PATCH BANK")
+                        RichText::new("PATCH BANK")
                             .strong()
-                            .size(11.5)
+                            .size(11.0)
                             .color(Color32::from_rgb(135, 200, 255)),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Refresh").clicked() {
+                        if ui.small_button("Ref").on_hover_text("Rescan folder").clicked() {
                             self.refresh_bank();
+                        }
+                        if ui
+                            .small_button("User")
+                            .on_hover_text("Jump to SoundEasel user Reface CS patches folder")
+                            .clicked()
+                        {
+                            self.bank_dir = Self::user_patches_dir();
+                            self.bank_dir_draft = self.bank_dir.display().to_string();
+                            self.refresh_bank();
+                        }
+                        if let Some(sm_dir) = detect_soundmondo_dir("CS") {
+                            if ui
+                                .small_button("SM")
+                                .on_hover_text(format!("Jump to {}", sm_dir.display()))
+                                .clicked()
+                            {
+                                self.bank_dir = sm_dir;
+                                self.bank_dir_draft = self.bank_dir.display().to_string();
+                                self.refresh_bank();
+                            }
                         }
                     });
                 });
@@ -311,7 +360,7 @@ impl RefaceCsUi {
                 ui.horizontal(|ui| {
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut self.bank_dir_draft)
-                            .desired_width((inner_w - 42.0).max(100.0))
+                            .desired_width((inner_w - 36.0).max(100.0))
                             .font(egui::TextStyle::Monospace),
                     );
                     if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -325,10 +374,72 @@ impl RefaceCsUi {
                 });
 
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.save_as_syx, ".syx");
+                    let search_resp = ui.add(
+                        egui::TextEdit::singleline(&mut self.bank_search)
+                            .desired_width((inner_w - 82.0).max(76.0))
+                            .hint_text("Filter patches..."),
+                    );
+                    if search_resp.changed() {
+                        self.rebuild_filter();
+                    }
+                    if !self.bank_search.is_empty() && ui.small_button("x").clicked() {
+                        self.bank_search.clear();
+                        self.rebuild_filter();
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "{}/{}",
+                                self.bank_filtered.len(),
+                                self.bank_entries.len()
+                            ))
+                            .monospace()
+                            .size(9.5)
+                            .color(Color32::from_gray(170)),
+                        );
+                    });
+                });
+
+                ui.horizontal(|ui| {
+                    let count = self.bank_filtered.len();
                     if ui
-                        .button("Save As")
-                        .on_hover_text("Save current patch into the Local Patch Bank folder")
+                        .add_enabled(count > 0, egui::Button::new("<").small())
+                        .on_hover_text("Previous filtered patch")
+                        .clicked()
+                    {
+                        let next = match self.current_filtered_pos() {
+                            Some(pos) => (pos + count - 1) % count,
+                            None => count - 1,
+                        };
+                        self.load_filtered_at(next, device, ctx);
+                    }
+                    if ui
+                        .add_enabled(count > 0, egui::Button::new(">").small())
+                        .on_hover_text("Next filtered patch")
+                        .clicked()
+                    {
+                        let next = match self.current_filtered_pos() {
+                            Some(pos) => (pos + 1) % count,
+                            None => 0,
+                        };
+                        self.load_filtered_at(next, device, ctx);
+                    }
+                    if ui
+                        .add_enabled(count > 0, egui::Button::new("Rnd").small())
+                        .on_hover_text("Load a random patch from the current filter")
+                        .clicked()
+                    {
+                        if let Some(pos) = next_random_index(&mut self.rng_state, count) {
+                            self.load_filtered_at(pos, device, ctx);
+                        }
+                    }
+                    ui.checkbox(&mut self.save_as_syx, ".syx");
+                });
+
+                ui.horizontal(|ui| {
+                    if ui
+                        .small_button("Save As")
+                        .on_hover_text("Save current patch into user patch bank folder")
                         .clicked()
                     {
                         let snap = ctx.persisted.clone();
@@ -338,7 +449,7 @@ impl RefaceCsUi {
                         }
                     }
                     if ui
-                        .button("Pull + Save")
+                        .small_button("Pull + Save")
                         .on_hover_text("Send Dump Request to Reface CS and save received voice to bank")
                         .clicked()
                     {
@@ -363,49 +474,46 @@ impl RefaceCsUi {
 
                 ui.separator();
 
-                let mut clicked_entry: Option<BankEntry> = None;
+                let mut clicked_filtered: Option<usize> = None;
                 let avail_h = (ui.available_height() - 6.0).max(160.0);
                 egui::ScrollArea::vertical()
                     .id_salt("cs_patch_bank_scroll")
                     .max_height(avail_h)
-                    .show(ui, |ui| {
-                        if self.bank_entries.is_empty() {
+                    .auto_shrink([false, false])
+                    .show_rows(ui, 19.0, self.bank_filtered.len(), |ui, row_range| {
+                        ui.set_min_width(inner_w - 14.0);
+                        ui.set_max_width(inner_w - 14.0);
+                        if self.bank_filtered.is_empty() {
                             ui.label(
-                                RichText::new("No .json / .syx patches yet.\nUse Save As or Pull + Save.")
-                                    .size(11.0)
+                                RichText::new("No .json / .syx patches match.")
+                                    .size(10.5)
                                     .weak(),
                             );
+                            return;
                         }
-                        let cur_name = ctx.device_state().patch_name.as_str();
-                        for entry in &self.bank_entries {
-                            let tag = if entry.is_syx { "[SYX]" } else { "[JSON]" };
-                            let selected = entry.display_name.eq_ignore_ascii_case(cur_name);
-                            let lbl = format!("{tag} {}", entry.display_name);
+                        for filtered_pos in row_range {
+                            let entry = &self.bank_entries[self.bank_filtered[filtered_pos]];
+                            let tag = if entry.is_syx { "SYX" } else { "JSN" };
+                            let selected = self
+                                .bank_selected_path
+                                .as_ref()
+                                .is_some_and(|p| p == &entry.path);
+                            let lbl = format!("[{tag}] {}", entry.display_name);
                             if ui
-                                .selectable_label(selected, lbl)
+                                .add_sized(
+                                    Vec2::new((inner_w - 16.0).max(120.0), 18.0),
+                                    egui::Button::selectable(selected, lbl).truncate(),
+                                )
                                 .on_hover_text(entry.path.display().to_string())
                                 .clicked()
                             {
-                                clicked_entry = Some(entry.clone());
+                                clicked_filtered = Some(filtered_pos);
                             }
                         }
                     });
 
-                if let Some(entry) = clicked_entry {
-                    match self.load_bank_entry(device, &entry) {
-                        Ok((name, tg_bytes)) => {
-                            ctx.push_cmd(RefaceCsCmd::LoadPatch {
-                                patch_name: name.clone(),
-                                tg_bytes,
-                            });
-                            ctx.unlatch_all();
-                            ctx.set_status(format!(
-                                "Loaded \"{}\" from patch bank",
-                                name.unwrap_or_else(|| entry.display_name)
-                            ));
-                        }
-                        Err(e) => ctx.set_status(format!("Load failed: {e}")),
-                    }
+                if let Some(pos) = clicked_filtered {
+                    self.load_filtered_at(pos, device, ctx);
                 }
             });
         #[cfg(test)]

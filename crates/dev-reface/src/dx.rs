@@ -456,6 +456,12 @@ pub enum RefaceDxCmd {
     CopyOperator { src: u8, dst: u8 },
     /// Recall one of the 32 onboard voices via Program Change (`0..=31`).
     LoadPresetSlot(u8),
+    /// Load a complete voice (38-byte Common + 4x28-byte Operators) into the edit buffer
+    /// and transmit it to hardware via a 7-frame (241-byte) Bulk Dump.
+    LoadVoice {
+        common_bytes: [u8; DX_COMMON_LEN],
+        op_bytes: [[u8; DX_OP_LEN]; 4],
+    },
     /// Transmit System Parameter Change (`00 00 01`) to set MIDI Receive Channel (`0..=15`, `16`=All).
     SetReceiveChannel(u8),
     /// Update Yamaha SysEx Device ID (`0..=15`).
@@ -464,6 +470,130 @@ pub enum RefaceDxCmd {
     SetMidiChannel(u8),
     /// Send a Dump Request (`0E 0F 00`) to pull the live voice from hardware.
     RequestHardwareState,
+}
+
+/// Standalone serializable Reface DX voice snapshot used by the `.syx` library
+/// browser and 4x8 Bank Stager.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DxVoicePatch {
+    pub name: String,
+    #[serde(with = "serde_common_bytes")]
+    pub common_bytes: [u8; DX_COMMON_LEN],
+    pub op_bytes: [[u8; DX_OP_LEN]; 4],
+}
+
+impl DxVoicePatch {
+    /// Captures the current voice blocks from `state`.
+    pub fn from_state(state: &RefaceDxState) -> Self {
+        let name = state.voice_name();
+        Self {
+            name: if name.is_empty() {
+                "Untitled".to_string()
+            } else {
+                name
+            },
+            common_bytes: state.common_bytes,
+            op_bytes: state.op_bytes,
+        }
+    }
+
+    /// Algorithm number (`1..=12`).
+    #[inline]
+    pub fn algorithm_1based(&self) -> u8 {
+        self.common_bytes[0x10].min(11) + 1
+    }
+
+    /// Clamps all voice bytes to hardware-valid ranges.
+    pub fn sanitize(&mut self) {
+        sanitize_dx_common(&mut self.common_bytes);
+        for op in &mut self.op_bytes {
+            sanitize_dx_op(op);
+        }
+        let decoded: String = self.common_bytes[0..10]
+            .iter()
+            .map(|&b| b.clamp(0x20, 0x7E) as char)
+            .collect();
+        let trimmed = decoded.trim_end();
+        if !trimmed.is_empty() {
+            self.name = trimmed.to_string();
+        }
+    }
+}
+
+/// Parses one or more Reface DX voices from raw `.syx` bytes (supports standard 241-byte
+/// single voices, partial bulk dumps, unframed block sequences, and concatenated multi-voice
+/// bank `.syx` files).
+pub fn parse_dx_syx_voices(raw: &[u8]) -> Vec<DxVoicePatch> {
+    let dev = RefaceDx::new();
+    let frames = midi_host_core::split_syx_frames(raw);
+    let has_framed_bulk = frames.iter().any(|f| {
+        matches!(
+            parse_yamaha_sysex(f, MODEL_DX),
+            Some(YamahaMessage::BulkDump { addr, .. }) if addr == BULK_HEADER_ADDR || addr == BULK_FOOTER_ADDR
+        )
+    });
+
+    let mut voices = Vec::new();
+    let mut tmp = RefaceDxState::default();
+
+    if has_framed_bulk {
+        for frame in frames {
+            if dev.ingest_hardware_midi(&mut tmp, 0, frame) == IngestResult::StateChanged {
+                let mut patch = DxVoicePatch::from_state(&tmp);
+                patch.sanitize();
+                voices.push(patch);
+                tmp = RefaceDxState::default();
+            }
+        }
+    } else {
+        // Fallback for third-party headerless `.syx` dumps: group Voice Common + Operator blocks.
+        let mut dirty = false;
+        let mut seen_common = false;
+        for frame in frames {
+            let is_common = matches!(
+                parse_yamaha_sysex(frame, MODEL_DX),
+                Some(YamahaMessage::BulkDump { addr, data, .. })
+                    if addr == DX_COMMON_BASE_ADDR && data.len() == DX_COMMON_LEN
+            );
+            if is_common && seen_common && dirty {
+                let mut patch = DxVoicePatch::from_state(&tmp);
+                patch.sanitize();
+                voices.push(patch);
+                tmp = RefaceDxState::default();
+                dirty = false;
+            }
+            if dev.ingest_hardware_midi(&mut tmp, 0, frame) == IngestResult::StateChanged {
+                dirty = true;
+                if is_common {
+                    seen_common = true;
+                }
+            }
+        }
+        if dirty {
+            let mut patch = DxVoicePatch::from_state(&tmp);
+            patch.sanitize();
+            voices.push(patch);
+        }
+    }
+    voices
+}
+
+/// Encodes all populated slots in `slots` into a concatenated Reface DX `.syx` byte vector
+/// (`241 * populated_count` bytes).
+pub fn export_dx_bank_syx(device_id: u8, slots: &[Option<DxVoicePatch>]) -> Vec<u8> {
+    let dev = RefaceDx::new();
+    let mut out = Vec::new();
+    for patch in slots.iter().flatten() {
+        let mut st = RefaceDxState::default();
+        st.device_id = device_id & 0x0F;
+        st.common_bytes = patch.common_bytes;
+        st.op_bytes = patch.op_bytes;
+        st.sanitize();
+        let mut q = OutboundQueue::new(0);
+        dev.emit_bulk_dump(&st, &mut q);
+        out.extend_from_slice(&midi_host_core::drain_syx_bytes(&mut q));
+    }
+    out
 }
 
 /// Yamaha Reface DX hardware driver.
@@ -793,6 +923,19 @@ impl SynthDevice for RefaceDx {
                 let ch = state.midi_channel & 0x0F;
                 out.push(OutboundPacket::channel_2(0, 0xC0 | ch, prog));
             }
+            RefaceDxCmd::LoadVoice {
+                mut common_bytes,
+                mut op_bytes,
+            } => {
+                sanitize_dx_common(&mut common_bytes);
+                for op in &mut op_bytes {
+                    sanitize_dx_op(op);
+                }
+                state.common_bytes = common_bytes;
+                state.op_bytes = op_bytes;
+                state.preset_slot = None;
+                self.emit_bulk_dump(state, out);
+            }
             RefaceDxCmd::SetReceiveChannel(rx_ch) => {
                 out.push(receive_channel_packet(0, dev, MODEL_DX, rx_ch));
             }
@@ -1087,5 +1230,35 @@ mod tests {
         assert_eq!(q.channel_len(), 1);
         let pkt = q.pop_ready_channel().unwrap();
         assert_eq!(pkt.as_slice(), &[0xC0, 15]);
+
+        // LoadVoice + multi-voice .syx bank export/parse roundtrip
+        let mut p1 = DxVoicePatch::from_state(&state);
+        p1.common_bytes[0..10].copy_from_slice(b"BankOne   ");
+        p1.common_bytes[0x10] = 7; // ALGO 8
+        let mut p2 = DxVoicePatch::from_state(&state);
+        p2.common_bytes[0..10].copy_from_slice(b"BankTwo   ");
+        p2.common_bytes[0x10] = 11; // ALGO 12
+
+        let bank_syx = export_dx_bank_syx(0, &[Some(p1.clone()), None, Some(p2.clone())]);
+        assert_eq!(bank_syx.len(), 241 * 2);
+        let parsed = parse_dx_syx_voices(&bank_syx);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].name, "BankOne");
+        assert_eq!(parsed[0].algorithm_1based(), 8);
+        assert_eq!(parsed[1].name, "BankTwo");
+        assert_eq!(parsed[1].algorithm_1based(), 12);
+
+        dev.apply_edit(
+            &mut state,
+            RefaceDxCmd::LoadVoice {
+                common_bytes: parsed[1].common_bytes,
+                op_bytes: parsed[1].op_bytes,
+            },
+            &mut q,
+        );
+        assert_eq!(state.voice_name(), "BankTwo");
+        assert_eq!(state.algorithm(), 11);
+        assert_eq!(state.preset_slot, None);
+        assert_eq!(q.sysex_len(), 7);
     }
 }

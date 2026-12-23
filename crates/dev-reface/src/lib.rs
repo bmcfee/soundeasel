@@ -11,7 +11,10 @@ pub use data::{
     cs_catalog, dx_algorithms, dx_catalog, CsParamCatalog, DxAlgorithm, DxAlgorithmCatalog,
     DxEffectTypeMeta, DxParamCatalog,
 };
-pub use dx::{RefaceDx, RefaceDxCmd, RefaceDxParamId, RefaceDxState, DX_COMMON_LEN, DX_OP_LEN};
+pub use dx::{
+    export_dx_bank_syx, parse_dx_syx_voices, DxVoicePatch, RefaceDx, RefaceDxCmd, RefaceDxParamId,
+    RefaceDxState, DX_COMMON_LEN, DX_OP_LEN,
+};
 pub use ui::{RefaceCsUi, RefaceDxUi};
 pub use yamaha::{
     bulk_dump_packet, dump_request_packet, encode_bulk_dump, encode_dump_request,
