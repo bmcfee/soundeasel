@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=SoundEasel — Yamaha Reface CS
+GenericName=Hardware Synthesizer Editor
+Comment=Standalone MIDI/SysEx editor and patch librarian for the Yamaha Reface CS
+Exec=soundeasel-reface-cs
+Icon=soundeasel-reface-cs
+Terminal=false
+Categories=AudioVideo;Audio;Midi;Music;
+Keywords=MIDI;SysEx;Synthesizer;Yamaha;Reface;CS;Analog;
+StartupWMClass=soundeasel-reface-cs

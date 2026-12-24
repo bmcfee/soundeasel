@@ -887,6 +887,109 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
     }
 }
 
+fn desktop_app_id(clap_id: &str) -> String {
+    let slug = clap_id
+        .strip_prefix("com.soundeasel.")
+        .unwrap_or(clap_id)
+        .replace('.', "-");
+    format!("soundeasel-{slug}")
+}
+
+/// Generates a crisp 64x64 RGBA synth-themed window icon matching the Linux `.desktop` SVG icons.
+fn build_app_icon(app_id: &str) -> Arc<egui::IconData> {
+    const SIZE: usize = 64;
+    let mut rgba = vec![0u8; SIZE * SIZE * 4];
+
+    let (bg_top, bg_bot, accent, accent2) = if app_id.contains("reface-dx") {
+        // Yamaha Reface DX: dark charcoal + cyan/emerald FM accent
+        ([24u8, 28, 36], [14u8, 17, 23], [80u8, 220, 175], [105u8, 185, 255])
+    } else if app_id.contains("reface-cs") {
+        // Yamaha Reface CS: bright silver-slate + sky-cyan analog accent
+        ([34u8, 42, 54], [20u8, 25, 34], [95u8, 195, 255], [245u8, 165, 80])
+    } else {
+        // Roland SC-88Pro: classic GS slate + warm amber LCD accent
+        ([28u8, 30, 36], [16u8, 18, 22], [245u8, 175, 65], [95u8, 200, 145])
+    };
+
+    let set_px = |buf: &mut [u8], x: usize, y: usize, c: [u8; 4]| {
+        if x < SIZE && y < SIZE {
+            let i = (y * SIZE + x) * 4;
+            buf[i..i + 4].copy_from_slice(&c);
+        }
+    };
+
+    // Rounded badge background (radius 12)
+    let r = 12.0f32;
+    for y in 0..SIZE {
+        let t = y as f32 / (SIZE - 1) as f32;
+        let br = (bg_top[0] as f32 * (1.0 - t) + bg_bot[0] as f32 * t) as u8;
+        let bg = (bg_top[1] as f32 * (1.0 - t) + bg_bot[1] as f32 * t) as u8;
+        let bb = (bg_top[2] as f32 * (1.0 - t) + bg_bot[2] as f32 * t) as u8;
+        for x in 0..SIZE {
+            let fx = x as f32 + 0.5;
+            let fy = y as f32 + 0.5;
+            let dx = (r - fx).max(0.0).max(fx - (SIZE as f32 - r));
+            let dy = (r - fy).max(0.0).max(fy - (SIZE as f32 - r));
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist <= r {
+                let border = dist >= r - 2.0;
+                let col = if border {
+                    [accent[0], accent[1], accent[2], 255]
+                } else {
+                    [br, bg, bb, 255]
+                };
+                set_px(&mut rgba, x, y, col);
+            }
+        }
+    }
+
+    // Mini keyboard strip at bottom (y = 44..56)
+    for y in 44..56 {
+        for x in 9..55 {
+            let key_slot = (x - 9) % 6;
+            let is_gap = key_slot == 5;
+            let is_black = y < 51 && matches!((x - 9) / 6, 0 | 1 | 3 | 4 | 5) && key_slot >= 3;
+            let c = if is_gap {
+                [26, 30, 38, 255]
+            } else if is_black {
+                [22, 24, 30, 255]
+            } else {
+                [235, 240, 246, 255]
+            };
+            set_px(&mut rgba, x, y, c);
+        }
+    }
+
+    // Top display / fader bars (y = 13..37)
+    for bar in 0..4usize {
+        let bx = 11 + bar * 11;
+        let level = match bar {
+            0 => 18,
+            1 => 26,
+            2 => 22,
+            _ => 30,
+        };
+        let col = if bar % 2 == 0 { accent } else { accent2 };
+        for y in 13..37 {
+            for x in bx..bx + 7 {
+                let filled = (37 - y) <= level - 6;
+                let c = if filled {
+                    [col[0], col[1], col[2], 255]
+                } else {
+                    [38, 44, 56, 255]
+                };
+                set_px(&mut rgba, x, y, c);
+            }
+        }
+    }
+
+    Arc::new(egui::IconData {
+        rgba,
+        width: SIZE as u32,
+        height: SIZE as u32,
+    })
+}
+
 /// Launches a standalone `eframe` desktop editor for `device` with UI `U`.
 pub fn run_standalone<D, U>(device: D) -> eframe::Result<()>
 where
@@ -894,8 +997,11 @@ where
     U: SynthUi<D> + Default + 'static,
 {
     let title = format!("SoundEasel — {}", device.name());
+    let app_id = desktop_app_id(device.clap_id());
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_app_id(&app_id)
+            .with_icon(build_app_icon(&app_id))
             .with_inner_size([1220.0, 780.0])
             .with_min_inner_size([640.0, 440.0]),
         ..Default::default()

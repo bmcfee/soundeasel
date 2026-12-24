@@ -60,7 +60,8 @@ jobs:
             libgl1-mesa-dev \
             libx11-dev \
             libxcb1-dev \
-            libxkbcommon-dev
+            libxkbcommon-dev \
+            desktop-file-utils
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -104,6 +105,15 @@ jobs:
               fi
             fi
           done
+
+      - name: Verify Linux .deb desktop packaging
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x scripts/package_deb.sh
+          ./scripts/package_deb.sh --version ci --out-dir dist
+          dpkg-deb --contents dist/soundeasel_*.deb
 
       - name: Upload CI build artifacts
         uses: actions/upload-artifact@v4

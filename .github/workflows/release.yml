@@ -100,7 +100,8 @@ jobs:
             libgl1-mesa-dev \
             libx11-dev \
             libxcb1-dev \
-            libxkbcommon-dev
+            libxkbcommon-dev \
+            desktop-file-utils
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -136,6 +137,10 @@ jobs:
           cp target/release/soundeasel-sc88pro "dist/${STAGE}/"
           cp target/release/soundeasel-reface-cs "dist/${STAGE}/"
           cp target/release/soundeasel-reface-dx "dist/${STAGE}/"
+          if [[ "${{ runner.os }}" == "Linux" ]]; then
+            cp -R packaging/linux/applications "dist/${STAGE}/applications"
+            cp -R packaging/linux/icons "dist/${STAGE}/icons"
+          fi
           cp -R exports "dist/${STAGE}/exports"
           cp LICENSE* "dist/${STAGE}/" 2>/dev/null || true
           COPYFILE_DISABLE=1 tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
@@ -146,6 +151,20 @@ jobs:
             else
               shasum -a 256 "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256"
             fi
+          )
+
+      - name: Package Debian desktop application package (.deb)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x scripts/package_deb.sh
+          ./scripts/package_deb.sh --version "${{ steps.version.outputs.tag }}" --out-dir dist
+          (
+            cd dist
+            for deb in *.deb; do
+              sha256sum "${deb}" > "${deb}.sha256"
+            done
           )
 
       - name: Package Windows archive (.zip)
@@ -171,6 +190,7 @@ jobs:
         with:
           name: release-${{ matrix.target }}
           path: |
+            dist/*.deb
             dist/*.tar.gz
             dist/*.zip
             dist/*.sha256
@@ -205,15 +225,28 @@ jobs:
         with:
           generate_release_notes: true
           files: |
+            release-assets/*.deb
             release-assets/*.tar.gz
             release-assets/*.zip
             release-assets/SHA256SUMS.txt
           body: |
             ## Pre-built Assets
 
-            Each archive contains the **CLAP plugin** (`soundeasel-sc88pro.clap`), the **standalone desktop controller** (`soundeasel-sc88pro`), and DAW bank definition files (`exports/sc88pro.reabank` & `exports/sc88pro.midnam`).
+            ### Supported Hardware Synthesizers
+            - **Roland SC-88Pro** (`soundeasel-sc88pro` + `soundeasel-sc88pro.clap`)
+            - **Yamaha Reface CS** (`soundeasel-reface-cs` + `soundeasel-reface-cs.clap`)
+            - **Yamaha Reface DX** (`soundeasel-reface-dx` + `soundeasel-reface-dx.clap`)
 
-            ### CLAP Installation Paths
-            - **Linux**: `~/.clap/soundeasel-sc88pro.clap`
-            - **macOS (Apple Silicon)**: `~/Library/Audio/Plug-Ins/CLAP/soundeasel-sc88pro.clap` *(unsigned build; if Gatekeeper blocks loading, run `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/soundeasel-sc88pro.clap`)*
-            - **Windows**: `C:\Program Files\Common Files\CLAP\soundeasel-sc88pro.clap`
+            ### Linux Desktop Package (`.deb`)
+            Install all three standalone desktop applications (with `.desktop` application menu launchers & icons), system-wide CLAP plugins (`/usr/lib/clap/`), and DAW bank files (`/usr/share/soundeasel/exports/`):
+            ```bash
+            sudo apt install ./soundeasel_*_amd64.deb
+            ```
+
+            ### Portable Archives (`.tar.gz` / `.zip`)
+            Each archive contains all three **CLAP plugins**, all three **standalone desktop controllers**, and DAW bank definition files (`exports/sc88pro.reabank` & `exports/sc88pro.midnam`).
+
+            #### CLAP Installation Paths
+            - **Linux**: `~/.clap/` (or `/usr/lib/clap/` when installed via `.deb`)
+            - **macOS (Apple Silicon)**: `~/Library/Audio/Plug-Ins/CLAP/` *(unsigned build; if Gatekeeper blocks loading, run `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/soundeasel-*.clap`)*
+            - **Windows**: `C:\Program Files\Common Files\CLAP\`

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=SoundEasel — Yamaha Reface DX
+GenericName=Hardware Synthesizer Editor
+Comment=Standalone 4-operator FM MIDI/SysEx editor, SoundMondo browser, and bank stager for the Yamaha Reface DX
+Exec=soundeasel-reface-dx
+Icon=soundeasel-reface-dx
+Terminal=false
+Categories=AudioVideo;Audio;Midi;Music;
+Keywords=MIDI;SysEx;Synthesizer;Yamaha;Reface;DX;FM;SoundMondo;
+StartupWMClass=soundeasel-reface-dx
