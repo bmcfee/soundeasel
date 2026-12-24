@@ -1016,3 +1016,33 @@ where
         }),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_app_ids_and_icons_match_launchers() {
+        assert_eq!(desktop_app_id("com.soundeasel.sc88pro"), "soundeasel-sc88pro");
+        assert_eq!(
+            desktop_app_id("com.soundeasel.reface-cs"),
+            "soundeasel-reface-cs"
+        );
+        assert_eq!(
+            desktop_app_id("com.soundeasel.reface-dx"),
+            "soundeasel-reface-dx"
+        );
+
+        for id in [
+            "soundeasel-sc88pro",
+            "soundeasel-reface-cs",
+            "soundeasel-reface-dx",
+        ] {
+            let icon = build_app_icon(id);
+            assert_eq!(icon.width, 64);
+            assert_eq!(icon.height, 64);
+            assert_eq!(icon.rgba.len(), 64 * 64 * 4);
+            assert!(icon.rgba.iter().skip(3).step_by(4).any(|&a| a == 255));
+        }
+    }
+}

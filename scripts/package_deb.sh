@@ -121,12 +121,17 @@ for bin in "${BINS[@]}"; do
     fi
 done
 
-# Install system-wide CLAP plugins (/usr/lib/clap is a standard Linux CLAP search path)
+# Install system-wide CLAP plugins (/usr/lib/clap is a standard Linux CLAP search path).
+# On Linux, .clap files are ELF shared libraries: install as 0644 and strip unneeded symbols
+# while preserving exported dynamic symbols (clap_entry).
 for clap in "${CLAPS[@]}"; do
     if [[ -d "${ROOT_DIR}/target/bundled/${clap}" ]]; then
         cp -R "${ROOT_DIR}/target/bundled/${clap}" "${PKG_ROOT}/usr/lib/clap/"
     else
-        install -m 0755 "${ROOT_DIR}/target/bundled/${clap}" "${PKG_ROOT}/usr/lib/clap/${clap}"
+        install -m 0644 "${ROOT_DIR}/target/bundled/${clap}" "${PKG_ROOT}/usr/lib/clap/${clap}"
+        if command -v strip >/dev/null 2>&1; then
+            strip --strip-unneeded "${PKG_ROOT}/usr/lib/clap/${clap}" || true
+        fi
     fi
 done
 
@@ -145,16 +150,27 @@ if [[ -d "${ROOT_DIR}/exports" ]]; then
     find "${ROOT_DIR}/exports" -maxdepth 1 -type f -exec install -m 0644 {} "${PKG_ROOT}/usr/share/soundeasel/exports/" \;
 fi
 
-# Debian copyright file
+# Debian copyright and changelog files
 cat > "${PKG_ROOT}/usr/share/doc/soundeasel/copyright" <<'EOF'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: SoundEasel
 Source: https://github.com/bmcfee/soundeasel
 
 Files: *
-Copyright: SoundEasel Contributors
+Copyright: 2025-2026 SoundEasel Contributors
 License: MIT or Apache-2.0
 EOF
+chmod 0644 "${PKG_ROOT}/usr/share/doc/soundeasel/copyright"
+
+CHANGELOG_DATE="$(date -R)"
+cat <<EOF | gzip -9n > "${PKG_ROOT}/usr/share/doc/soundeasel/changelog.gz"
+soundeasel (${DEB_VERSION}) unstable; urgency=medium
+
+  * Release ${DEB_VERSION} (Roland SC-88Pro, Yamaha Reface CS, Yamaha Reface DX).
+
+ -- SoundEasel Contributors <noreply@github.com>  ${CHANGELOG_DATE}
+EOF
+chmod 0644 "${PKG_ROOT}/usr/share/doc/soundeasel/changelog.gz"
 
 INSTALLED_SIZE="$(du -sk "${PKG_ROOT}" | awk '{print $1}')"
 
@@ -165,7 +181,7 @@ Section: sound
 Priority: optional
 Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_SIZE}
-Depends: libasound2t64 | libasound2, libgl1, libx11-6, libxcb1, libxkbcommon0
+Depends: libc6, libgcc-s1, libasound2t64 | libasound2, libgl1, libx11-6, libxcb1, libxkbcommon0
 Recommends: zenity | kdialog
 Maintainer: SoundEasel Contributors <noreply@github.com>
 Homepage: https://github.com/bmcfee/soundeasel
