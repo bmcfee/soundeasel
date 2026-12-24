@@ -3,6 +3,7 @@
 pub mod cs;
 pub mod data;
 pub mod dx;
+pub mod dx_viz;
 pub mod ui;
 pub mod yamaha;
 
@@ -14,6 +15,11 @@ pub use data::{
 pub use dx::{
     export_dx_bank_syx, parse_dx_syx_voices, DxVoicePatch, RefaceDx, RefaceDxCmd, RefaceDxParamId,
     RefaceDxState, DX_COMMON_LEN, DX_OP_LEN,
+};
+pub use dx_viz::{
+    axis_x_to_time, evaluate_dx_envelopes_at, format_op_freq_compact, format_time_short,
+    rate_to_segment_seconds, sample_feedback_cycle, segment_seconds_to_rate, time_to_axis_x,
+    OpEnvEval, OpEnvStage, OpEnvTrajectory,
 };
 pub use ui::{RefaceCsUi, RefaceDxUi};
 pub use yamaha::{

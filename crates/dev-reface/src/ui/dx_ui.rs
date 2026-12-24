@@ -11,16 +11,19 @@ use midi_host_core::{
 use midi_host_ui::{default_patches_dir, HostUiContext, SynthUi};
 use serde::{Deserialize, Serialize};
 
-use crate::data::{dx_algorithms, dx_catalog, DxAlgorithm};
+use crate::data::{dx_algorithms, dx_catalog};
 use crate::dx::{
     export_dx_bank_syx, parse_dx_syx_voices, DxVoicePatch, RefaceDx, RefaceDxCmd, RefaceDxParamId,
     RefaceDxState,
 };
+use crate::dx_viz::{format_op_freq_compact, format_time_short, rate_to_segment_seconds};
 use crate::ui::browser_util::{
     detect_soundmondo_dir, filter_entries, format_count, friendly_dir_label, next_random_index,
     paint_list_row_bg, sanitize_filename, scan_patch_directory, star_toggle_button,
     AsyncPathPicker, BrowserPrefs, FolderPickerModal, LibraryEntry,
 };
+use crate::ui::dx_algo_graph::{render_annotated_algorithm_graph, COLOR_CARRIER, COLOR_MODULATOR};
+use crate::ui::dx_env_plot::{render_overlaid_envelope_plot, DxEnvPlotConfig};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct DxStagedBankFile {
@@ -69,6 +72,12 @@ pub struct RefaceDxUi {
     stager_bank_path: PathBuf,
     stager_initialized: bool,
 
+    // Persistent parameter-space visualizations state
+    /// Draggable time cursor position (in seconds) for the overlaid 4-Op envelope plot.
+    pub scrubber_time_s: f32,
+    env_plot_cfg: DxEnvPlotConfig,
+    last_hovered_op: Option<u8>,
+
     #[cfg(test)]
     last_layout_rects: DxLayoutRects,
 }
@@ -85,6 +94,11 @@ struct DxLayoutRects {
     stager_hw_slot0: Rect,
     algo_card: Rect,
     algo_btn_8: Rect,
+    algo_nodes: [Rect; 4],
+    env_card: Rect,
+    env_plot: Rect,
+    env_ruler: Rect,
+    env_handles: [Rect; 4],
     op_strip: Rect,
     mode_lfo: Rect,
     pitch_eg: Rect,
@@ -107,6 +121,11 @@ impl Default for DxLayoutRects {
             stager_hw_slot0: Rect::NOTHING,
             algo_card: Rect::NOTHING,
             algo_btn_8: Rect::NOTHING,
+            algo_nodes: [Rect::NOTHING; 4],
+            env_card: Rect::NOTHING,
+            env_plot: Rect::NOTHING,
+            env_ruler: Rect::NOTHING,
+            env_handles: [Rect::NOTHING; 4],
             op_strip: Rect::NOTHING,
             mode_lfo: Rect::NOTHING,
             pitch_eg: Rect::NOTHING,
@@ -152,6 +171,9 @@ impl Default for RefaceDxUi {
             active_stager_slot: None,
             stager_bank_path,
             stager_initialized: false,
+            scrubber_time_s: 0.25,
+            env_plot_cfg: DxEnvPlotConfig::default(),
+            last_hovered_op: None,
             #[cfg(test)]
             last_layout_rects: DxLayoutRects::default(),
         }
@@ -1481,6 +1503,64 @@ impl RefaceDxUi {
         );
     }
 
+    fn render_persistent_viz_workspace(
+        &mut self,
+        ui: &mut egui::Ui,
+        device: &RefaceDx,
+        ctx: &mut HostUiContext<'_, RefaceDx>,
+    ) {
+        let avail_w = ui.available_width().max(260.0);
+        let prev_hover = self.last_hovered_op;
+
+        let (algo_out, env_out) = if avail_w >= 680.0 {
+            let gap = 6.0f32;
+            let left_w = ((avail_w - gap) * 0.45).clamp(300.0, 460.0);
+            let right_w = (avail_w - gap - left_w).max(320.0);
+            let mut a_out = Default::default();
+            let mut e_out = Default::default();
+            ui.horizontal_top(|ui| {
+                a_out = render_annotated_algorithm_graph(ui, device, ctx, prev_hover, left_w);
+                ui.add_space(gap);
+                e_out = render_overlaid_envelope_plot(
+                    ui,
+                    device,
+                    ctx,
+                    &mut self.env_plot_cfg,
+                    &mut self.scrubber_time_s,
+                    a_out.hovered_op.or(prev_hover),
+                    right_w,
+                );
+            });
+            (a_out, e_out)
+        } else {
+            let a_out = render_annotated_algorithm_graph(ui, device, ctx, prev_hover, avail_w);
+            ui.add_space(6.0);
+            let e_out = render_overlaid_envelope_plot(
+                ui,
+                device,
+                ctx,
+                &mut self.env_plot_cfg,
+                &mut self.scrubber_time_s,
+                a_out.hovered_op.or(prev_hover),
+                avail_w,
+            );
+            (a_out, e_out)
+        };
+
+        self.last_hovered_op = algo_out.hovered_op.or(env_out.hovered_op);
+
+        #[cfg(test)]
+        {
+            self.last_layout_rects.algo_card = algo_out.card_rect;
+            self.last_layout_rects.algo_btn_8 = algo_out.algo_thumb_rects[7];
+            self.last_layout_rects.algo_nodes = algo_out.node_rects;
+            self.last_layout_rects.env_card = env_out.card_rect;
+            self.last_layout_rects.env_plot = env_out.plot_rect;
+            self.last_layout_rects.env_ruler = env_out.ruler_rect;
+            self.last_layout_rects.env_handles = env_out.handle_rects;
+        }
+    }
+
     fn render_tab_overview(
         &mut self,
         ui: &mut egui::Ui,
@@ -1493,12 +1573,6 @@ impl RefaceDxUi {
         let active_algo = &algos.algorithms[active_algo_idx];
         let cat = dx_catalog();
 
-        let fb_levels = [
-            st.param(RefaceDxParamId::OpFeedbackLevel(0)),
-            st.param(RefaceDxParamId::OpFeedbackLevel(1)),
-            st.param(RefaceDxParamId::OpFeedbackLevel(2)),
-            st.param(RefaceDxParamId::OpFeedbackLevel(3)),
-        ];
         let fb_types = [
             st.param(RefaceDxParamId::OpFeedbackType(0)),
             st.param(RefaceDxParamId::OpFeedbackType(1)),
@@ -1512,106 +1586,7 @@ impl RefaceDxUi {
             st.param(RefaceDxParamId::OpEnabled(3)) != 0,
         ];
 
-        // Row 1: Interactive 12-Algorithm Selector
-        let algo_card_resp = section_frame(Color32::from_rgb(22, 26, 34), Color32::from_rgb(76, 136, 205))
-            .show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            RichText::new(format!(
-                                "FM ALGORITHM - {} ({})",
-                                active_algo.name, active_algo.description
-                            ))
-                            .strong()
-                            .size(11.5)
-                            .color(Color32::from_rgb(135, 200, 255)),
-                        );
-                        ui.add_space(6.0);
-                        let mut algo_val = active_algo_idx as u8;
-                        let algo_opts: &[(u8, &str)] = &[
-                            (0, "ALGO 1"),
-                            (1, "ALGO 2"),
-                            (2, "ALGO 3"),
-                            (3, "ALGO 4"),
-                            (4, "ALGO 5"),
-                            (5, "ALGO 6"),
-                            (6, "ALGO 7"),
-                            (7, "ALGO 8"),
-                            (8, "ALGO 9"),
-                            (9, "ALGO 10"),
-                            (10, "ALGO 11"),
-                            (11, "ALGO 12"),
-                        ];
-                        if ctx.learnable_combo(
-                            ui,
-                            device,
-                            "dx_algo_learn_combo",
-                            RefaceDxParamId::Algorithm,
-                            &mut algo_val,
-                            algo_opts,
-                            0,
-                            86.0,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetAlgorithm(algo_val));
-                        }
-                    });
-                    ui.add_space(4.0);
-
-                    ui.horizontal_top(|ui| {
-                        // Large active algorithm vector diagram
-                        draw_algorithm_diagram(
-                            ui,
-                            active_algo,
-                            Vec2::new(150.0, 128.0),
-                            true,
-                            Some(fb_levels),
-                            Some(fb_types),
-                            Some(op_on),
-                            true,
-                        );
-
-                        ui.add_space(6.0);
-
-                        // 6x2 clickable selector grid for all 12 algorithms
-                        egui::Grid::new("dx_algo_grid")
-                            .spacing(Vec2::new(4.0, 4.0))
-                            .show(ui, |ui| {
-                                for (idx, algo) in algos.algorithms.iter().enumerate() {
-                                    let selected = idx == active_algo_idx;
-                                    let resp = draw_algorithm_diagram(
-                                        ui,
-                                        algo,
-                                        Vec2::new(62.0, 60.0),
-                                        selected,
-                                        None,
-                                        None,
-                                        None,
-                                        false,
-                                    );
-                                    #[cfg(test)]
-                                    if idx == 7 {
-                                        self.last_layout_rects.algo_btn_8 = resp.rect;
-                                    }
-                                    if resp.clicked() && !selected {
-                                        ctx.push_cmd(RefaceDxCmd::SetAlgorithm(idx as u8));
-                                    }
-                                    if idx == 5 {
-                                        ui.end_row();
-                                    }
-                                }
-                            });
-                    });
-                });
-            });
-        #[cfg(test)]
-        {
-            self.last_layout_rects.algo_card = algo_card_resp.response.rect;
-        }
-        let _ = algo_card_resp;
-
-        ui.add_space(6.0);
-
-        // Row 2: 4-Operator Compact Strip
+        // Row 1: 4-Operator Compact Strip
         let op_strip_resp = section_frame(Color32::from_rgb(23, 27, 32), Color32::from_rgb(80, 165, 130))
             .show(ui, |ui| {
                 ui.vertical(|ui| {
@@ -1627,9 +1602,9 @@ impl RefaceDxUi {
                             let is_carrier = active_algo.is_carrier(op + 1);
                             let enabled = op_on[usize::from(op)];
                             let border = if is_carrier {
-                                Color32::from_rgb(90, 215, 155)
+                                COLOR_CARRIER
                             } else {
-                                Color32::from_rgb(100, 165, 240)
+                                COLOR_MODULATOR
                             };
 
                             Frame::new()
@@ -1692,7 +1667,7 @@ impl RefaceDxUi {
                                             }
                                         });
 
-                                        let freq_str = format_op_freq(
+                                        let freq_str = format_op_freq_compact(
                                             st.param(RefaceDxParamId::OpFreqMode(op)),
                                             st.param(RefaceDxParamId::OpFreqCoarse(op)),
                                             st.param(RefaceDxParamId::OpFreqFine(op)),
@@ -2329,7 +2304,7 @@ impl RefaceDxUi {
                         ui.label(
                             RichText::new(format!(
                                 "Effective Frequency: {}",
-                                format_op_freq(freq_mode, coarse, fine)
+                                format_op_freq_compact(freq_mode, coarse, fine)
                             ))
                             .monospace()
                             .size(11.0)
@@ -2650,7 +2625,7 @@ impl RefaceDxUi {
 
         ui.add_space(6.0);
 
-        // Row 2: 4-Stage Rate/Level Operator EG + live vector envelope plot
+        // Row 2: 4-Stage Rate/Level Operator EG knobs (plotted interactively in the persistent upper workspace)
         let eg_resp = section_frame(Color32::from_rgb(24, 28, 34), Color32::from_rgb(80, 195, 165))
             .show(ui, |ui| {
                 ui.vertical(|ui| {
@@ -2662,70 +2637,65 @@ impl RefaceDxUi {
                     );
                     ui.add_space(4.0);
 
-                    let rates = [
-                        st.param(RefaceDxParamId::OpEgRate(op, 1)),
-                        st.param(RefaceDxParamId::OpEgRate(op, 2)),
-                        st.param(RefaceDxParamId::OpEgRate(op, 3)),
-                        st.param(RefaceDxParamId::OpEgRate(op, 4)),
-                    ];
                     let levels = [
-                        st.param(RefaceDxParamId::OpEgLevel(op, 1)),
-                        st.param(RefaceDxParamId::OpEgLevel(op, 2)),
-                        st.param(RefaceDxParamId::OpEgLevel(op, 3)),
-                        st.param(RefaceDxParamId::OpEgLevel(op, 4)),
+                        f32::from(st.param(RefaceDxParamId::OpEgLevel(op, 1))),
+                        f32::from(st.param(RefaceDxParamId::OpEgLevel(op, 2))),
+                        f32::from(st.param(RefaceDxParamId::OpEgLevel(op, 3))),
+                        f32::from(st.param(RefaceDxParamId::OpEgLevel(op, 4))),
+                    ];
+                    let deltas = [
+                        levels[0] - levels[3],
+                        levels[1] - levels[0],
+                        levels[2] - levels[1],
+                        levels[3] - levels[2],
                     ];
 
-                    ui.horizontal_top(|ui| {
-                        draw_rate_level_eg_plot(ui, rates, levels, false, Vec2::new(340.0, 130.0));
-                        ui.add_space(10.0);
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                for s in 1u8..=4u8 {
-                                    let p = RefaceDxParamId::OpEgRate(op, s);
-                                    let mut v = st.param(p);
-                                    let txt = format!("{v}");
-                                    if ctx.learnable_knob(
-                                        ui,
-                                        device,
-                                        p,
-                                        &format!("Rate {s}"),
-                                        &mut v,
-                                        0..=127,
-                                        p.default_value(),
-                                        false,
-                                        Color32::from_rgb(90, 220, 175),
-                                        42.0,
-                                        &txt,
-                                        None,
-                                    ) {
-                                        ctx.push_cmd(RefaceDxCmd::SetParam { param: p, value: v });
-                                    }
-                                }
-                            });
-                            ui.horizontal(|ui| {
-                                for s in 1u8..=4u8 {
-                                    let p = RefaceDxParamId::OpEgLevel(op, s);
-                                    let mut v = st.param(p);
-                                    let txt = format!("{v}");
-                                    if ctx.learnable_knob(
-                                        ui,
-                                        device,
-                                        p,
-                                        &format!("Level {s}"),
-                                        &mut v,
-                                        0..=127,
-                                        p.default_value(),
-                                        false,
-                                        Color32::from_rgb(245, 195, 85),
-                                        42.0,
-                                        &txt,
-                                        None,
-                                    ) {
-                                        ctx.push_cmd(RefaceDxCmd::SetParam { param: p, value: v });
-                                    }
-                                }
-                            });
-                        });
+                    ui.horizontal_wrapped(|ui| {
+                        for s in 1u8..=4u8 {
+                            let p = RefaceDxParamId::OpEgRate(op, s);
+                            let mut v = st.param(p);
+                            let seg_s = rate_to_segment_seconds(v, deltas[usize::from(s - 1)]);
+                            let txt = format!("{v} ({})", format_time_short(seg_s));
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                p,
+                                &format!("Rate {s}"),
+                                &mut v,
+                                0..=127,
+                                p.default_value(),
+                                false,
+                                Color32::from_rgb(90, 220, 175),
+                                42.0,
+                                &txt,
+                                None,
+                            ) {
+                                ctx.push_cmd(RefaceDxCmd::SetParam { param: p, value: v });
+                            }
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        for s in 1u8..=4u8 {
+                            let p = RefaceDxParamId::OpEgLevel(op, s);
+                            let mut v = st.param(p);
+                            let txt = format!("{v}");
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                p,
+                                &format!("Level {s}"),
+                                &mut v,
+                                0..=127,
+                                p.default_value(),
+                                false,
+                                Color32::from_rgb(245, 195, 85),
+                                42.0,
+                                &txt,
+                                None,
+                            ) {
+                                ctx.push_cmd(RefaceDxCmd::SetParam { param: p, value: v });
+                            }
+                        }
                     });
                 });
             });
@@ -2778,9 +2748,13 @@ impl SynthUi<RefaceDx> for RefaceDxUi {
                         egui::ScrollArea::both()
                             .id_salt(("dx_tab_scroll", self.active_tab))
                             .auto_shrink([false, false])
-                            .show(ui, |ui| match self.active_tab {
-                                0 => self.render_tab_overview(ui, device, ctx),
-                                _ => self.render_tab_operator(ui, device, ctx),
+                            .show(ui, |ui| {
+                                self.render_persistent_viz_workspace(ui, device, ctx);
+                                ui.add_space(6.0);
+                                match self.active_tab {
+                                    0 => self.render_tab_overview(ui, device, ctx),
+                                    _ => self.render_tab_operator(ui, device, ctx),
+                                }
                             });
                     },
                 );
@@ -2796,6 +2770,8 @@ impl SynthUi<RefaceDx> for RefaceDxUi {
                 .id_salt(("dx_tab_scroll_compact", self.active_tab))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    self.render_persistent_viz_workspace(ui, device, ctx);
+                    ui.add_space(6.0);
                     match self.active_tab {
                         0 => self.render_tab_overview(ui, device, ctx),
                         _ => self.render_tab_operator(ui, device, ctx),
@@ -2832,209 +2808,6 @@ fn section_frame(fill: Color32, border: Color32) -> Frame {
         .stroke(Stroke::new(1.0, border.gamma_multiply(0.75)))
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::symmetric(10, 8))
-}
-
-fn format_op_freq(mode: u8, coarse: u8, fine: u8) -> String {
-    if mode == 0 {
-        if coarse == 0 {
-            let ratio = 0.5 + f32::from(fine) * 0.005;
-            format!("{ratio:.2}x")
-        } else {
-            format!("{coarse}.{fine:02}x")
-        }
-    } else {
-        format!("Fixed {coarse}.{fine:02}")
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_algorithm_diagram(
-    ui: &mut egui::Ui,
-    algo: &DxAlgorithm,
-    size: Vec2,
-    selected: bool,
-    fb_levels: Option<[u8; 4]>,
-    fb_types: Option<[u8; 4]>,
-    op_on: Option<[bool; 4]>,
-    detailed: bool,
-) -> egui::Response {
-    let sense = if detailed {
-        Sense::hover()
-    } else {
-        Sense::click()
-    };
-    let (rect, resp) = ui.allocate_exact_size(size, sense);
-    let painter = ui.painter_at(rect);
-
-    let bg = if selected {
-        Color32::from_rgb(24, 42, 62)
-    } else if resp.hovered() {
-        Color32::from_rgb(28, 34, 44)
-    } else {
-        Color32::from_rgb(15, 18, 23)
-    };
-    let border = if selected {
-        Color32::from_rgb(110, 195, 255)
-    } else {
-        Color32::from_rgb(56, 64, 78)
-    };
-    painter.rect_filled(rect, CornerRadius::same(4), bg);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(4),
-        Stroke::new(if selected { 1.6 } else { 1.0 }, border),
-        egui::StrokeKind::Inside,
-    );
-
-    let pad_x = if detailed { 20.0 } else { 8.0 };
-    let pad_top = if detailed { 22.0 } else { 13.0 };
-    let pad_bot = if detailed { 16.0 } else { 7.0 };
-    let plot = Rect::from_min_max(
-        Pos2::new(rect.left() + pad_x, rect.top() + pad_top),
-        Pos2::new(rect.right() - pad_x, rect.bottom() - pad_bot),
-    );
-    let node_r = if detailed { 12.5 } else { 6.2 };
-
-    let op_center = |op_1based: u8| -> Pos2 {
-        let [nx, ny] = algo.pos(op_1based);
-        Pos2::new(
-            plot.left() + nx * plot.width(),
-            plot.top() + ny * plot.height(),
-        )
-    };
-
-    // Header label
-    painter.text(
-        Pos2::new(rect.left() + 4.0, rect.top() + 2.0),
-        egui::Align2::LEFT_TOP,
-        if detailed {
-            format!("ALGO {}", algo.id)
-        } else {
-            format!("{}", algo.id)
-        },
-        egui::FontId::monospace(if detailed { 10.5 } else { 9.0 }),
-        if selected {
-            Color32::from_rgb(145, 215, 255)
-        } else {
-            Color32::from_gray(175)
-        },
-    );
-
-    // Output bus line at bottom for carriers
-    let bus_y = rect.bottom() - if detailed { 6.0 } else { 3.5 };
-    if algo.carriers.len() > 1 {
-        let mut xs: Vec<f32> = algo.carriers.iter().map(|&c| op_center(c).x).collect();
-        xs.sort_by(|a, b| a.total_cmp(b));
-        painter.line_segment(
-            [Pos2::new(xs[0], bus_y), Pos2::new(*xs.last().unwrap(), bus_y)],
-            Stroke::new(if detailed { 1.6 } else { 1.0 }, Color32::from_rgb(80, 200, 145)),
-        );
-    }
-    for &c in &algo.carriers {
-        let p = op_center(c);
-        painter.line_segment(
-            [Pos2::new(p.x, p.y + node_r), Pos2::new(p.x, bus_y)],
-            Stroke::new(if detailed { 1.6 } else { 1.0 }, Color32::from_rgb(80, 200, 145)),
-        );
-    }
-
-    // Directed modulator -> target edges
-    let edge_stroke = Stroke::new(
-        if detailed { 1.6 } else { 1.0 },
-        Color32::from_rgb(165, 200, 235),
-    );
-    for &[src, dst] in &algo.edges {
-        let p0 = op_center(src);
-        let p1 = op_center(dst);
-        let dir = (p1 - p0).normalized();
-        let start = p0 + dir * node_r;
-        let end = p1 - dir * node_r;
-        painter.line_segment([start, end], edge_stroke);
-
-        if detailed {
-            // Arrowhead pointing into target operator
-            let perp = Vec2::new(-dir.y, dir.x);
-            let tip = end;
-            let left = tip - dir * 5.0 + perp * 3.0;
-            let right = tip - dir * 5.0 - perp * 3.0;
-            painter.line_segment([left, tip], edge_stroke);
-            painter.line_segment([right, tip], edge_stroke);
-        }
-    }
-
-    // Draw operator nodes (squares for Carriers, circles for Modulators, plus per-op feedback loops)
-    for op_1 in 1u8..=4u8 {
-        let c = op_center(op_1);
-        let is_car = algo.is_carrier(op_1);
-        let idx = usize::from(op_1 - 1);
-        let enabled = op_on.is_none_or(|arr| arr[idx]);
-        let fb_lvl = fb_levels.map_or(0, |arr| arr[idx]);
-        let fb_sq = fb_types.is_some_and(|arr| arr[idx] != 0);
-
-        // Feedback loop arc on right side of operator when active (or faint in detailed mode)
-        if detailed && fb_lvl > 0 {
-            let fb_col = if fb_sq {
-                Color32::from_rgb(245, 130, 80)
-            } else {
-                Color32::from_rgb(245, 200, 75)
-            };
-            let loop_w = 10.0;
-            let loop_pts = vec![
-                Pos2::new(c.x + node_r, c.y + 3.0),
-                Pos2::new(c.x + node_r + loop_w, c.y + 3.0),
-                Pos2::new(c.x + node_r + loop_w, c.y - 5.0),
-                Pos2::new(c.x + node_r, c.y - 5.0),
-            ];
-            painter.add(Shape::line(loop_pts, Stroke::new(1.5, fb_col)));
-        }
-
-        let fill = if !enabled {
-            Color32::from_rgb(30, 32, 36)
-        } else if is_car {
-            Color32::from_rgb(35, 125, 88)
-        } else {
-            Color32::from_rgb(42, 76, 128)
-        };
-        let stroke_col = if !enabled {
-            Color32::from_gray(90)
-        } else if is_car {
-            Color32::from_rgb(115, 235, 180)
-        } else {
-            Color32::from_rgb(135, 195, 255)
-        };
-
-        if is_car {
-            let sq = Rect::from_center_size(c, Vec2::splat(node_r * 1.9));
-            painter.rect_filled(sq, CornerRadius::same(2), fill);
-            painter.rect_stroke(
-                sq,
-                CornerRadius::same(2),
-                Stroke::new(if detailed { 1.5 } else { 1.0 }, stroke_col),
-                egui::StrokeKind::Inside,
-            );
-        } else {
-            painter.circle(
-                c,
-                node_r,
-                fill,
-                Stroke::new(if detailed { 1.5 } else { 1.0 }, stroke_col),
-            );
-        }
-
-        painter.text(
-            c,
-            egui::Align2::CENTER_CENTER,
-            format!("{op_1}"),
-            egui::FontId::monospace(if detailed { 10.5 } else { 8.0 }),
-            if enabled {
-                Color32::WHITE
-            } else {
-                Color32::from_gray(120)
-            },
-        );
-    }
-
-    resp.on_hover_text(format!("{}: {}", algo.name, algo.description))
 }
 
 fn draw_rate_level_eg_plot(
@@ -3438,7 +3211,7 @@ mod tests {
             "clicking HW button on slot 1-1 must emit LoadPresetSlot(0), got {emitted_hw:?}"
         );
 
-        // 7. Tab 1 layout verification across viewports
+        // 7. Tab 1 layout verification across viewports (including persistent upper visualizations)
         ui_state.active_tab = 1;
         for (w, h) in [(1220.0, 780.0), (880.0, 620.0), (640.0, 480.0)] {
             let input = egui::RawInput {
@@ -3453,6 +3226,17 @@ mod tests {
             });
             out.textures_delta.clear();
             let r1 = ui_state.last_layout_rects;
+            assert!(
+                r1.algo_card.width() >= 250.0 && r1.algo_card.height() >= 250.0,
+                "Algorithm Graph must stay persistently visible on Tab 1 at {w}x{h}: {:?}",
+                r1.algo_card
+            );
+            assert!(
+                r1.env_card.width() >= 250.0 && r1.env_card.height() >= 250.0,
+                "4-Op Envelope Plot must stay persistently visible on Tab 1 at {w}x{h}: {:?}",
+                r1.env_card
+            );
+            assert!(!r1.algo_card.shrink(1.0).intersects(r1.env_card.shrink(1.0)));
             assert!(r1.op_freq_card.width() >= 250.0);
             assert!(r1.op_out_card.width() >= 250.0);
             assert!(r1.op_eg_card.width() >= 300.0);
@@ -3460,5 +3244,254 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn reface_dx_viz_workspace_handles_node_click_drag_envelope_handles_and_scrubber() {
+        let dev = RefaceDx::new();
+        let mut ui_state = RefaceDxUi {
+            show_library_sidebar: false,
+            lib_initialized: true,
+            stager_initialized: true,
+            stager_bank_path: PathBuf::new(),
+            prefs_path: PathBuf::new(),
+            ..Default::default()
+        };
+
+        let mut st = RefaceDxState::default();
+        // Set OP 1 with distinct attack/decay/sustain/release so handles are well-separated
+        st.set_param(RefaceDxParamId::OpLevel(0), 100);
+        st.set_param(RefaceDxParamId::OpLevel(1), 64);
+        st.set_param(RefaceDxParamId::OpEgRate(0, 1), 64);
+        st.set_param(RefaceDxParamId::OpEgRate(0, 2), 48);
+        st.set_param(RefaceDxParamId::OpEgRate(0, 3), 40);
+        st.set_param(RefaceDxParamId::OpEgRate(0, 4), 56);
+        st.set_param(RefaceDxParamId::OpEgLevel(0, 1), 120);
+        st.set_param(RefaceDxParamId::OpEgLevel(0, 2), 90);
+        st.set_param(RefaceDxParamId::OpEgLevel(0, 3), 65);
+        st.set_param(RefaceDxParamId::OpEgLevel(0, 4), 0);
+
+        let mut persisted = HostPersistedState::for_device(&dev, st);
+        let mut learn = MidiLearnEngine::default();
+        let mut status = String::new();
+        let egui_ctx = egui::Context::default();
+        let vp = Vec2::new(1120.0, 760.0);
+
+        // Prime layout rects
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        let rects = ui_state.last_layout_rects;
+        assert!(!rects.algo_card.shrink(1.0).intersects(rects.env_card.shrink(1.0)));
+
+        // 1. Click OP 2 node -> emits SelectActiveOp(1) & unlatches context bank
+        let op2_center = rects.algo_nodes[1].center();
+        let mut unlatched_bank = false;
+        let mut emitted = Vec::new();
+        for (t, events) in [
+            (
+                0.10,
+                vec![
+                    egui::Event::PointerMoved(op2_center),
+                    egui::Event::PointerButton {
+                        pos: op2_center,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            ),
+            (
+                0.15,
+                vec![egui::Event::PointerButton {
+                    pos: op2_center,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    emitted.extend(hctx.pending_cmds);
+                    unlatched_bank |= hctx.unlatched_context_bank;
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(
+            emitted.contains(&RefaceDxCmd::SelectActiveOp(1)),
+            "clicking OP 2 node must emit SelectActiveOp(1), got {emitted:?}"
+        );
+        assert!(
+            unlatched_bank,
+            "clicking OP 2 node must unlatch context bank"
+        );
+
+        // 2. Vertically drag OP 2 node upward -> increases OpLevel(1) and unlatches OpLevel(1)
+        let mut drag_cmds = Vec::new();
+        let mut drag_unlatched = Vec::new();
+        for (t, events) in [
+            (
+                0.20,
+                vec![
+                    egui::Event::PointerMoved(op2_center),
+                    egui::Event::PointerButton {
+                        pos: op2_center,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            ),
+            (
+                0.25,
+                vec![egui::Event::PointerMoved(Pos2::new(
+                    op2_center.x,
+                    op2_center.y - 40.0,
+                ))],
+            ),
+            (
+                0.30,
+                vec![egui::Event::PointerButton {
+                    pos: Pos2::new(op2_center.x, op2_center.y - 40.0),
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    drag_cmds.extend(hctx.pending_cmds);
+                    drag_unlatched.extend(hctx.unlatched_params);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(
+            drag_cmds.iter().any(|c| matches!(
+                c,
+                RefaceDxCmd::SetParam {
+                    param: RefaceDxParamId::OpLevel(1),
+                    value
+                } if *value > 64
+            )),
+            "dragging OP 2 node upward must increase OpLevel(1), got {drag_cmds:?}"
+        );
+        assert!(drag_unlatched.contains(&RefaceDxParamId::OpLevel(1)));
+
+        // 3. Drag OP 1 EG handle 1 diagonally -> emits OpEgRate(0, 1) and OpEgLevel(0, 1)
+        let h1 = rects.env_handles[0].center();
+        let h1_dst = Pos2::new(h1.x + 35.0, h1.y + 45.0);
+        let mut env_cmds = Vec::new();
+        for (t, events) in [
+            (
+                0.40,
+                vec![
+                    egui::Event::PointerMoved(h1),
+                    egui::Event::PointerButton {
+                        pos: h1,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            ),
+            (0.45, vec![egui::Event::PointerMoved(h1_dst)]),
+            (
+                0.50,
+                vec![egui::Event::PointerButton {
+                    pos: h1_dst,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    env_cmds.extend(hctx.pending_cmds);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(
+            env_cmds.iter().any(|c| matches!(
+                c,
+                RefaceDxCmd::SetParam {
+                    param: RefaceDxParamId::OpEgRate(0, 1),
+                    ..
+                }
+            )),
+            "dragging handle 1 horizontally must emit OpEgRate(0, 1), got {env_cmds:?}"
+        );
+        assert!(
+            env_cmds.iter().any(|c| matches!(
+                c,
+                RefaceDxCmd::SetParam {
+                    param: RefaceDxParamId::OpEgLevel(0, 1),
+                    ..
+                }
+            )),
+            "dragging handle 1 vertically must emit OpEgLevel(0, 1), got {env_cmds:?}"
+        );
+
+        // 4. Click/drag top ruler bar -> moves scrubber_time_s
+        let initial_scrub = ui_state.scrubber_time_s;
+        let ruler_target = Pos2::new(
+            rects.env_plot.left() + rects.env_plot.width() * 0.78,
+            rects.env_ruler.center().y,
+        );
+        let _ = click_point(
+            &egui_ctx,
+            vp,
+            ruler_target,
+            &mut ui_state,
+            &dev,
+            &mut persisted,
+            &mut learn,
+            &mut status,
+            0,
+        );
+        assert!(
+            (ui_state.scrubber_time_s - initial_scrub).abs() > 0.1,
+            "clicking top ruler bar must move scrubber_time_s (was {initial_scrub}, now {})",
+            ui_state.scrubber_time_s
+        );
     }
 }
