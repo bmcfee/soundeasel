@@ -1475,6 +1475,7 @@ dependencies = [
  "egui",
  "midi-host-core",
  "midi-host-ui",
+ "midir",
  "nice-plug",
  "nice-plug-egui",
  "rtrb",

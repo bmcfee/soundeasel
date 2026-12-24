@@ -43,6 +43,12 @@ pub struct HostPersistedState<D: SynthDevice> {
     pub active_scene: Option<u8>,
     #[serde(default)]
     pub scene_trigger: SceneTriggerConfig,
+    /// Enables Live Hardware Sync Mode (mirrors physical synth controls into UI).
+    #[serde(default)]
+    pub hardware_sync_enabled: bool,
+    /// Preferred USB-MIDI input port name for direct hardware monitoring.
+    #[serde(default)]
+    pub hardware_monitor_port_name: Option<String>,
 }
 
 impl<D: SynthDevice> Clone for HostPersistedState<D> {
@@ -55,6 +61,8 @@ impl<D: SynthDevice> Clone for HostPersistedState<D> {
             scenes: self.scenes.clone(),
             active_scene: self.active_scene,
             scene_trigger: self.scene_trigger,
+            hardware_sync_enabled: self.hardware_sync_enabled,
+            hardware_monitor_port_name: self.hardware_monitor_port_name.clone(),
         }
     }
 }
@@ -72,6 +80,8 @@ where
             .field("scenes", &self.scenes)
             .field("active_scene", &self.active_scene)
             .field("scene_trigger", &self.scene_trigger)
+            .field("hardware_sync_enabled", &self.hardware_sync_enabled)
+            .field("hardware_monitor_port_name", &self.hardware_monitor_port_name)
             .finish()
     }
 }
@@ -88,6 +98,8 @@ where
             && self.scenes == other.scenes
             && self.active_scene == other.active_scene
             && self.scene_trigger == other.scene_trigger
+            && self.hardware_sync_enabled == other.hardware_sync_enabled
+            && self.hardware_monitor_port_name == other.hardware_monitor_port_name
     }
 }
 
@@ -102,6 +114,8 @@ impl<D: SynthDevice> HostPersistedState<D> {
             scenes: default_scenes(),
             active_scene: None,
             scene_trigger: SceneTriggerConfig::default(),
+            hardware_sync_enabled: false,
+            hardware_monitor_port_name: None,
         }
     }
 
@@ -277,20 +291,29 @@ mod tests {
         state
             .midi_learn
             .bind(MidiBindingKey::channel_cc(0, 74), DummyParam::Level);
+        state.hardware_sync_enabled = true;
+        state.hardware_monitor_port_name = Some("reface CS MIDI 1".to_string());
         let json = serde_json::to_string(&state).unwrap();
         let decoded: HostPersistedState<DummyDevice> = serde_json::from_str(&json).unwrap();
         assert_eq!(state, decoded);
         assert_eq!(decoded.sysex_cooldown_ms, 30);
         assert!(decoded.auto_sync_on_load);
+        assert!(decoded.hardware_sync_enabled);
+        assert_eq!(
+            decoded.hardware_monitor_port_name.as_deref(),
+            Some("reface CS MIDI 1")
+        );
         assert_eq!(
             decoded.midi_learn.find_by_param(&DummyParam::Level),
             Some(MidiBindingKey::channel_cc(0, 74))
         );
 
-        // Legacy JSON missing `auto_sync_on_load` defaults to `true`
+        // Legacy JSON missing `auto_sync_on_load` and hardware sync fields defaults safely
         let legacy_json = r#"{"device_state":{"level":42},"sysex_cooldown_ms":25}"#;
         let legacy: HostPersistedState<DummyDevice> = serde_json::from_str(legacy_json).unwrap();
         assert!(legacy.auto_sync_on_load);
+        assert!(!legacy.hardware_sync_enabled);
+        assert_eq!(legacy.hardware_monitor_port_name, None);
         assert_eq!(legacy.sysex_cooldown_ms, 25);
         assert_eq!(legacy.device_state.level, 42);
     }

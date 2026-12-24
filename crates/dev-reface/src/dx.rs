@@ -1,11 +1,14 @@
 //! Yamaha Reface DX 4-operator FM synthesizer driver (`SynthDevice` implementation).
 
-use midi_host_core::{IngestResult, OutboundPacket, OutboundQueue, SyncScope, SynthDevice};
+use midi_host_core::{
+    is_midi_realtime, IngestOutcome, OutboundPacket, OutboundQueue, SyncScope, SynthDevice,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::yamaha::{
-    bulk_dump_packet, dump_request_packet, param_change_packet, parse_yamaha_sysex,
-    receive_channel_packet, YamahaMessage, BULK_FOOTER_ADDR, BULK_HEADER_ADDR, MODEL_DX,
+    bulk_dump_packet, dump_request_packet, midi_control_packet, param_change_packet,
+    parse_yamaha_sysex, receive_channel_packet, YamahaMessage, BULK_FOOTER_ADDR, BULK_HEADER_ADDR,
+    MODEL_DX,
 };
 
 /// Voice Common parameter block size in bytes (`30 00 00 .. 30 00 25`).
@@ -114,6 +117,10 @@ mod serde_common_bytes {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Complete serializable state of the Yamaha Reface DX.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RefaceDxState {
@@ -123,6 +130,9 @@ pub struct RefaceDxState {
     /// Active MIDI channel (`0..=15`, default `0` = Ch 1).
     #[serde(default)]
     pub midi_channel: u8,
+    /// Accept incoming hardware CCs and Program Changes on any MIDI channel when `true` (default `true`).
+    #[serde(default = "default_true")]
+    pub omni_hw_rx: bool,
     /// Currently selected operator (`0..=3` for OP1..OP4) in the Operator Editor tab.
     #[serde(default)]
     pub active_op: u8,
@@ -148,6 +158,7 @@ impl Default for RefaceDxState {
         Self {
             device_id: 0,
             midi_channel: 0,
+            omni_hw_rx: true,
             active_op: 0,
             preset_slot: None,
             common_bytes: default_common_bytes(),
@@ -162,6 +173,7 @@ impl PartialEq for RefaceDxState {
     fn eq(&self, other: &Self) -> bool {
         self.device_id == other.device_id
             && self.midi_channel == other.midi_channel
+            && self.omni_hw_rx == other.omni_hw_rx
             && self.active_op == other.active_op
             && self.preset_slot == other.preset_slot
             && self.common_bytes == other.common_bytes
@@ -397,6 +409,49 @@ impl RefaceDxParamId {
         }
     }
 
+    /// Looks up a `RefaceDxParamId` from a 3-byte Yamaha parameter address `[ah, am, al]`.
+    pub const fn from_address(addr: [u8; 3]) -> Option<Self> {
+        match addr {
+            [0x30, 0x00, 0x0C] => Some(Self::Transpose),
+            [0x30, 0x00, 0x0D] => Some(Self::PartMode),
+            [0x30, 0x00, 0x0E] => Some(Self::PortamentoTime),
+            [0x30, 0x00, 0x0F] => Some(Self::PitchBendRange),
+            [0x30, 0x00, 0x10] => Some(Self::Algorithm),
+            [0x30, 0x00, 0x11] => Some(Self::LfoWave),
+            [0x30, 0x00, 0x12] => Some(Self::LfoSpeed),
+            [0x30, 0x00, 0x13] => Some(Self::LfoDelay),
+            [0x30, 0x00, 0x14] => Some(Self::LfoPmd),
+            [0x30, 0x00, al @ 0x15..=0x18] => Some(Self::PitchEgRate(al - 0x15 + 1)),
+            [0x30, 0x00, al @ 0x19..=0x1C] => Some(Self::PitchEgLevel(al - 0x19 + 1)),
+            [0x30, 0x00, 0x1D] => Some(Self::Effect1Type),
+            [0x30, 0x00, 0x1E] => Some(Self::Effect1Param1),
+            [0x30, 0x00, 0x1F] => Some(Self::Effect1Param2),
+            [0x30, 0x00, 0x20] => Some(Self::Effect2Type),
+            [0x30, 0x00, 0x21] => Some(Self::Effect2Param1),
+            [0x30, 0x00, 0x22] => Some(Self::Effect2Param2),
+            [0x31, op @ 0..=3, 0x00] => Some(Self::OpEnabled(op)),
+            [0x31, op @ 0..=3, al @ 0x01..=0x04] => Some(Self::OpEgRate(op, al - 0x01 + 1)),
+            [0x31, op @ 0..=3, al @ 0x05..=0x08] => Some(Self::OpEgLevel(op, al - 0x05 + 1)),
+            [0x31, op @ 0..=3, 0x09] => Some(Self::OpKscRate(op)),
+            [0x31, op @ 0..=3, 0x0A] => Some(Self::OpKscLeftDepth(op)),
+            [0x31, op @ 0..=3, 0x0B] => Some(Self::OpKscRightDepth(op)),
+            [0x31, op @ 0..=3, 0x0C] => Some(Self::OpKscLeftCurve(op)),
+            [0x31, op @ 0..=3, 0x0D] => Some(Self::OpKscRightCurve(op)),
+            [0x31, op @ 0..=3, 0x0E] => Some(Self::OpLfoAmd(op)),
+            [0x31, op @ 0..=3, 0x0F] => Some(Self::OpLfoPmdOn(op)),
+            [0x31, op @ 0..=3, 0x10] => Some(Self::OpPegOn(op)),
+            [0x31, op @ 0..=3, 0x11] => Some(Self::OpVelSens(op)),
+            [0x31, op @ 0..=3, 0x12] => Some(Self::OpLevel(op)),
+            [0x31, op @ 0..=3, 0x13] => Some(Self::OpFeedbackLevel(op)),
+            [0x31, op @ 0..=3, 0x14] => Some(Self::OpFeedbackType(op)),
+            [0x31, op @ 0..=3, 0x15] => Some(Self::OpFreqMode(op)),
+            [0x31, op @ 0..=3, 0x16] => Some(Self::OpFreqCoarse(op)),
+            [0x31, op @ 0..=3, 0x17] => Some(Self::OpFreqFine(op)),
+            [0x31, op @ 0..=3, 0x18] => Some(Self::OpDetune(op)),
+            _ => None,
+        }
+    }
+
     /// Inclusive valid raw byte range `(min, max)`.
     pub const fn range(self) -> (u8, u8) {
         match self {
@@ -538,7 +593,7 @@ pub fn parse_dx_syx_voices(raw: &[u8]) -> Vec<DxVoicePatch> {
 
     if has_framed_bulk {
         for frame in frames {
-            if dev.ingest_hardware_midi(&mut tmp, 0, frame) == IngestResult::StateChanged {
+            if dev.ingest_hardware_midi(&mut tmp, 0, frame).is_state_changed() {
                 let mut patch = DxVoicePatch::from_state(&tmp);
                 patch.sanitize();
                 voices.push(patch);
@@ -562,7 +617,7 @@ pub fn parse_dx_syx_voices(raw: &[u8]) -> Vec<DxVoicePatch> {
                 tmp = RefaceDxState::default();
                 dirty = false;
             }
-            if dev.ingest_hardware_midi(&mut tmp, 0, frame) == IngestResult::StateChanged {
+            if dev.ingest_hardware_midi(&mut tmp, 0, frame).is_state_changed() {
                 dirty = true;
                 if is_common {
                     seen_common = true;
@@ -734,24 +789,26 @@ impl SynthDevice for RefaceDx {
         ));
     }
 
+    fn set_hardware_sync_mode(&self, state: &Self::State, enabled: bool, out: &mut OutboundQueue) {
+        if enabled {
+            out.push(midi_control_packet(0, state.device_id, MODEL_DX, true));
+        }
+    }
+
     fn ingest_hardware_midi(
         &self,
         state: &mut Self::State,
         _port: u8,
         raw_msg: &[u8],
-    ) -> IngestResult {
-        if raw_msg.is_empty() {
-            return IngestResult::Ignored;
-        }
-        // Ignore MIDI Realtime messages including Active Sensing (0xFE) and Clock (0xF8)
-        if raw_msg[0] >= 0xF8 {
-            return IngestResult::Ignored;
+    ) -> IngestOutcome<Self::ParamId> {
+        if raw_msg.is_empty() || is_midi_realtime(raw_msg) || raw_msg[0] >= 0xF8 {
+            return IngestOutcome::Ignored;
         }
 
         // Handle Yamaha Reface DX SysEx
         if raw_msg[0] == 0xF0 {
             let Some(msg) = parse_yamaha_sysex(raw_msg, MODEL_DX) else {
-                return IngestResult::Ignored;
+                return IngestOutcome::Ignored;
             };
             match msg {
                 YamahaMessage::BulkDump { addr, data, .. } => {
@@ -761,7 +818,7 @@ impl SynthDevice for RefaceDx {
                             common: None,
                             ops: [None; 4],
                         };
-                        return IngestResult::Partial;
+                        return IngestOutcome::Partial;
                     }
                     if addr == DX_COMMON_BASE_ADDR && data.len() == DX_COMMON_LEN {
                         let mut buf = [0u8; DX_COMMON_LEN];
@@ -769,11 +826,14 @@ impl SynthDevice for RefaceDx {
                         sanitize_dx_common(&mut buf);
                         if state.bulk_buffer.in_bulk {
                             state.bulk_buffer.common = Some(buf);
-                            return IngestResult::Partial;
+                            return IngestOutcome::Partial;
                         }
                         state.common_bytes = buf;
                         state.bulk_ingest_seq = state.bulk_ingest_seq.wrapping_add(1);
-                        return IngestResult::StateChanged;
+                        return IngestOutcome::StateChanged {
+                            touched_param: None,
+                            request_pull: false,
+                        };
                     }
                     if addr[0] == 0x31 && addr[1] <= 0x03 && addr[2] == 0x00 && data.len() == DX_OP_LEN
                     {
@@ -783,11 +843,14 @@ impl SynthDevice for RefaceDx {
                         sanitize_dx_op(&mut buf);
                         if state.bulk_buffer.in_bulk {
                             state.bulk_buffer.ops[op_idx] = Some(buf);
-                            return IngestResult::Partial;
+                            return IngestOutcome::Partial;
                         }
                         state.op_bytes[op_idx] = buf;
                         state.bulk_ingest_seq = state.bulk_ingest_seq.wrapping_add(1);
-                        return IngestResult::StateChanged;
+                        return IngestOutcome::StateChanged {
+                            touched_param: None,
+                            request_pull: false,
+                        };
                     }
                     if addr == BULK_FOOTER_ADDR {
                         state.bulk_buffer.in_bulk = false;
@@ -804,72 +867,123 @@ impl SynthDevice for RefaceDx {
                         }
                         return if committed {
                             state.bulk_ingest_seq = state.bulk_ingest_seq.wrapping_add(1);
-                            IngestResult::StateChanged
+                            IngestOutcome::StateChanged {
+                                touched_param: None,
+                                request_pull: false,
+                            }
                         } else {
-                            IngestResult::Ignored
+                            IngestOutcome::Ignored
                         };
                     }
-                    return IngestResult::Ignored;
+                    return IngestOutcome::Ignored;
                 }
                 YamahaMessage::ParamChange { addr, data, .. } => {
                     if addr[0] == 0x30 && addr[1] == 0x00 {
                         let start = usize::from(addr[2]);
-                        let mut changed = false;
+                        let mut candidate = state.common_bytes;
+                        let mut touched = None;
+                        let mut touched_count = 0usize;
                         for (i, &val) in data.iter().enumerate() {
                             let off = start + i;
                             if off < DX_COMMON_LEN && is_valid_common_offset(off) {
-                                state.common_bytes[off] = val & 0x7F;
-                                changed = true;
+                                candidate[off] = val & 0x7F;
                             }
                         }
-                        if changed {
-                            sanitize_dx_common(&mut state.common_bytes);
-                            return IngestResult::StateChanged;
+                        sanitize_dx_common(&mut candidate);
+                        for off in 0..DX_COMMON_LEN {
+                            if candidate[off] != state.common_bytes[off] {
+                                touched_count += 1;
+                                touched = RefaceDxParamId::from_address([0x30, 0x00, off as u8]);
+                            }
+                        }
+                        if touched_count > 0 {
+                            state.common_bytes = candidate;
+                            return IngestOutcome::StateChanged {
+                                touched_param: if touched_count == 1 { touched } else { None },
+                                request_pull: false,
+                            };
                         }
                     } else if addr[0] == 0x31 && addr[1] <= 0x03 {
                         let op_idx = usize::from(addr[1]);
                         let start = usize::from(addr[2]);
-                        let mut changed = false;
+                        let mut candidate = state.op_bytes[op_idx];
+                        let mut touched = None;
+                        let mut touched_count = 0usize;
                         for (i, &val) in data.iter().enumerate() {
                             let off = start + i;
                             if off < DX_OP_LEN && is_valid_op_offset(off) {
-                                state.op_bytes[op_idx][off] = val & 0x7F;
-                                changed = true;
+                                candidate[off] = val & 0x7F;
                             }
                         }
-                        if changed {
-                            sanitize_dx_op(&mut state.op_bytes[op_idx]);
-                            return IngestResult::StateChanged;
+                        sanitize_dx_op(&mut candidate);
+                        for off in 0..DX_OP_LEN {
+                            if candidate[off] != state.op_bytes[op_idx][off] {
+                                touched_count += 1;
+                                touched =
+                                    RefaceDxParamId::from_address([0x31, addr[1], off as u8]);
+                            }
+                        }
+                        if touched_count > 0 {
+                            state.op_bytes[op_idx] = candidate;
+                            return IngestOutcome::StateChanged {
+                                touched_param: if touched_count == 1 { touched } else { None },
+                                request_pull: false,
+                            };
                         }
                     }
-                    return IngestResult::Ignored;
+                    return IngestOutcome::Ignored;
                 }
             }
         }
 
         // Handle front-panel Control Change when MIDI Control is ON
         if (raw_msg[0] & 0xF0) == 0xB0 && raw_msg.len() >= 3 {
+            let ch = raw_msg[0] & 0x0F;
+            if !state.omni_hw_rx && ch != (state.midi_channel & 0x0F) {
+                return IngestOutcome::Ignored;
+            }
             let cc = raw_msg[1] & 0x7F;
             let val = raw_msg[2] & 0x7F;
             if let Some((param, decoded)) = decode_dx_cc(cc, val) {
                 let prev = state.param(param);
                 let next = state.set_param(param, decoded);
                 if next != prev {
-                    return IngestResult::StateChanged;
+                    return IngestOutcome::StateChanged {
+                        touched_param: Some(param),
+                        request_pull: false,
+                    };
                 }
             }
         }
 
-        // Handle Program Change (0..=31) mirrored from hardware voice selection
+        // Handle Program Change (0..=31) mirrored from hardware voice selection:
+        // always request a debounced full Bulk Dump so EG/LFO/FX parameters align.
         if (raw_msg[0] & 0xF0) == 0xC0 && raw_msg.len() >= 2 {
+            let ch = raw_msg[0] & 0x0F;
+            if !state.omni_hw_rx && ch != (state.midi_channel & 0x0F) {
+                return IngestOutcome::Ignored;
+            }
             let prog = raw_msg[1] & 0x7F;
-            if prog < 32 && state.preset_slot != Some(prog) {
+            if prog < 32 {
                 state.preset_slot = Some(prog);
-                return IngestResult::StateChanged;
+                return IngestOutcome::StateChanged {
+                    touched_param: None,
+                    request_pull: true,
+                };
             }
         }
 
-        IngestResult::Ignored
+        IngestOutcome::Ignored
+    }
+
+    fn recognizes_hardware_cc(&self, state: &Self::State, channel: u8, cc: u8) -> bool {
+        (state.omni_hw_rx || (channel & 0x0F) == (state.midi_channel & 0x0F))
+            && decode_dx_cc(cc, 0).is_some()
+    }
+
+    fn recognizes_hardware_pc(&self, state: &Self::State, channel: u8, program: u8) -> bool {
+        (state.omni_hw_rx || (channel & 0x0F) == (state.midi_channel & 0x0F))
+            && (program & 0x7F) < 32
     }
 
     fn apply_edit(&self, state: &mut Self::State, cmd: Self::EditCmd, out: &mut OutboundQueue) {
@@ -1021,9 +1135,11 @@ impl SynthDevice for RefaceDx {
     fn reset_state(&self, state: &mut Self::State) {
         let dev_id = state.device_id;
         let ch = state.midi_channel;
+        let omni = state.omni_hw_rx;
         *state = RefaceDxState::default();
         state.device_id = dev_id;
         state.midi_channel = ch;
+        state.omni_hw_rx = omni;
     }
 
     fn sanitize_state(&self, state: &mut Self::State) {
@@ -1129,17 +1245,20 @@ mod tests {
 
         // Feed Header, then Op 4, Op 2, Voice Common, Op 1, Op 3 (out of order!), then Footer
         let mut dst = RefaceDxState::default();
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[0]), IngestResult::Partial);
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[5]), IngestResult::Partial);
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[3]), IngestResult::Partial);
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[1]), IngestResult::Partial);
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[2]), IngestResult::Partial);
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[4]), IngestResult::Partial);
+        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[0]), IngestOutcome::Partial);
+        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[5]), IngestOutcome::Partial);
+        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[3]), IngestOutcome::Partial);
+        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[1]), IngestOutcome::Partial);
+        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[2]), IngestOutcome::Partial);
+        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[4]), IngestOutcome::Partial);
         // Must not commit until Footer arrives
         assert_eq!(dst.voice_name(), "Init Voice");
         assert_eq!(
             dev.ingest_hardware_midi(&mut dst, 0, frames[6]),
-            IngestResult::StateChanged
+            IngestOutcome::StateChanged {
+                touched_param: None,
+                request_pull: false,
+            }
         );
         assert_eq!(dst.common_bytes, src.common_bytes);
         assert_eq!(dst.op_bytes, src.op_bytes);
@@ -1152,10 +1271,14 @@ mod tests {
         let mut state = RefaceDxState::default();
         let mut q = OutboundQueue::new(20);
 
-        // Active Sensing 0xFE ignored cleanly
+        // Active Sensing 0xFE and Clock 0xF8 ignored cleanly
         assert_eq!(
             dev.ingest_hardware_midi(&mut state, 0, &[0xFE]),
-            IngestResult::Ignored
+            IngestOutcome::Ignored
+        );
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut state, 0, &[0xF8]),
+            IngestOutcome::Ignored
         );
 
         // Op 2 Output Level Parameter Change (31 01 12 = 100) — no byte count, no checksum
@@ -1178,14 +1301,25 @@ mod tests {
         // Front-panel CC ingestion: CC 80 = 81 => ALGO 8 (index 7), CC 102 = 77 => Op2 Level = 77
         assert_eq!(
             dev.ingest_hardware_midi(&mut state, 0, &[0xB0, 80, 81]),
-            IngestResult::StateChanged
+            IngestOutcome::StateChanged {
+                touched_param: Some(RefaceDxParamId::Algorithm),
+                request_pull: false,
+            }
         );
         assert_eq!(state.algorithm(), 7);
         assert_eq!(
             dev.ingest_hardware_midi(&mut state, 0, &[0xB0, 102, 77]),
-            IngestResult::StateChanged
+            IngestOutcome::StateChanged {
+                touched_param: Some(RefaceDxParamId::OpLevel(1)),
+                request_pull: false,
+            }
         );
         assert_eq!(state.param(RefaceDxParamId::OpLevel(1)), 77);
+        // Repeated unchanged CC returns Ignored
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut state, 0, &[0xB0, 102, 77]),
+            IngestOutcome::Ignored
+        );
 
         // Context banks for Tab 0 and Tab 1
         let bank0 = dev.context_bank(&state, 0);
@@ -1198,6 +1332,172 @@ mod tests {
         assert_eq!(bank1[0], Some(RefaceDxParamId::OpLevel(2)));
         assert_eq!(bank1[4], Some(RefaceDxParamId::OpEgRate(2, 1)));
         assert_eq!(bank1[7], Some(RefaceDxParamId::OpEgRate(2, 4)));
+    }
+
+    #[test]
+    fn dx_algo_buckets_operator_ccs_and_program_change_pull() {
+        let dev = RefaceDx::new();
+        let mut state = RefaceDxState::default();
+
+        // Exact 12-bucket boundaries for CC 80 (Algorithm)
+        let algo_bounds = [
+            (0u8, 0u8),
+            (11, 0),
+            (12, 1),
+            (21, 1),
+            (22, 2),
+            (32, 2),
+            (33, 3),
+            (42, 3),
+            (43, 4),
+            (53, 4),
+            (54, 5),
+            (64, 5),
+            (65, 6),
+            (74, 6),
+            (75, 7),
+            (85, 7),
+            (86, 8),
+            (95, 8),
+            (96, 9),
+            (106, 9),
+            (107, 10),
+            (116, 10),
+            (117, 11),
+            (127, 11),
+        ];
+        state.set_param(RefaceDxParamId::Algorithm, 11);
+        for &(cc_val, expected_algo) in &algo_bounds {
+            let prev = state.algorithm();
+            let out = dev.ingest_hardware_midi(&mut state, 0, &[0xB0, 80, cc_val]);
+            if prev == expected_algo {
+                assert_eq!(out, IngestOutcome::Ignored);
+            } else {
+                assert_eq!(
+                    out,
+                    IngestOutcome::StateChanged {
+                        touched_param: Some(RefaceDxParamId::Algorithm),
+                        request_pull: false,
+                    }
+                );
+            }
+            assert_eq!(state.algorithm(), expected_algo);
+        }
+
+        // All 4 operators: Level, FB Level, FB Type (63->0, 64->1), Freq Mode (63->0, 64->1),
+        // Coarse (0..=31 clamped), Fine (0..=99 clamped)
+        let op_bases: [(u8, u8); 4] = [(0, 85), (1, 102), (2, 108), (3, 114)];
+        for &(op, base) in &op_bases {
+            // Output Level
+            let target_lvl = 50 + op * 10;
+            assert_eq!(
+                dev.ingest_hardware_midi(&mut state, 0, &[0xB0, base, target_lvl]),
+                IngestOutcome::StateChanged {
+                    touched_param: Some(RefaceDxParamId::OpLevel(op)),
+                    request_pull: false,
+                }
+            );
+            assert_eq!(state.param(RefaceDxParamId::OpLevel(op)), target_lvl);
+
+            // Feedback Level
+            assert_eq!(
+                dev.ingest_hardware_midi(&mut state, 0, &[0xB0, base + 1, 44]),
+                IngestOutcome::StateChanged {
+                    touched_param: Some(RefaceDxParamId::OpFeedbackLevel(op)),
+                    request_pull: false,
+                }
+            );
+            assert_eq!(state.param(RefaceDxParamId::OpFeedbackLevel(op)), 44);
+
+            // Feedback Type: 64 -> 1 (Square), 63 -> 0 (Saw)
+            assert_eq!(
+                dev.ingest_hardware_midi(&mut state, 0, &[0xB0, base + 2, 64]),
+                IngestOutcome::StateChanged {
+                    touched_param: Some(RefaceDxParamId::OpFeedbackType(op)),
+                    request_pull: false,
+                }
+            );
+            assert_eq!(state.param(RefaceDxParamId::OpFeedbackType(op)), 1);
+            assert_eq!(
+                dev.ingest_hardware_midi(&mut state, 0, &[0xB0, base + 2, 63]),
+                IngestOutcome::StateChanged {
+                    touched_param: Some(RefaceDxParamId::OpFeedbackType(op)),
+                    request_pull: false,
+                }
+            );
+            assert_eq!(state.param(RefaceDxParamId::OpFeedbackType(op)), 0);
+
+            // Freq Mode: 64 -> 1 (Fixed), 63 -> 0 (Ratio)
+            assert_eq!(
+                dev.ingest_hardware_midi(&mut state, 0, &[0xB0, base + 3, 64]),
+                IngestOutcome::StateChanged {
+                    touched_param: Some(RefaceDxParamId::OpFreqMode(op)),
+                    request_pull: false,
+                }
+            );
+            assert_eq!(state.param(RefaceDxParamId::OpFreqMode(op)), 1);
+            assert_eq!(
+                dev.ingest_hardware_midi(&mut state, 0, &[0xB0, base + 3, 63]),
+                IngestOutcome::StateChanged {
+                    touched_param: Some(RefaceDxParamId::OpFreqMode(op)),
+                    request_pull: false,
+                }
+            );
+            assert_eq!(state.param(RefaceDxParamId::OpFreqMode(op)), 0);
+
+            // Freq Coarse (clamped to 31)
+            assert_eq!(
+                dev.ingest_hardware_midi(&mut state, 0, &[0xB0, base + 4, 127]),
+                IngestOutcome::StateChanged {
+                    touched_param: Some(RefaceDxParamId::OpFreqCoarse(op)),
+                    request_pull: false,
+                }
+            );
+            assert_eq!(state.param(RefaceDxParamId::OpFreqCoarse(op)), 31);
+
+            // Freq Fine (clamped to 99)
+            assert_eq!(
+                dev.ingest_hardware_midi(&mut state, 0, &[0xB0, base + 5, 127]),
+                IngestOutcome::StateChanged {
+                    touched_param: Some(RefaceDxParamId::OpFreqFine(op)),
+                    request_pull: false,
+                }
+            );
+            assert_eq!(state.param(RefaceDxParamId::OpFreqFine(op)), 99);
+        }
+
+        // Program Change triggers request_pull == true (even if repeated on same slot)
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut state, 0, &[0xC0, 12]),
+            IngestOutcome::StateChanged {
+                touched_param: None,
+                request_pull: true,
+            }
+        );
+        assert_eq!(state.preset_slot, Some(12));
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut state, 0, &[0xC0, 12]),
+            IngestOutcome::StateChanged {
+                touched_param: None,
+                request_pull: true,
+            }
+        );
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut state, 0, &[0xC0, 32]),
+            IngestOutcome::Ignored
+        );
+
+        // Enabling Live HW Sync emits System Parameter Change 00 00 0E = 01 (MIDI Control ON)
+        let mut sync_q = OutboundQueue::new(20);
+        dev.set_hardware_sync_mode(&state, false, &mut sync_q);
+        assert!(sync_q.is_empty());
+        dev.set_hardware_sync_mode(&state, true, &mut sync_q);
+        let pkts: Vec<_> = sync_q.drain_all_sysex().collect();
+        assert_eq!(pkts.len(), 1);
+        assert_eq!(
+            pkts[0].as_slice(),
+            &[0xF0, 0x43, 0x10, 0x7F, 0x1C, 0x05, 0x00, 0x00, 0x0E, 0x01, 0xF7]
+        );
     }
 
     #[test]

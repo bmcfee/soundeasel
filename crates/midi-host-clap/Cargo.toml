@@ -8,6 +8,7 @@ license.workspace = true
 egui = { workspace = true }
 midi-host-core = { workspace = true }
 midi-host-ui = { workspace = true }
+midir = { workspace = true }
 nice-plug = { workspace = true }
 nice-plug-egui = { workspace = true }
 rtrb = { workspace = true }

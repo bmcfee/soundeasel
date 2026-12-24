@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use egui::{Color32, CornerRadius, Frame, Margin, Rect, RichText, Stroke, Vec2};
 use midi_host_core::{
-    export_device_sync_syx, split_syx_frames, subdivision_ms, HostPersistedState, IngestResult,
+    export_device_sync_syx, split_syx_frames, subdivision_ms, HostPersistedState,
     NoteSubdivision, SynthDevice,
 };
 use midi_host_ui::{default_patches_dir, HostUiContext, SynthUi};
@@ -211,7 +211,7 @@ impl RefaceCsUi {
             let mut tmp = RefaceCsState::default();
             let mut changed = false;
             for f in &frames {
-                if device.ingest_hardware_midi(&mut tmp, 0, f) == IngestResult::StateChanged {
+                if device.ingest_hardware_midi(&mut tmp, 0, f).is_state_changed() {
                     changed = true;
                 }
             }
@@ -810,6 +810,55 @@ impl RefaceCsUi {
             ctx,
             &mut self.viz_cfg,
             ui.available_width(),
+        );
+        // Subtle animated highlight on whichever viz graphic corresponds to the touched CS control
+        let paint_viz_glow = |rect: Rect, params: &[RefaceCsParamId]| {
+            if !rect.is_positive() {
+                return;
+            }
+            let max_glow = params
+                .iter()
+                .map(|p| ctx.is_recently_hw_touched(p))
+                .fold(0.0f32, f32::max);
+            if max_glow > 0.01 {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(16));
+                let alpha = (max_glow.clamp(0.0, 1.0) * 180.0).round() as u8;
+                ui.painter().rect_stroke(
+                    rect.expand(1.5),
+                    CornerRadius::same(6),
+                    Stroke::new(2.0, Color32::from_rgba_unmultiplied(80, 235, 175, alpha)),
+                    egui::StrokeKind::Outside,
+                );
+            }
+        };
+        paint_viz_glow(
+            viz_out.osc_pad_rect,
+            &[
+                RefaceCsParamId::OscType,
+                RefaceCsParamId::OscTexture,
+                RefaceCsParamId::OscMod,
+            ],
+        );
+        paint_viz_glow(
+            viz_out.bode_rect,
+            &[
+                RefaceCsParamId::Cutoff,
+                RefaceCsParamId::Resonance,
+                RefaceCsParamId::LfoAssign,
+                RefaceCsParamId::LfoDepth,
+                RefaceCsParamId::LfoSpeed,
+            ],
+        );
+        paint_viz_glow(
+            viz_out.env_plot_rect,
+            &[
+                RefaceCsParamId::EgBalance,
+                RefaceCsParamId::EgAttack,
+                RefaceCsParamId::EgDecay,
+                RefaceCsParamId::EgSustain,
+                RefaceCsParamId::EgRelease,
+            ],
         );
         ui.add_space(5.0);
 

@@ -17,9 +17,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use midi_host_core::{
-    AuditionScheduler, HostPersistedState, IngestResult, InputRouter, MidiAction, MidiLearnEngine,
-    OutboundPacket, OutboundQueue, StemGate, SynthDevice, TelemetrySnapshot, VoiceActivityTracker,
-    WireTelemetry, DEFAULT_SMF_BPM, MAX_PACKET_LEN,
+    is_midi_realtime, AuditionScheduler, HostPersistedState, IngestOutcome, InputRouter,
+    MidiAction, MidiLearnEngine, OutboundPacket, OutboundQueue, StemGate, SynthDevice,
+    TelemetrySnapshot, VoiceActivityTracker, WireTelemetry, DEFAULT_SMF_BPM, MAX_PACKET_LEN,
 };
 use midi_host_ui::{
     render_host_toolbar, HostSessionState, HostToolbarState, HostUiAction, HostUiContext, SynthUi,
@@ -49,6 +49,9 @@ struct HostEngine<D: SynthDevice> {
     consumed_cc_count: u64,
     rx_hw_count: u64,
     pending_hw_undo_prev: Option<D::State>,
+    last_hw_touched: Option<(D::ParamId, Instant)>,
+    last_hw_activity: Option<Instant>,
+    pending_pull_deadline: Option<Instant>,
     last_error: Option<String>,
     last_learn_notice: Option<String>,
     egui_ctx: Option<egui::Context>,
@@ -83,6 +86,9 @@ impl<D: SynthDevice> HostEngine<D> {
             consumed_cc_count: 0,
             rx_hw_count: 0,
             pending_hw_undo_prev: None,
+            last_hw_touched: None,
+            last_hw_activity: None,
+            pending_pull_deadline: None,
             last_error: None,
             last_learn_notice: None,
             egui_ctx: None,
@@ -123,6 +129,11 @@ impl<D: SynthDevice> HostEngine<D> {
             self.telemetry.advance_us(elapsed_us);
             self.voices.decay_us(elapsed_us);
         }
+        if self.pending_pull_deadline.is_some_and(|d| now >= d) {
+            self.pending_pull_deadline = None;
+            self.device
+                .request_hardware_state(&self.persisted.device_state, &mut self.queue);
+        }
 
         let mut ready = Vec::new();
         self.queue.drain_ready(|pkt| ready.push(pkt));
@@ -155,7 +166,12 @@ impl<D: SynthDevice> HostEngine<D> {
     /// (front-panel edits and Dump Request replies) into device state WITHOUT
     /// echoing anything back to hardware (preventing MIDI feedback loops).
     fn handle_hardware_incoming(&mut self, msg: &[u8]) {
-        if msg.is_empty() || msg[0] >= 0xF8 {
+        if msg.is_empty() || is_midi_realtime(msg) || msg[0] >= 0xF8 {
+            return;
+        }
+        // Always allow SysEx (e.g. manual Pull from Hardware Bulk Dumps);
+        // gate live CC / Program Change mirroring on `hardware_sync_enabled`.
+        if msg[0] != 0xF0 && !self.persisted.hardware_sync_enabled {
             return;
         }
         let pre_snapshot = if self.pending_hw_undo_prev.is_none() {
@@ -167,20 +183,38 @@ impl<D: SynthDevice> HostEngine<D> {
             .device
             .ingest_hardware_midi(&mut self.persisted.device_state, 0, msg)
         {
-            IngestResult::StateChanged => {
+            IngestOutcome::StateChanged {
+                touched_param,
+                request_pull,
+            } => {
                 if let Some(prev) = pre_snapshot {
                     self.pending_hw_undo_prev = Some(prev);
                 }
+                let now = Instant::now();
                 self.rx_hw_count += 1;
+                self.last_hw_activity = Some(now);
                 self.persisted.active_scene = None;
-                self.learn.unlatch_all();
+                if let Some(param) = touched_param {
+                    self.learn.unlatch_param_in_context(
+                        &self.device,
+                        &self.persisted.device_state,
+                        self.active_tab_id,
+                        &param,
+                    );
+                    self.last_hw_touched = Some((param, now));
+                } else {
+                    self.learn.unlatch_all();
+                }
+                if request_pull {
+                    self.pending_pull_deadline = Some(now + Duration::from_millis(150));
+                }
                 self.sync_routing_from_state();
                 self.last_learn_notice = Some("Synced state from hardware".to_string());
                 if let Some(ctx) = &self.egui_ctx {
                     ctx.request_repaint();
                 }
             }
-            IngestResult::Partial | IngestResult::Ignored => {}
+            IngestOutcome::Partial | IngestOutcome::Ignored => {}
         }
     }
 
@@ -311,13 +345,19 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
                                 ctx.request_repaint();
                             }
                         }
-                        let next = match (
+                        let pull_ms = guard.pending_pull_deadline.map(|d| {
+                            d.saturating_duration_since(Instant::now())
+                                .as_millis()
+                                .min(u128::from(u32::MAX)) as u32
+                        });
+                        let next = [
                             guard.queue.next_ready_in_ms(),
                             guard.audition.next_due_in_ms(),
-                        ) {
-                            (Some(a), Some(b)) => Some(a.min(b)),
-                            (a, b) => a.or(b),
-                        };
+                            pull_ms,
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .min();
                         next.map_or(10, |ms| ms.clamp(1, 10))
                     } else {
                         10
@@ -402,6 +442,16 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
                 if let Ok(mut guard) = self.engine.lock() {
                     guard.conn = Some(conn);
                     guard.last_error = None;
+                    if guard.persisted.hardware_sync_enabled {
+                        let HostEngine {
+                            device,
+                            persisted,
+                            queue,
+                            ..
+                        } = &mut *guard;
+                        device.set_hardware_sync_mode(&persisted.device_state, true, queue);
+                        device.request_hardware_state(&persisted.device_state, queue);
+                    }
                 }
                 self.status_text = format!("Connected MIDI Out: {name}");
             }
@@ -415,6 +465,9 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
     fn connect_synth_in_port(&mut self, target_name: Option<String>) {
         self.synth_in_conn = None;
         self.selected_synth_in_port = target_name.clone();
+        if let Ok(mut guard) = self.engine.lock() {
+            guard.persisted.hardware_monitor_port_name = target_name.clone();
+        }
         let Some(name) = target_name else {
             self.status_text = "Synth Hardware In disconnected".to_string();
             return;
@@ -433,6 +486,9 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
                     &port,
                     "synth-hw-in",
                     move |_ts, msg, _| {
+                        if msg.is_empty() || is_midi_realtime(msg) {
+                            return;
+                        }
                         if let Ok(mut guard) = engine.lock() {
                             guard.handle_hardware_incoming(msg);
                         }
@@ -445,6 +501,18 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
         match result {
             Ok(conn) => {
                 self.synth_in_conn = Some(conn);
+                if let Ok(mut guard) = self.engine.lock() {
+                    if guard.persisted.hardware_sync_enabled {
+                        let HostEngine {
+                            device,
+                            persisted,
+                            queue,
+                            ..
+                        } = &mut *guard;
+                        device.set_hardware_sync_mode(&persisted.device_state, true, queue);
+                        device.request_hardware_state(&persisted.device_state, queue);
+                    }
+                }
                 self.status_text = format!("Connected Synth Hardware In: {name}");
             }
             Err(err) => {
@@ -570,10 +638,19 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
             if let Some(err) = guard.last_error.take() {
                 self.status_text = err;
             }
-            let next_ms = match (guard.queue.next_ready_in_ms(), guard.audition.next_due_in_ms()) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            let pull_ms = guard.pending_pull_deadline.map(|d| {
+                d.saturating_duration_since(Instant::now())
+                    .as_millis()
+                    .min(u128::from(u32::MAX)) as u32
+            });
+            let next_ms = [
+                guard.queue.next_ready_in_ms(),
+                guard.audition.next_due_in_ms(),
+                pull_ms,
+            ]
+            .into_iter()
+            .flatten()
+            .min();
             if let Some(wait_ms) = next_ms {
                 ctx.request_repaint_after(Duration::from_millis(u64::from(wait_ms.max(4))));
             }
@@ -617,12 +694,15 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                     learn,
                     queue,
                     manual_bpm,
+                    last_hw_touched,
+                    last_hw_activity,
                     ..
                 } = &mut *guard;
                 let mut host_ctx =
                     HostUiContext::new(persisted, learn, active_tab, &mut self.status_text)
                         .with_session(&mut self.session)
-                        .with_telemetry(*manual_bpm, telemetry);
+                        .with_telemetry(*manual_bpm, telemetry)
+                        .with_hw_sync_feedback(last_hw_touched.clone(), *last_hw_activity);
                 render_host_toolbar(
                     ui,
                     device,
@@ -809,11 +889,14 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                     device,
                     persisted,
                     learn,
+                    last_hw_touched,
+                    last_hw_activity,
                     ..
                 } = &mut *guard;
                 let mut host_ctx =
                     HostUiContext::new(persisted, learn, tab_before, &mut self.status_text)
-                        .with_telemetry(host_bpm, telemetry);
+                        .with_telemetry(host_bpm, telemetry)
+                        .with_hw_sync_feedback(last_hw_touched.clone(), *last_hw_activity);
                 self.device_ui.ui(ui, device, &mut host_ctx);
                 pending_cmds.extend(host_ctx.pending_cmds);
                 pending_actions.extend(host_ctx.pending_actions);
@@ -860,6 +943,10 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                     HostUiAction::Panic => {
                         audition.clear();
                         router.reset_active_tracking();
+                    }
+                    HostUiAction::SetHardwareSyncEnabled(true) => {
+                        device.set_hardware_sync_mode(&persisted.device_state, true, queue);
+                        device.request_hardware_state(&persisted.device_state, queue);
                     }
                     _ => {}
                 }
