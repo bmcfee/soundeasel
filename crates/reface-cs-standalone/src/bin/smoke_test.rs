@@ -286,8 +286,10 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // 2. Wait for reply (or simulate loopback in --dry-run)
     if args.dry_run {
-        let mut simulated = RefaceCsState::default();
-        simulated.device_id = args.device_id;
+        let mut simulated = RefaceCsState {
+            device_id: args.device_id,
+            ..Default::default()
+        };
         simulated.set_param(RefaceCsParamId::OscType, 2);
         simulated.set_param(RefaceCsParamId::Cutoff, 92);
         let raw_syx = export_device_sync_syx(&dev, &simulated, false);

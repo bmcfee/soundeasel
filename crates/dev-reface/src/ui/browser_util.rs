@@ -123,7 +123,7 @@ pub fn format_count(n: usize) -> String {
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, ch) in s.chars().enumerate() {
         let rem = s.len() - i;
-        if i > 0 && rem % 3 == 0 {
+        if i > 0 && rem.is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -432,8 +432,11 @@ fn run_native_folder_dialog(title: &str, start: &Path) -> Option<PathBuf> {
     {
         let script = format!(
             "POSIX path of (choose folder with prompt \"{}\" default location POSIX file \"{}\")",
-            title.replace('"', "'"),
-            start.to_string_lossy().replace('"', "\\\"")
+            title.replace('\\', "\\\\").replace('"', "'"),
+            start
+                .to_string_lossy()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
         );
         let out = Command::new("osascript").args(["-e", &script]).output().ok()?;
         if out.status.success() {
@@ -525,8 +528,11 @@ fn run_native_syx_file_dialog(title: &str, start: &Path) -> Option<PathBuf> {
     {
         let script = format!(
             "POSIX path of (choose file with prompt \"{}\" default location POSIX file \"{}\")",
-            title.replace('"', "'"),
-            start.to_string_lossy().replace('"', "\\\"")
+            title.replace('\\', "\\\\").replace('"', "'"),
+            start
+                .to_string_lossy()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
         );
         let out = Command::new("osascript").args(["-e", &script]).output().ok()?;
         if out.status.success() {
@@ -622,8 +628,7 @@ impl FolderPickerModal {
                 }
             }
         }
-        self.subdirs
-            .sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+        self.subdirs.sort_by_key(|a| a.0.to_ascii_lowercase());
     }
 
     /// Renders the modal when `self.open` is true. Returns `Some(selected_dir)` on confirmation.

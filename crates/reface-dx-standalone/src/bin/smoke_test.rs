@@ -285,8 +285,10 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // 2. Wait for reply (or simulate loopback in --dry-run)
     if args.dry_run {
-        let mut simulated = RefaceDxState::default();
-        simulated.device_id = args.device_id;
+        let mut simulated = RefaceDxState {
+            device_id: args.device_id,
+            ..Default::default()
+        };
         simulated.set_voice_name_bytes("DX Smoke");
         simulated.set_param(RefaceDxParamId::Algorithm, 7); // ALGO 8
         simulated.set_param(RefaceDxParamId::OpLevel(1), 90);

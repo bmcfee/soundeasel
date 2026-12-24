@@ -584,10 +584,12 @@ pub fn export_dx_bank_syx(device_id: u8, slots: &[Option<DxVoicePatch>]) -> Vec<
     let dev = RefaceDx::new();
     let mut out = Vec::new();
     for patch in slots.iter().flatten() {
-        let mut st = RefaceDxState::default();
-        st.device_id = device_id & 0x0F;
-        st.common_bytes = patch.common_bytes;
-        st.op_bytes = patch.op_bytes;
+        let mut st = RefaceDxState {
+            device_id: device_id & 0x0F,
+            common_bytes: patch.common_bytes,
+            op_bytes: patch.op_bytes,
+            ..Default::default()
+        };
         st.sanitize();
         let mut q = OutboundQueue::new(0);
         dev.emit_bulk_dump(&st, &mut q);

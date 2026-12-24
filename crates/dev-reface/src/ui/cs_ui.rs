@@ -227,7 +227,7 @@ impl RefaceCsUi {
                 ctx.unlatch_all();
                 ctx.set_status(format!(
                     "Loaded \"{}\" from patch bank",
-                    name.unwrap_or_else(|| entry.display_name)
+                    name.unwrap_or(entry.display_name)
                 ));
             }
             Err(e) => ctx.set_status(format!("Load failed: {e}")),
@@ -470,14 +470,13 @@ impl RefaceCsUi {
                         )
                         .on_hover_text("Choose any folder containing .syx or .json patches")
                         .clicked()
-                    {
-                        if !self.folder_picker.open_folder(
+                        && !self.folder_picker.open_folder(
                             "Choose Reface CS Patch Folder",
                             &self.bank_dir,
                             ui.ctx().clone(),
-                        ) {
-                            open_in_app_modal = true;
-                        }
+                        )
+                    {
+                        open_in_app_modal = true;
                     }
                 });
 
@@ -561,7 +560,7 @@ impl RefaceCsUi {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let count_txt = if self.bank_filtered.len() == self.bank_entries.len() {
-                            format!("{}", format_count(self.bank_entries.len()))
+                            format_count(self.bank_entries.len())
                         } else {
                             format!(
                                 "{}/{}",
@@ -592,85 +591,87 @@ impl RefaceCsUi {
                     scroll = scroll.vertical_scroll_offset(offset);
                 }
 
-                scroll.show_rows(ui, row_h, self.bank_filtered.len(), |ui, row_range| {
-                    ui.set_min_width(inner_w - 14.0);
-                    ui.set_max_width(inner_w - 14.0);
+                ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
+                    scroll.show_rows(ui, row_h, self.bank_filtered.len(), |ui, row_range| {
+                        ui.set_min_width(inner_w - 14.0);
+                        ui.set_max_width(inner_w - 14.0);
 
-                    if self.bank_filtered.is_empty() {
-                        ui.add_space(12.0);
-                        let msg = if self.favorites_only {
-                            "No starred favorites match.\nClick a star next to any patch to favorite it."
-                        } else if !self.bank_search.is_empty() {
-                            "No patches match your search."
-                        } else {
-                            "No .syx or .json patches found here.\nClick Open... to choose a folder."
-                        };
-                        ui.label(RichText::new(msg).size(11.0).weak());
-                        return;
-                    }
+                        if self.bank_filtered.is_empty() {
+                            ui.add_space(12.0);
+                            let msg = if self.favorites_only {
+                                "No starred favorites match.\nClick a star next to any patch to favorite it."
+                            } else if !self.bank_search.is_empty() {
+                                "No patches match your search."
+                            } else {
+                                "No .syx or .json patches found here.\nClick Open... to choose a folder."
+                            };
+                            ui.label(RichText::new(msg).size(11.0).weak());
+                            return;
+                        }
 
-                    let row_w = (inner_w - 16.0).max(140.0);
-                    let name_w = (row_w - 26.0).max(100.0);
+                        let row_w = (inner_w - 16.0).max(140.0);
+                        let name_w = (row_w - 26.0).max(100.0);
 
-                    for filtered_pos in row_range {
-                        let entry = &self.bank_entries[self.bank_filtered[filtered_pos]];
-                        let selected = self
-                            .bank_selected_path
-                            .as_ref()
-                            .is_some_and(|p| p == &entry.path);
-                        let is_fav = self.prefs.is_favorite(&entry.path_key);
+                        for filtered_pos in row_range {
+                            let entry = &self.bank_entries[self.bank_filtered[filtered_pos]];
+                            let selected = self
+                                .bank_selected_path
+                                .as_ref()
+                                .is_some_and(|p| p == &entry.path);
+                            let is_fav = self.prefs.is_favorite(&entry.path_key);
 
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(row_w, row_h),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                let full_rect = ui.max_rect();
-                                let hovered = ui.rect_contains_pointer(full_rect);
-                                paint_list_row_bg(
-                                    ui,
-                                    full_rect,
-                                    selected,
-                                    hovered,
-                                    filtered_pos % 2 == 1,
-                                );
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(row_w, row_h),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    let full_rect = ui.max_rect();
+                                    let hovered = ui.rect_contains_pointer(full_rect);
+                                    paint_list_row_bg(
+                                        ui,
+                                        full_rect,
+                                        selected,
+                                        hovered,
+                                        filtered_pos % 2 == 1,
+                                    );
 
-                                ui.spacing_mut().item_spacing.x = 3.0;
-                                if star_toggle_button(ui, is_fav, 18.0)
-                                    .on_hover_text(if is_fav {
-                                        "Remove Favorite"
+                                    ui.spacing_mut().item_spacing.x = 3.0;
+                                    if star_toggle_button(ui, is_fav, 18.0)
+                                        .on_hover_text(if is_fav {
+                                            "Remove Favorite"
+                                        } else {
+                                            "Add Favorite"
+                                        })
+                                        .clicked()
+                                    {
+                                        toggle_fav_key = Some(entry.path_key.clone());
+                                    }
+
+                                    let lbl = if entry.is_syx {
+                                        entry.display_name.clone()
                                     } else {
-                                        "Add Favorite"
-                                    })
-                                    .clicked()
-                                {
-                                    toggle_fav_key = Some(entry.path_key.clone());
-                                }
-
-                                let lbl = if entry.is_syx {
-                                    entry.display_name.clone()
-                                } else {
-                                    format!("{} [json]", entry.display_name)
-                                };
-                                let col = if selected {
-                                    Color32::WHITE
-                                } else {
-                                    Color32::from_gray(225)
-                                };
-                                let name_btn = ui
-                                    .add_sized(
-                                        Vec2::new(name_w, row_h - 2.0),
-                                        egui::Button::new(RichText::new(lbl).size(12.0).color(col))
-                                            .frame(false)
-                                            .truncate(),
-                                    )
-                                    .on_hover_text(entry.path.display().to_string());
-                                if name_btn.clicked() {
-                                    clicked_filtered = Some(filtered_pos);
-                                }
-                            },
-                        );
-                    }
+                                        format!("{} [json]", entry.display_name)
+                                    };
+                                    let col = if selected {
+                                        Color32::WHITE
+                                    } else {
+                                        Color32::from_gray(225)
+                                    };
+                                    let name_btn = ui
+                                        .add_sized(
+                                            Vec2::new(name_w, row_h - 2.0),
+                                            egui::Button::new(RichText::new(lbl).size(12.0).color(col))
+                                                .frame(false)
+                                                .truncate(),
+                                        )
+                                        .on_hover_text(entry.path.display().to_string());
+                                    if name_btn.clicked() {
+                                        clicked_filtered = Some(filtered_pos);
+                                    }
+                                },
+                            );
+                        }
+                    });
                 });
 
                 if let Some(key) = toggle_fav_key {
@@ -1497,9 +1498,11 @@ mod tests {
         use midi_host_ui::{render_host_toolbar, HostToolbarState};
 
         let dev = RefaceCs::new();
-        let mut ui_state = RefaceCsUi::default();
-        ui_state.bank_initialized = true;
-        ui_state.prefs_path = PathBuf::new();
+        let mut ui_state = RefaceCsUi {
+            bank_initialized: true,
+            prefs_path: PathBuf::new(),
+            ..Default::default()
+        };
         let mut persisted = HostPersistedState::for_device(&dev, RefaceCsState::default());
         let mut learn = MidiLearnEngine::default();
         let mut toolbar = HostToolbarState::for_device_slug("reface_cs");

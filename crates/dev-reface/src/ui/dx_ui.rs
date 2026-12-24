@@ -375,7 +375,7 @@ impl RefaceDxUi {
     fn import_syx_file_into_banks(
         &mut self,
         path: &Path,
-        all_banks: bool,
+        force_all_banks: Option<bool>,
         ctx: &mut HostUiContext<'_, RefaceDx>,
     ) {
         let entry = LibraryEntry {
@@ -394,6 +394,7 @@ impl RefaceDxUi {
         };
         match Self::load_library_entry_voices(&entry) {
             Ok(voices) => {
+                let all_banks = force_all_banks.unwrap_or(voices.len() > 8);
                 let start = if all_banks {
                     0
                 } else {
@@ -447,7 +448,7 @@ impl RefaceDxUi {
             }
         }
         if let Some(picked_file) = self.import_syx_picker.poll() {
-            self.import_syx_file_into_banks(&picked_file, false, ctx);
+            self.import_syx_file_into_banks(&picked_file, None, ctx);
         }
 
         // Complete pending Pull+Save only when an actual hardware Bulk Dump commits.
@@ -629,14 +630,14 @@ impl RefaceDxUi {
                     egui::Button::new("Open...").min_size(Vec2::new(58.0, 20.0)),
                 )
                 .on_hover_text("Choose any folder containing .syx or .json patches");
-            if open_btn.clicked() {
-                if !self.folder_picker.open_folder(
+            if open_btn.clicked()
+                && !self.folder_picker.open_folder(
                     "Choose Reface DX Patch Folder",
                     &self.lib_dir,
                     ui.ctx().clone(),
-                ) {
-                    open_in_app_modal = true;
-                }
+                )
+            {
+                open_in_app_modal = true;
             }
         });
 
@@ -756,139 +757,153 @@ impl RefaceDxUi {
             scroll = scroll.vertical_scroll_offset(offset);
         }
 
-        scroll.show_rows(ui, row_h, self.lib_filtered.len(), |ui, row_range| {
-            ui.set_min_width(inner_w - 14.0);
-            ui.set_max_width(inner_w - 14.0);
+        ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
+            scroll.show_rows(ui, row_h, self.lib_filtered.len(), |ui, row_range| {
+                ui.set_min_width(inner_w - 14.0);
+                ui.set_max_width(inner_w - 14.0);
 
-            if self.lib_filtered.is_empty() {
-                ui.add_space(12.0);
-                let msg = if self.favorites_only {
-                    "No starred favorites match.\nClick a star next to any patch to favorite it."
-                } else if !self.lib_search.is_empty() {
-                    "No patches match your search."
-                } else {
-                    "No .syx or .json patches found here.\nClick Open... to choose a folder."
-                };
-                ui.label(RichText::new(msg).size(11.0).weak());
-                return;
-            }
+                if self.lib_filtered.is_empty() {
+                    ui.add_space(12.0);
+                    let msg = if self.favorites_only {
+                        "No starred favorites match.\nClick a star next to any patch to favorite it."
+                    } else if !self.lib_search.is_empty() {
+                        "No patches match your search."
+                    } else {
+                        "No .syx or .json patches found here.\nClick Open... to choose a folder."
+                    };
+                    ui.label(RichText::new(msg).size(11.0).weak());
+                    return;
+                }
 
-            let row_w = (inner_w - 16.0).max(150.0);
-            let name_w = (row_w - 50.0).max(90.0);
+                let row_w = (inner_w - 16.0).max(150.0);
+                let name_w = (row_w - 50.0).max(90.0);
 
-            for filtered_pos in row_range {
-                let entry = &self.lib_entries[self.lib_filtered[filtered_pos]];
-                let selected = self
-                    .lib_selected_path
-                    .as_ref()
-                    .is_some_and(|p| p == &entry.path);
-                let is_fav = self.prefs.is_favorite(&entry.path_key);
+                for filtered_pos in row_range {
+                    let entry = &self.lib_entries[self.lib_filtered[filtered_pos]];
+                    let selected = self
+                        .lib_selected_path
+                        .as_ref()
+                        .is_some_and(|p| p == &entry.path);
+                    let is_fav = self.prefs.is_favorite(&entry.path_key);
 
-                let row_resp = ui.allocate_ui_with_layout(
-                    Vec2::new(row_w, row_h),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        let full_rect = ui.max_rect();
-                        let hovered = ui.rect_contains_pointer(full_rect);
-                        paint_list_row_bg(ui, full_rect, selected, hovered, filtered_pos % 2 == 1);
+                    let row_resp = ui.allocate_ui_with_layout(
+                        Vec2::new(row_w, row_h),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            let full_rect = ui.max_rect();
+                            let hovered = ui.rect_contains_pointer(full_rect);
+                            paint_list_row_bg(
+                                ui,
+                                full_rect,
+                                selected,
+                                hovered,
+                                filtered_pos % 2 == 1,
+                            );
 
-                        ui.spacing_mut().item_spacing.x = 3.0;
-                        let star_r = star_toggle_button(ui, is_fav, 18.0)
-                            .on_hover_text(if is_fav { "Remove Favorite" } else { "Add Favorite" });
-                        if star_r.clicked() {
-                            toggle_fav_key = Some(entry.path_key.clone());
-                        }
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            let star_r = star_toggle_button(ui, is_fav, 18.0)
+                                .on_hover_text(if is_fav {
+                                    "Remove Favorite"
+                                } else {
+                                    "Add Favorite"
+                                });
+                            if star_r.clicked() {
+                                toggle_fav_key = Some(entry.path_key.clone());
+                            }
 
-                        let label_text = if entry.is_syx {
-                            entry.display_name.clone()
-                        } else {
-                            format!("{} [json]", entry.display_name)
-                        };
-                        let name_color = if selected {
-                            Color32::WHITE
-                        } else {
-                            Color32::from_gray(225)
-                        };
-                        let name_btn = ui
-                            .add_sized(
-                                Vec2::new(name_w, row_h - 2.0),
-                                egui::Button::new(RichText::new(label_text).size(12.0).color(name_color))
+                            let label_text = if entry.is_syx {
+                                entry.display_name.clone()
+                            } else {
+                                format!("{} [json]", entry.display_name)
+                            };
+                            let name_color = if selected {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_gray(225)
+                            };
+                            let name_btn = ui
+                                .add_sized(
+                                    Vec2::new(name_w, row_h - 2.0),
+                                    egui::Button::new(
+                                        RichText::new(label_text).size(12.0).color(name_color),
+                                    )
                                     .frame(false)
                                     .truncate(),
-                            )
-                            .on_hover_text(format!(
-                                "{}\nClick to audition | Right-click for bank options",
-                                entry.path.display()
-                            ));
-                        #[cfg(test)]
-                        if filtered_pos == 0 {
-                            self.last_layout_rects.first_lib_row = name_btn.rect;
-                        }
-                        if name_btn.clicked() {
-                            clicked_filtered = Some(filtered_pos);
-                        }
-
-                        let bank_num = self.active_stager_bank + 1;
-                        let stage_btn = ui
-                            .add_sized(
-                                Vec2::new(20.0, 18.0),
-                                egui::Button::new(
-                                    RichText::new("+")
-                                        .strong()
-                                        .size(11.0)
-                                        .color(Color32::from_rgb(120, 225, 175)),
                                 )
-                                .fill(Color32::from_rgb(28, 42, 38)),
-                            )
-                            .on_hover_text(format!("Stage into Bank {bank_num} (next open slot)"));
-                        if stage_btn.clicked() {
-                            stage_single_entry = Some(entry.clone());
-                        }
-
-                        name_btn.context_menu(|ui| {
-                            if ui.button("Audition in Edit Buffer").clicked() {
+                                .on_hover_text(format!(
+                                    "{}\nClick to audition | Right-click for bank options",
+                                    entry.path.display()
+                                ));
+                            #[cfg(test)]
+                            if filtered_pos == 0 {
+                                self.last_layout_rects.first_lib_row = name_btn.rect;
+                            }
+                            if name_btn.clicked() {
                                 clicked_filtered = Some(filtered_pos);
-                                ui.close();
                             }
-                            if ui
-                                .button(if is_fav {
-                                    "Remove from Favorites"
-                                } else {
-                                    "Add to Favorites"
-                                })
-                                .clicked()
-                            {
-                                toggle_fav_key = Some(entry.path_key.clone());
-                                ui.close();
-                            }
-                            ui.separator();
-                            if ui
-                                .button(format!("Stage -> Bank {bank_num} (next open slot)"))
-                                .clicked()
-                            {
+
+                            let bank_num = self.active_stager_bank + 1;
+                            let stage_btn = ui
+                                .add_sized(
+                                    Vec2::new(20.0, 18.0),
+                                    egui::Button::new(
+                                        RichText::new("+")
+                                            .strong()
+                                            .size(11.0)
+                                            .color(Color32::from_rgb(120, 225, 175)),
+                                    )
+                                    .fill(Color32::from_rgb(28, 42, 38)),
+                                )
+                                .on_hover_text(format!("Stage into Bank {bank_num} (next open slot)"));
+                            if stage_btn.clicked() {
                                 stage_single_entry = Some(entry.clone());
-                                ui.close();
                             }
-                            if ui
-                                .button(format!("Fill Bank {bank_num} (multi-voice .syx)"))
-                                .clicked()
-                            {
-                                fill_bank_entry = Some((entry.clone(), false));
-                                ui.close();
-                            }
-                            if ui
-                                .button("Fill All 4 Banks (up to 32 voices)")
-                                .clicked()
-                            {
-                                fill_bank_entry = Some((entry.clone(), true));
-                                ui.close();
-                            }
-                        });
-                    },
-                );
-                let _ = row_resp;
-            }
+
+                            name_btn.context_menu(|ui| {
+                                if ui.button("Audition in Edit Buffer").clicked() {
+                                    clicked_filtered = Some(filtered_pos);
+                                    ui.close();
+                                }
+                                if ui
+                                    .button(if is_fav {
+                                        "Remove from Favorites"
+                                    } else {
+                                        "Add to Favorites"
+                                    })
+                                    .clicked()
+                                {
+                                    toggle_fav_key = Some(entry.path_key.clone());
+                                    ui.close();
+                                }
+                                ui.separator();
+                                if ui
+                                    .button(format!("Stage -> Bank {bank_num} (next open slot)"))
+                                    .clicked()
+                                {
+                                    stage_single_entry = Some(entry.clone());
+                                    ui.close();
+                                }
+                                if ui
+                                    .button(format!("Fill Bank {bank_num} (multi-voice .syx)"))
+                                    .clicked()
+                                {
+                                    fill_bank_entry = Some((entry.clone(), false));
+                                    ui.close();
+                                }
+                                if ui
+                                    .button("Fill All 4 Banks (up to 32 voices)")
+                                    .clicked()
+                                {
+                                    fill_bank_entry = Some((entry.clone(), true));
+                                    ui.close();
+                                }
+                            });
+                        },
+                    );
+                    let _ = row_resp;
+                }
+            });
         });
 
         if let Some(key) = toggle_fav_key {
@@ -917,7 +932,7 @@ impl RefaceDxUi {
             }
         }
         if let Some((entry, all_banks)) = fill_bank_entry {
-            self.import_syx_file_into_banks(&entry.path, all_banks, ctx);
+            self.import_syx_file_into_banks(&entry.path, Some(all_banks), ctx);
         }
 
         // ---- PINNED QUICK BANK PAD STRIP (4x2 pads for active bank) ----
@@ -1299,16 +1314,15 @@ impl RefaceDxUi {
                     !self.import_syx_picker.is_open(),
                     egui::Button::new("Import .syx...").min_size(Vec2::new(half_w, 24.0)),
                 )
-                .on_hover_text("Pick a single or multi-voice .syx file to load into this bank")
+                .on_hover_text("Pick a single or multi-voice .syx file to load into banks")
                 .clicked()
-            {
-                if !self.import_syx_picker.open_syx_file(
+                && !self.import_syx_picker.open_syx_file(
                     "Import Reface DX .syx into Bank",
                     &self.lib_dir,
                     ui.ctx().clone(),
-                ) {
-                    ctx.set_status("Use Library tab -> right-click a .syx file to fill banks");
-                }
+                )
+            {
+                ctx.set_status("Use Library tab -> right-click a .syx file to fill banks");
             }
             if ui
                 .add_sized(Vec2::new(half_w, 24.0), egui::Button::new("Export Bank .syx"))
@@ -2953,9 +2967,9 @@ fn draw_algorithm_diagram(
         let c = op_center(op_1);
         let is_car = algo.is_carrier(op_1);
         let idx = usize::from(op_1 - 1);
-        let enabled = op_on.map_or(true, |arr| arr[idx]);
+        let enabled = op_on.is_none_or(|arr| arr[idx]);
         let fb_lvl = fb_levels.map_or(0, |arr| arr[idx]);
-        let fb_sq = fb_types.map_or(false, |arr| arr[idx] != 0);
+        let fb_sq = fb_types.is_some_and(|arr| arr[idx] != 0);
 
         // Feedback loop arc on right side of operator when active (or faint in detailed mode)
         if detailed && fb_lvl > 0 {
@@ -3127,6 +3141,7 @@ mod tests {
     use midi_host_core::{HostPersistedState, MidiLearnEngine, OutboundQueue};
     use midi_host_ui::{render_host_toolbar, HostToolbarState};
 
+    #[allow(clippy::too_many_arguments)]
     fn click_point(
         egui_ctx: &egui::Context,
         vp: Vec2,
@@ -3183,11 +3198,13 @@ mod tests {
     #[test]
     fn reface_dx_ui_controls_visible_non_overlapping_and_interactive() {
         let dev = RefaceDx::new();
-        let mut ui_state = RefaceDxUi::default();
-        ui_state.lib_initialized = true;
-        ui_state.stager_initialized = true;
-        ui_state.stager_bank_path = PathBuf::new();
-        ui_state.prefs_path = PathBuf::new();
+        let mut ui_state = RefaceDxUi {
+            lib_initialized: true,
+            stager_initialized: true,
+            stager_bank_path: PathBuf::new(),
+            prefs_path: PathBuf::new(),
+            ..Default::default()
+        };
 
         // Populate a temporary .syx voice file to exercise the Library Browser + Bank Stager.
         let tmp_dir = std::env::temp_dir().join(format!(
