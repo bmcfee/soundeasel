@@ -111,6 +111,7 @@ impl WireTelemetry {
             pending_sysex: pending_sysex.min(usize::from(u16::MAX)) as u16,
             total_held_voices: voices.total_held_voices,
             channel_led: voices.decay_intensity,
+            last_note: voices.last_note,
         }
     }
 }
@@ -121,6 +122,8 @@ pub struct VoiceActivityTracker {
     pub held_per_channel: [u16; 16],
     pub total_held_voices: u16,
     pub decay_intensity: [f32; 16],
+    /// Most recently triggered MIDI note number (`0..=127`), if any.
+    pub last_note: Option<u8>,
     /// Per-channel 128-key active note bitmap so duplicate Note Ons on the same
     /// pitch never inflate held-voice counts.
     active_notes: [[bool; 128]; 16],
@@ -139,6 +142,7 @@ impl VoiceActivityTracker {
             held_per_channel: [0; 16],
             total_held_voices: 0,
             decay_intensity: [0.0; 16],
+            last_note: None,
             active_notes: [[false; 128]; 16],
         }
     }
@@ -159,6 +163,7 @@ impl VoiceActivityTracker {
         let ch = usize::from(channel & 0x0F);
         let k = usize::from(note & 0x7F);
         self.decay_intensity[ch] = 1.0;
+        self.last_note = Some(note & 0x7F);
         if !self.active_notes[ch][k] {
             self.active_notes[ch][k] = true;
             self.held_per_channel[ch] = self.held_per_channel[ch].saturating_add(1);
@@ -270,6 +275,8 @@ pub struct TelemetrySnapshot {
     pub pending_sysex: u16,
     pub total_held_voices: u16,
     pub channel_led: [f32; 16],
+    /// Most recently triggered MIDI note number (`0..=127`), if any.
+    pub last_note: Option<u8>,
 }
 
 #[cfg(test)]

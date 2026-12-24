@@ -20,6 +20,14 @@ A Rust hardware MIDI / SysEx synthesizer controller framework — delivered as *
 
 ![SoundEasel Roland SC-88Pro Insertion Effect Pedalboard](assets/screenshots/efx.png)
 
+### Yamaha Reface DX — Interactive FM Algorithm Graph, 4-Op Envelopes & Sideband Ruler
+
+![SoundEasel Yamaha Reface DX Editor](assets/screenshots/reface-dx.png)
+
+### Yamaha Reface CS — Morphing Oscillator Scope, 18 dB/oct Filter Bode & Coupled AEG/FEG
+
+![SoundEasel Yamaha Reface CS Editor](assets/screenshots/reface-cs.png)
+
 ## What It Does
 
 `SoundEasel` decouples hardware synthesizer protocol logic and `egui` interfaces from the host transport so a single synth driver compiles into both a standalone desktop application and a DAW-hosted CLAP plugin.
@@ -34,13 +42,20 @@ A Rust hardware MIDI / SysEx synthesizer controller framework — delivered as *
 - **Static DAW Bank Exports**: Pre-generated [exports/sc88pro.reabank](exports/sc88pro.reabank) (REAPER) and [exports/sc88pro.midnam](exports/sc88pro.midnam) (Ardour/Mixbus/Pro Tools).
 
 #### Yamaha Reface CS
-- **Signal-Path Editor**: Oscillator (5-way OSC Type dynamically relabeling **Texture**, **Mod**, and LFO target), Portamento (Poly/Mono), LFO (Assign, Speed, Depth), 24 dB Low-Pass Filter & Envelope Generator with live vector **ADSR + AEG/FEG balance plot**, and Effect (Distortion, Chorus/Flanger, Phaser, Delay with BPM tempo readout, Off) dynamically relabeling Depth and Rate/Feedback.
+- **Persistent Interactive Visual Workspace**:
+  - **Morphing Oscillator Schematic & 2D Scope Pad**: Block diagram adapts dynamically per `OSC Type` (`Multi-saw`, `Pulse`, `Oscillator Sync`, `Ring Modulation`, `Frequency Modulation`) above a live 2-cycle pre-filter waveform scope embedded in a draggable 2D `Texture × Mod` pad (`Shift` for 4× fine control, right-click MIDI Learn).
+  - **18 dB/oct Filter Bode Plot + Coupled Harmonic Ruler**: Aligned `25 Hz .. 18 kHz` log-frequency canvas combining pre/post-filter mode-aware spectral stems (with hollow-diamond foldover markers), shaded **FEG excursion band**, live 18 dB/oct resonant Bode curve with near-self-oscillation highlight, target-anchored `LFO -> Filter` / `LFO -> Pitch` overlays, and direct 2D `Cutoff × Resonance` dragging.
+  - **Coupled Dual-Trace `AEG / FEG` Plot & Time Scrubber**: Simultaneous solid `AEG` and dashed `FEG` ADSR curves (`Log`/`Linear` time axis, configurable Hold duration), draggable `A`/`D`/`S`/`R` handles, `LFO -> Amp` sustain modulation band, and a live `scrubber_time_s` cursor coupled directly to the Bode curve and filtered spectrum above.
+  - **Inline Performance & FX Graphics**: Animated LFO sine preview strip (with `Audio-Rate` indicator at `>= 20 Hz`), `POLY 8` / `MONO` glide-slope Portamento threshold badge, and polymorphic Effect mini-plot (Distortion transfer curve, Delay impulse train with host BPM subdivision ticks, or swept Phaser/Chorus notch/comb response).
 - **Bidirectional Hardware Pull & Live Panel Sync**: Send Yamaha Dump Requests (`0E 0F 00`) to pull the live CS patch into software, import/export exact 61-byte `.syx` voices, mirror physical front-panel edits without MIDI feedback loops, and set Receive Channel (`00 00 01`) in one click.
-- **Patch Library & SoundMondo Librarian**: Virtualized `.syx` / `.json` browser engineered for 10,000+ file SoundMondo archives with native OS folder picker (plus built-in in-app folder navigator), recent folders, starred favorites, live search, `Prev` / `Next` / `Random`, Up/Down arrow stepping, and `Save Patch` / `Pull & Save` (automatically write-protecting SoundMondo download directories).
+- **Patch Library & Visual Micro-Glyphs**: Virtualized `.syx` / `.json` browser engineered for 10,000+ file SoundMondo archives with lazy `48×20 px` inline patch micro-glyphs (OSC mode pip, filter silhouette, ADSR silhouette, LFO/FX pips), native OS folder picker + in-app folder navigator, recent folders, starred favorites, live search, `Prev` / `Next` / `Random`, Up/Down arrow stepping, and `Save Patch` / `Pull & Save` (automatically write-protecting SoundMondo download directories).
 
 #### Yamaha Reface DX
-- **Interactive 12-Algorithm FM Overview**: Clickable vector block diagrams for all 12 4-operator FM algorithms distinguishing carriers, modulators, and active per-operator feedback loops; 4-operator compact mix strip with mute/solo toggles; Voice Common controls (10-char ASCII voice name, onboard Memory 1–32 Program Change recall, Poly/Mono/Legato, Portamento, Pitch Bend Range, Transpose, LFO, 4-stage Pitch EG with vector plot, and Effect 1 & Effect 2 with dynamic parameter labels).
-- **Full Operator Editor**: Op 1–4 tabs, `Copy Op -> Op`, Ratio/Fixed frequency mode with live readout, Coarse/Fine/Detune, Feedback Level & Saw/Square wave type, Output Level, Velocity Sensitivity, Key Scaling (Rate + Left/Right Depth & Curve), AMS/PMD/PEG toggles, and 4-stage Rate/Level Operator EG with live vector envelope plot.
+- **Persistent Parameter-Space Visualization Workspace** (always visible across both `Overview & Common` and `Operator Editor` tabs):
+  - **Annotated Interactive Algorithm Graph**: Colorblind-safe role palette and redundant shape encoding (blue `#3F90DA` rounded-square carriers, amber `#FFA90E` pill modulators, vermilion `#BD1F01` self-feedback loops), level-weighted signal-flow arrows with hover path highlighting, inline 1-cycle feedback micro-waveforms (pure sine, Tomisawa sawtooth, odd-harmonic square) + signed feedback labels, formatted Ratio/Fixed frequencies, direct click-to-select (+ Context Bank unlatch), vertical drag for `Output Level` (`Shift` 4× fine), right-click MIDI Learn + inline `Toggle Operator On/Off`, and a compact 12-algorithm role-colored thumbnail strip.
+  - **Overlaid 4-Operator Rate-to-Time Envelope Plot + Time Scrubber**: Plots all 4 operator trajectories simultaneously on a `Log`/`Linear` time axis (`Weighted` or `Normalized` amplitude, adjustable Hold duration, clickable/hover-linked legend chips) with 4 draggable `(R1,L1)..(R4,L4)` breakpoint handles for the active operator and a draggable vertical time scrubber with 4 curve-intersection readouts.
+  - **Harmonic / Inharmonic Ratio & Chowning Sideband Ruler**: Algorithm-aware Bessel sideband predictor (`1st-Order` and `Compound` combination tones, hollow-diamond foldover reflections, harmonicity badge, and `At Scrubber` / `Static Level` coupling) with reference pitch selector (including live `Last Note`) and draggable operator pins (integer-snapped Ratio, `Shift+drag` continuous Ratio, `Alt+drag` Detune, Fixed log-Hz drag, right-click MIDI Learn + Ratio/Fixed toggle).
+- **Voice Common & Full Operator Editors**: 4-operator compact mix strip with mute/solo toggles, 10-char ASCII voice name, onboard Memory 1–32 Program Change recall, Poly/Mono/Legato, Portamento, Pitch Bend Range, Transpose, LFO, 4-stage Pitch EG, Effect 1 & Effect 2, plus full per-operator `Copy Op -> Op`, Coarse/Fine/Detune, Feedback Level & Saw/Square type, Output/Velocity/KSC/AMS, and 4-stage Rate/Level EG knobs.
 - **SoundMondo `.syx` Library Browser & 4×8 Bank Stager**:
   - **Library Tab**: Fast virtualized browser for SoundMondo DX `.syx` archives (supports 241-byte single voices, partial dumps, and multi-voice bank `.syx` files), native OS folder picker + in-app folder browser, favorites, live search, keyboard Up/Down auditioning, and a pinned **4×2 Quick Bank Pad strip** to stage and compare voices while browsing.
   - **Banks (4×8) Tab**: 32 persistent software staging slots (`Bank 1-1` .. `Bank 4-8`) with one-click Edit Buffer audition (`LoadVoice`), `Store`, **`HW`** Program Change recall for instant A/B against your DX's onboard memory, multi-voice `.syx` import/export, and `Save Voice .syx` / `Pull DX & Save`. *(Because Yamaha DX SysEx writes to the live Edit Buffer, press `[STORE]` on the Reface DX front panel to flash an auditioned voice into hardware memory.)*

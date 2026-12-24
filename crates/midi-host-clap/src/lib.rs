@@ -804,6 +804,7 @@ struct SharedPersistSync {
     telem_pending_sysex: AtomicU32,
     telem_held_voices: AtomicU32,
     telem_channel_led: [AtomicU8; 16],
+    telem_last_note: AtomicU8,
 }
 
 impl SharedPersistSync {
@@ -821,6 +822,7 @@ impl SharedPersistSync {
             telem_pending_sysex: AtomicU32::new(0),
             telem_held_voices: AtomicU32::new(0),
             telem_channel_led: std::array::from_fn(|_| AtomicU8::new(0)),
+            telem_last_note: AtomicU8::new(0xFF),
         }
     }
 
@@ -857,6 +859,10 @@ impl SharedPersistSync {
             let q = (led.clamp(0.0, 1.0) * 255.0).round() as u8;
             dst.store(q, Ordering::Relaxed);
         }
+        self.telem_last_note.store(
+            snap.last_note.filter(|&n| n < 128).unwrap_or(0xFF),
+            Ordering::Relaxed,
+        );
     }
 
     #[inline]
@@ -874,6 +880,12 @@ impl SharedPersistSync {
         let channel_led = std::array::from_fn(|i| {
             f32::from(self.telem_channel_led[i].load(Ordering::Relaxed)) / 255.0
         });
+        let last_note_raw = self.telem_last_note.load(Ordering::Relaxed);
+        let last_note = if last_note_raw < 128 {
+            Some(last_note_raw)
+        } else {
+            None
+        };
         TelemetrySnapshot {
             bytes_per_sec,
             peak_bytes_per_sec,
@@ -881,6 +893,7 @@ impl SharedPersistSync {
             pending_sysex,
             total_held_voices,
             channel_led,
+            last_note,
         }
     }
 

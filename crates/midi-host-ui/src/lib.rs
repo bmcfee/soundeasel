@@ -243,6 +243,90 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         self.unlatched_all = true;
     }
 
+    /// Unlatches soft-takeover for a specific parameter edited by a custom interactive
+    /// widget (e.g. algorithm node drag or envelope handle drag).
+    #[inline]
+    pub fn unlatch_param(&mut self, device: &D, param_id: &D::ParamId) {
+        self.learn.unlatch_param_in_context(
+            device,
+            &self.persisted.device_state,
+            self.active_tab_id,
+            param_id,
+        );
+        if !self.unlatched_params.contains(param_id) {
+            self.unlatched_params.push(param_id.clone());
+        }
+    }
+
+    /// Returns the active MIDI Learn / Context Bank badge for `param_id`, if any.
+    #[inline]
+    pub fn binding_badge_for(&self, device: &D, param_id: &D::ParamId) -> Option<BindingBadge> {
+        self.learn.badge_for_param(
+            device,
+            &self.persisted.device_state,
+            self.active_tab_id,
+            param_id,
+        )
+    }
+
+    /// Attaches the Vital-style MIDI Learn right-click context menu (`Learn MIDI`,
+    /// `Clear MIDI Mapping`, `Reset to Default`) plus an optional section header and
+    /// custom items to a custom interactive widget response.
+    ///
+    /// Automatically handles `Learn MIDI`, `Clear MIDI Mapping`, and soft-takeover
+    /// unlatching on reset. Returns `true` if `Reset to Default` was clicked so the
+    /// caller can emit the corresponding `EditCmd`.
+    pub fn attach_learn_context_menu(
+        &mut self,
+        device: &D,
+        resp: &egui::Response,
+        param_id: &D::ParamId,
+        header_label: Option<&str>,
+        extra_items: impl FnOnce(&mut egui::Ui),
+    ) -> bool {
+        let has_explicit = self.learn.table.find_by_param(param_id).is_some();
+        let mut learn_clicked = false;
+        let mut clear_clicked = false;
+        let mut reset_clicked = false;
+
+        egui::Popup::context_menu(resp)
+            .id(resp.id.with("midi_learn_ctx_menu"))
+            .show(|ui| {
+                if let Some(hdr) = header_label {
+                    ui.label(RichText::new(hdr).size(10.0).weak());
+                }
+                if ui.button("Learn MIDI").clicked() {
+                    learn_clicked = true;
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(has_explicit, egui::Button::new("Clear MIDI Mapping"))
+                    .clicked()
+                {
+                    clear_clicked = true;
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Reset to Default").clicked() {
+                    reset_clicked = true;
+                    ui.close();
+                }
+                extra_items(ui);
+            });
+
+        let mut changed = false;
+        self.apply_widget_actions(
+            device,
+            param_id,
+            learn_clicked,
+            clear_clicked,
+            reset_clicked,
+            &mut changed,
+            || {},
+        );
+        reset_clicked
+    }
+
     /// Renders a learnable `egui::Slider` for `param_id` with a Vital-style
     /// right-click context menu (`Learn MIDI`, `Clear MIDI Mapping`, `Reset to Default`)
     /// and a compact CC / Context Bank pickup badge.
@@ -402,11 +486,11 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
                 .width(width)
                 .show_ui(ui, |ui| {
                     for &(opt_val, opt_lbl) in options {
-                        if ui.selectable_label(*value == opt_val, opt_lbl).clicked() {
-                            if *value != opt_val {
-                                *value = opt_val;
-                                changed = true;
-                            }
+                        if ui.selectable_label(*value == opt_val, opt_lbl).clicked()
+                            && *value != opt_val
+                        {
+                            *value = opt_val;
+                            changed = true;
                         }
                     }
                 });
@@ -1018,6 +1102,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         changed
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_widget_actions(
         &mut self,
         device: &D,
@@ -1034,11 +1119,9 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
                 "MIDI Learn armed for {param_id:?} — turn a MIDI knob or press Esc to cancel"
             ));
         }
-        if clear_clicked {
-            if self.learn.clear_param(param_id) {
-                self.persisted.midi_learn = self.learn.table.clone();
-                self.set_status(format!("Cleared MIDI mapping for {param_id:?}"));
-            }
+        if clear_clicked && self.learn.clear_param(param_id) {
+            self.persisted.midi_learn = self.learn.table.clone();
+            self.set_status(format!("Cleared MIDI mapping for {param_id:?}"));
         }
         if reset_clicked {
             apply_default();
@@ -1550,16 +1633,15 @@ pub fn render_host_toolbar<D: SynthDevice>(
 
         ui.separator();
 
-        if device.supports_hardware_pull() {
-            if ui
+        if device.supports_hardware_pull()
+            && ui
                 .button("Pull from Hardware")
                 .on_hover_text("Request the current voice/patch from connected hardware via Dump Request SysEx")
                 .clicked()
-            {
-                device.request_hardware_state(&ctx.persisted.device_state, out);
-                ctx.push_action(HostUiAction::PullFromHardware);
-                ctx.set_status("Sent hardware Dump Request — awaiting bulk reply...");
-            }
+        {
+            device.request_hardware_state(&ctx.persisted.device_state, out);
+            ctx.push_action(HostUiAction::PullFromHardware);
+            ctx.set_status("Sent hardware Dump Request — awaiting bulk reply...");
         }
 
         if ui
@@ -1627,15 +1709,14 @@ pub fn render_host_toolbar<D: SynthDevice>(
             toolbar.refresh_discovered_patches();
             toolbar.modal = Some(FileModalMode::LoadPatch);
         }
-        if device.supports_hardware_pull() {
-            if ui
+        if device.supports_hardware_pull()
+            && ui
                 .button("Import .syx")
                 .on_hover_text("Import a raw .syx bulk dump file into the editor")
                 .clicked()
-            {
-                toolbar.refresh_discovered_patches();
-                toolbar.modal = Some(FileModalMode::ImportSyx);
-            }
+        {
+            toolbar.refresh_discovered_patches();
+            toolbar.modal = Some(FileModalMode::ImportSyx);
         }
         if ui.button("Export .syx").clicked() {
             toolbar.modal = Some(FileModalMode::ExportSyx);
