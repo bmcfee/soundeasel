@@ -12,6 +12,9 @@ use std::f32::consts::TAU;
 
 use crate::data::DxAlgorithm;
 use crate::dx::{RefaceDxParamId, RefaceDxState};
+pub use crate::viz_common::{
+    bessel_jn, format_midi_note, format_time_short, midi_note_to_hz, LOG_TIME_KNEE_S,
+};
 
 /// Fastest full-scale (`delta = 127`) envelope segment duration at `rate = 127` (2 ms).
 pub const ENV_T_MIN_S: f32 = 0.002;
@@ -19,8 +22,6 @@ pub const ENV_T_MIN_S: f32 = 0.002;
 pub const ENV_T_MAX_S: f32 = 8.0;
 /// Floor on level-delta scaling so zero-delta transitions remain editable and invertible.
 pub const ENV_MIN_DELTA_SCALE: f32 = 0.05;
-/// Knee constant `k` (in seconds) for logarithmic time axis mapping `ln(1 + t / k)`.
-pub const LOG_TIME_KNEE_S: f32 = 0.15;
 /// Maximum Tomisawa self-PM feedback modulation index (kept strictly below chaotic hunting).
 const TOMISAWA_MAX_BETA: f32 = 1.35;
 
@@ -314,45 +315,15 @@ pub fn evaluate_dx_envelopes_at(
 }
 
 /// Maps time `t_s` in `[0.0, t_total_s]` to normalized horizontal axis coordinate `[0.0, 1.0]`.
+#[inline]
 pub fn time_to_axis_x(t_s: f32, t_total_s: f32, log_scale: bool) -> f32 {
-    let total = t_total_s.max(1e-4);
-    let t = t_s.clamp(0.0, total);
-    if log_scale {
-        let denom = (1.0 + total / LOG_TIME_KNEE_S).ln();
-        if denom <= 1e-6 {
-            0.0
-        } else {
-            ((1.0 + t / LOG_TIME_KNEE_S).ln() / denom).clamp(0.0, 1.0)
-        }
-    } else {
-        (t / total).clamp(0.0, 1.0)
-    }
+    crate::viz_common::time_to_x(t_s, t_total_s, log_scale)
 }
 
 /// Exact inverse of [`time_to_axis_x`], converting normalized `[0.0, 1.0]` back to seconds.
+#[inline]
 pub fn axis_x_to_time(x_norm: f32, t_total_s: f32, log_scale: bool) -> f32 {
-    let total = t_total_s.max(1e-4);
-    let x = x_norm.clamp(0.0, 1.0);
-    if log_scale {
-        let base = 1.0 + total / LOG_TIME_KNEE_S;
-        (LOG_TIME_KNEE_S * (base.powf(x) - 1.0)).clamp(0.0, total)
-    } else {
-        x * total
-    }
-}
-
-/// Formats a time duration compactly (`"2 ms"`, `"18 ms"`, `"0.42 s"`, `"2.5 s"`).
-pub fn format_time_short(seconds: f32) -> String {
-    let s = seconds.max(0.0);
-    if s < 0.001 {
-        format!("{:.1} ms", s * 1000.0)
-    } else if s < 0.1 {
-        format!("{:.0} ms", s * 1000.0)
-    } else if s < 10.0 {
-        format!("{s:.2} s")
-    } else {
-        format!("{s:.1} s")
-    }
+    crate::viz_common::x_to_time(x_norm, t_total_s, log_scale)
 }
 
 /// Formats an operator's frequency compactly for algorithm graph nodes and operator headers:
@@ -424,23 +395,6 @@ impl OpParams {
     pub fn signed_detune(&self) -> i8 {
         (i16::from(self.detune.min(127)) - 64) as i8
     }
-}
-
-/// Converts a MIDI note number (`0..=127`) to frequency in Hz (`A4 = 69 = 440 Hz`).
-#[inline]
-pub fn midi_note_to_hz(note: u8) -> f32 {
-    440.0 * 2.0f32.powf((f32::from(note.min(127)) - 69.0) / 12.0)
-}
-
-/// Formats a MIDI note number (`0..=127`) as scientific pitch notation (e.g. `57 -> "A3"`).
-pub fn format_midi_note(note: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    let n = note.min(127);
-    let name = NAMES[usize::from(n % 12)];
-    let octave = (i16::from(n) / 12) - 1;
-    format!("{name}{octave}")
 }
 
 /// Computes the effective oscillator frequency in Hz for `op` at reference pitch `ref_f0_hz`.
@@ -532,84 +486,6 @@ pub fn fixed_hz_to_coarse_fine(target_hz: f32) -> (u8, u8) {
     } else {
         (c, fine_f.clamp(0.0, 99.0) as u8)
     }
-}
-
-/// Pure-Rust Bessel function of the first kind `J_n(x)` supporting `n in 0..=16`
-/// and `x in 0.0..=16.0` (and negative `x` via parity `J_n(-x) = (-1)^n J_n(x)`).
-///
-/// Uses an ascending power series in `f64` for small `|x| <= 2.0` and Miller's backward
-/// recurrence normalized via Neumann's identity `J_0(x) + 2 * sum_{k>=1} J_{2k}(x) = 1`
-/// for larger `|x|`.
-pub fn bessel_jn(n: usize, x: f32) -> f32 {
-    if !x.is_finite() {
-        return 0.0;
-    }
-    if x == 0.0 {
-        return if n == 0 { 1.0 } else { 0.0 };
-    }
-    let sign = if x < 0.0 && (n % 2 == 1) { -1.0_f64 } else { 1.0_f64 };
-    let ax = f64::from(x.abs());
-
-    let val = if ax <= 2.0 {
-        // Ascending power series: J_n(x) = (x/2)^n * sum_{k>=0} (-1)^k (x^2/4)^k / (k! (n+k)!)
-        let half = 0.5 * ax;
-        let mut fact = 1.0_f64;
-        for i in 2..=n {
-            fact *= i as f64;
-        }
-        let mut term = half.powi(n as i32) / fact;
-        let mut sum = term;
-        let q = half * half;
-        for k in 1usize..=64usize {
-            term = -term * q / ((k as f64) * ((n + k) as f64));
-            sum += term;
-            if term.abs() <= 1e-15 * sum.abs().max(1e-30) {
-                break;
-            }
-        }
-        sum
-    } else {
-        // Backward Miller recurrence normalized by J_0(x) + 2 * sum_{k>=1} J_{2k}(x) = 1
-        let mut m = (n.max(ax.ceil() as usize) + 32).max(40);
-        if m % 2 == 1 {
-            m += 1;
-        }
-        let mut j_next = 0.0_f64;
-        let mut j_curr = 1e-30_f64;
-        let mut j_target = 0.0_f64;
-        let mut norm = 0.0_f64;
-
-        for k in (1..=m).rev() {
-            let j_prev = (2.0 * (k as f64) / ax) * j_curr - j_next;
-            j_next = j_curr;
-            j_curr = j_prev;
-
-            // Rescale periodically to prevent overflow for large starting orders
-            if j_curr.abs() > 1e100 {
-                j_curr *= 1e-100;
-                j_next *= 1e-100;
-                j_target *= 1e-100;
-                norm *= 1e-100;
-            }
-
-            let idx = k - 1;
-            if idx == n {
-                j_target = j_curr;
-            }
-            if idx == 0 {
-                norm += j_curr;
-            } else if idx % 2 == 0 {
-                norm += 2.0 * j_curr;
-            }
-        }
-        if norm.abs() <= 1e-300 {
-            0.0
-        } else {
-            j_target / norm
-        }
-    };
-
-    (sign * val) as f32
 }
 
 /// Maps an operator's effective normalized amplitude (`0.0..=1.0`) to a calibrated

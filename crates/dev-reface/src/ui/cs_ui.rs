@@ -1,9 +1,10 @@
 //! Dedicated `egui` editor and Local Patch Bank librarian for the Yamaha Reface CS.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
+use egui::{Color32, CornerRadius, Frame, Margin, Rect, RichText, Stroke, Vec2};
 use midi_host_core::{
     export_device_sync_syx, split_syx_frames, subdivision_ms, HostPersistedState, IngestResult,
     NoteSubdivision, SynthDevice,
@@ -11,12 +12,18 @@ use midi_host_core::{
 use midi_host_ui::{default_patches_dir, HostUiContext, SynthUi};
 
 use crate::cs::{RefaceCs, RefaceCsCmd, RefaceCsParamId, RefaceCsState, CS_TG_LEN};
+use crate::cs_viz::CsSynthSnapshot;
 use crate::data::cs_catalog;
 use crate::ui::browser_util::{
     detect_soundmondo_dir, filter_entries, format_count, friendly_dir_label, next_random_index,
     paint_list_row_bg, sanitize_filename, scan_patch_directory, star_toggle_button,
     AsyncPathPicker, BrowserPrefs, FolderPickerModal, LibraryEntry,
 };
+use crate::ui::cs_viz_ui::{
+    render_cs_effect_mini_plot, render_cs_lfo_preview, render_cs_patch_micro_glyph,
+    render_cs_portamento_badge, render_cs_viz_workspace, CsVizConfig,
+};
+use crate::viz_common::{COLOR_PRIMARY_BLUE, COLOR_SECONDARY_AMBER};
 
 /// Yamaha Reface CS `egui` editor with signal-path layout and user-friendly Patch Bank browser
 /// (native OS folder picker, in-app folder modal, favorites, live search, Up/Down stepping,
@@ -39,6 +46,12 @@ pub struct RefaceCsUi {
     prefs: BrowserPrefs,
     folder_picker: AsyncPathPicker,
     folder_modal: FolderPickerModal,
+    /// Persistent configuration & time scrubber state for the CS visual workspace.
+    viz_cfg: CsVizConfig,
+    /// Lazy path -> decoded 22-byte TG snapshot lookup for sidebar patch micro-glyphs.
+    patch_path_tg_cache: HashMap<PathBuf, Option<[u8; CS_TG_LEN]>>,
+    /// Lightweight micro-glyph cache keyed by `tg_bytes: [u8; 22]`.
+    patch_glyph_cache: HashMap<[u8; CS_TG_LEN], CsSynthSnapshot>,
     #[cfg(test)]
     last_layout_rects: CsLayoutRects,
 }
@@ -48,6 +61,12 @@ pub struct RefaceCsUi {
 struct CsLayoutRects {
     sidebar: Option<Rect>,
     signal_path: Rect,
+    viz_workspace: Rect,
+    osc_pad: Rect,
+    bode: Rect,
+    env_plot: Rect,
+    env_ruler: Rect,
+    env_handles: [Rect; 4],
     osc: Rect,
     lfo: Rect,
     filter_eg: Rect,
@@ -61,6 +80,12 @@ impl Default for CsLayoutRects {
         Self {
             sidebar: None,
             signal_path: Rect::NOTHING,
+            viz_workspace: Rect::NOTHING,
+            osc_pad: Rect::NOTHING,
+            bode: Rect::NOTHING,
+            env_plot: Rect::NOTHING,
+            env_ruler: Rect::NOTHING,
+            env_handles: [Rect::NOTHING; 4],
             osc: Rect::NOTHING,
             lfo: Rect::NOTHING,
             filter_eg: Rect::NOTHING,
@@ -93,6 +118,9 @@ impl Default for RefaceCsUi {
             prefs: BrowserPrefs::default(),
             folder_picker: AsyncPathPicker::default(),
             folder_modal: FolderPickerModal::default(),
+            viz_cfg: CsVizConfig::default(),
+            patch_path_tg_cache: HashMap::new(),
+            patch_glyph_cache: HashMap::new(),
             #[cfg(test)]
             last_layout_rects: CsLayoutRects::default(),
         }
@@ -127,6 +155,7 @@ impl RefaceCsUi {
 
     fn refresh_bank(&mut self) {
         self.bank_entries = scan_patch_directory(&self.bank_dir);
+        self.patch_path_tg_cache.clear();
         self.rebuild_filter();
         self.bank_initialized = true;
     }
@@ -611,15 +640,29 @@ impl RefaceCsUi {
                         }
 
                         let row_w = (inner_w - 16.0).max(140.0);
-                        let name_w = (row_w - 26.0).max(100.0);
+                        let name_w = (row_w - 78.0).max(76.0);
 
                         for filtered_pos in row_range {
-                            let entry = &self.bank_entries[self.bank_filtered[filtered_pos]];
+                            let entry = self.bank_entries[self.bank_filtered[filtered_pos]].clone();
                             let selected = self
                                 .bank_selected_path
                                 .as_ref()
                                 .is_some_and(|p| p == &entry.path);
                             let is_fav = self.prefs.is_favorite(&entry.path_key);
+
+                            // Lazily decode visible patch bytes for micro-glyph preview without transmitting MIDI
+                            let tg_opt = if let Some(cached) = self.patch_path_tg_cache.get(&entry.path) {
+                                *cached
+                            } else {
+                                let loaded = self.load_bank_entry(device, &entry).ok().map(|(_, tg)| tg);
+                                if let Some(tg) = loaded {
+                                    self.patch_glyph_cache
+                                        .entry(tg)
+                                        .or_insert_with(|| CsSynthSnapshot::from_tg_bytes(&tg));
+                                }
+                                self.patch_path_tg_cache.insert(entry.path.clone(), loaded);
+                                loaded
+                            };
 
                             ui.allocate_ui_with_layout(
                                 Vec2::new(row_w, row_h),
@@ -660,13 +703,17 @@ impl RefaceCsUi {
                                     let name_btn = ui
                                         .add_sized(
                                             Vec2::new(name_w, row_h - 2.0),
-                                            egui::Button::new(RichText::new(lbl).size(12.0).color(col))
+                                            egui::Button::new(RichText::new(lbl).size(11.5).color(col))
                                                 .frame(false)
                                                 .truncate(),
                                         )
                                         .on_hover_text(entry.path.display().to_string());
                                     if name_btn.clicked() {
                                         clicked_filtered = Some(filtered_pos);
+                                    }
+
+                                    if let Some(tg) = tg_opt {
+                                        render_cs_patch_micro_glyph(ui, &tg);
                                     }
                                 },
                             );
@@ -741,6 +788,17 @@ impl RefaceCsUi {
     ) {
         let catalog = cs_catalog();
         let st = ctx.device_state().clone();
+        let snap = CsSynthSnapshot::from_state(&st);
+
+        // Persistent upper graphic workspace (Osc Schematic + 2D Scope Pad | 18dB Bode + Spectrum | AEG/FEG + Scrubber)
+        let viz_out = render_cs_viz_workspace(
+            ui,
+            device,
+            ctx,
+            &mut self.viz_cfg,
+            ui.available_width(),
+        );
+        ui.add_space(5.0);
 
         let osc_type = st.param(RefaceCsParamId::OscType);
         let osc_meta = catalog.osc_type_labels.get(&osc_type.to_string());
@@ -767,27 +825,25 @@ impl RefaceCsUi {
                          osc_rect: &mut Rect,
                          lfo_rect: &mut Rect| {
             // 1. OSCILLATOR section
-            let r_osc = section_frame(Color32::from_rgb(24, 30, 38), Color32::from_rgb(72, 132, 195))
+            let r_osc = section_frame(Color32::from_rgb(24, 30, 38), COLOR_PRIMARY_BLUE)
                 .show(ui, |ui| {
                     ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new("OSCILLATOR")
-                                .strong()
-                                .size(12.0)
-                                .color(Color32::from_rgb(125, 195, 255)),
-                        );
-                        ui.add_space(4.0);
-
-                        let mut osc_val = osc_type;
-                        let osc_opts: &[(u8, &str)] = &[
-                            (0, "Multi-saw"),
-                            (1, "Pulse"),
-                            (2, "Oscillator Sync"),
-                            (3, "Ring Modulation"),
-                            (4, "Frequency Modulation"),
-                        ];
                         ui.horizontal(|ui| {
-                            ui.label("Type:");
+                            ui.label(
+                                RichText::new("OSCILLATOR")
+                                    .strong()
+                                    .size(11.5)
+                                    .color(COLOR_PRIMARY_BLUE),
+                            );
+                            ui.add_space(6.0);
+                            let mut osc_val = osc_type;
+                            let osc_opts: &[(u8, &str)] = &[
+                                (0, "Multi-saw"),
+                                (1, "Pulse"),
+                                (2, "Oscillator Sync"),
+                                (3, "Ring Modulation"),
+                                (4, "Frequency Modulation"),
+                            ];
                             if ctx.learnable_combo(
                                 ui,
                                 device,
@@ -796,16 +852,18 @@ impl RefaceCsUi {
                                 &mut osc_val,
                                 osc_opts,
                                 RefaceCsParamId::OscType.default_value(),
-                                155.0,
+                                145.0,
                             ) {
                                 ctx.push_cmd(RefaceCsCmd::SetParam {
                                     param: RefaceCsParamId::OscType,
                                     value: osc_val,
                                 });
                             }
+                            ui.add_space(4.0);
+                            render_cs_portamento_badge(ui, st.param(RefaceCsParamId::Portamento));
                         });
 
-                        ui.add_space(4.0);
+                        ui.add_space(3.0);
                         ui.horizontal(|ui| {
                             let mut tex = st.param(RefaceCsParamId::OscTexture);
                             let tex_txt = format!("{tex}");
@@ -818,8 +876,8 @@ impl RefaceCsUi {
                                 0..=127,
                                 RefaceCsParamId::OscTexture.default_value(),
                                 false,
-                                Color32::from_rgb(95, 185, 255),
-                                46.0,
+                                COLOR_PRIMARY_BLUE,
+                                38.0,
                                 &tex_txt,
                                 None,
                             ) {
@@ -840,8 +898,8 @@ impl RefaceCsUi {
                                 0..=127,
                                 RefaceCsParamId::OscMod.default_value(),
                                 false,
-                                Color32::from_rgb(95, 185, 255),
-                                46.0,
+                                COLOR_SECONDARY_AMBER,
+                                38.0,
                                 &m_txt,
                                 None,
                             ) {
@@ -867,7 +925,7 @@ impl RefaceCsUi {
                                 RefaceCsParamId::Portamento.default_value(),
                                 false,
                                 Color32::from_rgb(130, 210, 175),
-                                46.0,
+                                38.0,
                                 &porta_txt,
                                 None,
                             ) {
@@ -889,7 +947,7 @@ impl RefaceCsUi {
                                 RefaceCsParamId::Volume.default_value(),
                                 false,
                                 Color32::from_rgb(180, 195, 215),
-                                46.0,
+                                38.0,
                                 &vol_txt,
                                 None,
                             ) {
@@ -907,24 +965,21 @@ impl RefaceCsUi {
             let r_lfo = section_frame(Color32::from_rgb(26, 26, 36), Color32::from_rgb(145, 110, 215))
                 .show(ui, |ui| {
                     ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new("LFO")
-                                .strong()
-                                .size(12.0)
-                                .color(Color32::from_rgb(185, 155, 255)),
-                        );
-                        ui.add_space(4.0);
-
-                        let mut assign = st.param(RefaceCsParamId::LfoAssign);
-                        let assign_opts: &[(u8, &str)] = &[
-                            (0, "Off"),
-                            (1, "Amp"),
-                            (2, "Filter"),
-                            (3, "Pitch"),
-                            (4, "Oscillator"),
-                        ];
                         ui.horizontal(|ui| {
-                            ui.label("Assign:");
+                            ui.label(
+                                RichText::new("LFO")
+                                    .strong()
+                                    .size(11.5)
+                                    .color(Color32::from_rgb(185, 155, 255)),
+                            );
+                            let mut assign = st.param(RefaceCsParamId::LfoAssign);
+                            let assign_opts: &[(u8, &str)] = &[
+                                (0, "Off"),
+                                (1, "Amp"),
+                                (2, "Filter"),
+                                (3, "Pitch"),
+                                (4, "Oscillator"),
+                            ];
                             if ctx.learnable_combo(
                                 ui,
                                 device,
@@ -933,24 +988,23 @@ impl RefaceCsUi {
                                 &mut assign,
                                 assign_opts,
                                 RefaceCsParamId::LfoAssign.default_value(),
-                                115.0,
+                                102.0,
                             ) {
                                 ctx.push_cmd(RefaceCsCmd::SetParam {
                                     param: RefaceCsParamId::LfoAssign,
                                     value: assign,
                                 });
                             }
+                            if assign == 4 {
+                                ui.label(
+                                    RichText::new(format!("({lfo_osc_hint})"))
+                                        .size(9.0)
+                                        .color(Color32::from_rgb(185, 165, 240)),
+                                );
+                            }
                         });
-                        if assign == 4 {
-                            ui.label(
-                                RichText::new(format!("OSC target: {lfo_osc_hint}"))
-                                    .size(10.0)
-                                    .color(Color32::from_rgb(185, 165, 240)),
-                            );
-                        } else {
-                            ui.add_space(4.0);
-                        }
 
+                        ui.add_space(3.0);
                         ui.horizontal(|ui| {
                             let mut speed = st.param(RefaceCsParamId::LfoSpeed);
                             let spd_txt = format!("{speed}");
@@ -963,8 +1017,8 @@ impl RefaceCsUi {
                                 0..=127,
                                 RefaceCsParamId::LfoSpeed.default_value(),
                                 false,
-                                Color32::from_rgb(175, 135, 255),
-                                46.0,
+                                COLOR_SECONDARY_AMBER,
+                                38.0,
                                 &spd_txt,
                                 None,
                             ) {
@@ -985,8 +1039,8 @@ impl RefaceCsUi {
                                 0..=127,
                                 RefaceCsParamId::LfoDepth.default_value(),
                                 false,
-                                Color32::from_rgb(175, 135, 255),
-                                46.0,
+                                COLOR_SECONDARY_AMBER,
+                                38.0,
                                 &dep_txt,
                                 None,
                             ) {
@@ -995,6 +1049,11 @@ impl RefaceCsUi {
                                     value: depth,
                                 });
                             }
+
+                            ui.vertical(|ui| {
+                                ui.add_space(18.0);
+                                render_cs_lfo_preview(ui, &snap, 130.0);
+                            });
                         });
                     });
                 });
@@ -1007,27 +1066,28 @@ impl RefaceCsUi {
             ui.vertical(|ui| draw_row1(ui, ctx, &mut osc_rect, &mut lfo_rect));
         }
 
-        ui.add_space(6.0);
+        ui.add_space(5.0);
 
-        // Row 2: FILTER + ENVELOPE GENERATOR (with live ADSR/Balance vector plot) + EFFECT
+        // Row 2: FILTER (18dB LPF) & EG + EFFECT (with polymorphic Effect mini-plot)
         let draw_row2 = |ui: &mut egui::Ui,
                          ctx: &mut HostUiContext<'_, RefaceCs>,
                          filter_eg_rect: &mut Rect,
                          effect_rect: &mut Rect,
                          cutoff_knob_rect: &mut Rect| {
-            // 3. FILTER & EG section
+            // 3. FILTER & EG section (single clean row of 7 knobs; interactive Bode & AEG/FEG sit above)
             let r_flt = section_frame(Color32::from_rgb(24, 30, 28), Color32::from_rgb(75, 180, 140))
                 .show(ui, |ui| {
                     ui.vertical(|ui| {
                         ui.label(
-                            RichText::new("FILTER (24dB LPF) & ENVELOPE GENERATOR")
+                            RichText::new("FILTER (18dB LPF) & ENVELOPE GENERATOR")
                                 .strong()
-                                .size(12.0)
+                                .size(11.5)
                                 .color(Color32::from_rgb(105, 225, 175)),
                         );
-                        ui.add_space(4.0);
+                        ui.add_space(3.0);
 
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
                             let mut cutoff = st.param(RefaceCsParamId::Cutoff);
                             let cut_txt = format!("{cutoff}");
                             let cut_scope = ui.scope(|ui| {
@@ -1040,8 +1100,8 @@ impl RefaceCsUi {
                                     0..=127,
                                     RefaceCsParamId::Cutoff.default_value(),
                                     false,
-                                    Color32::from_rgb(80, 220, 160),
-                                    48.0,
+                                    COLOR_PRIMARY_BLUE,
+                                    38.0,
                                     &cut_txt,
                                     None,
                                 ) {
@@ -1064,8 +1124,8 @@ impl RefaceCsUi {
                                 0..=127,
                                 RefaceCsParamId::Resonance.default_value(),
                                 false,
-                                Color32::from_rgb(245, 165, 75),
-                                48.0,
+                                COLOR_SECONDARY_AMBER,
+                                38.0,
                                 &res_txt,
                                 None,
                             ) {
@@ -1077,23 +1137,23 @@ impl RefaceCsUi {
 
                             let mut bal = st.param(RefaceCsParamId::EgBalance);
                             let bal_txt = if bal < 20 {
-                                format!("AEG ({bal})")
+                                format!("AEG {bal}")
                             } else if bal > 107 {
-                                format!("FEG ({bal})")
+                                format!("FEG {bal}")
                             } else {
-                                format!("Mix ({bal})")
+                                format!("Mix {bal}")
                             };
                             if ctx.learnable_knob(
                                 ui,
                                 device,
                                 RefaceCsParamId::EgBalance,
-                                "AEG / FEG",
+                                "AEG/FEG",
                                 &mut bal,
                                 0..=127,
                                 RefaceCsParamId::EgBalance.default_value(),
                                 true,
-                                Color32::from_rgb(120, 200, 255),
-                                48.0,
+                                COLOR_PRIMARY_BLUE,
+                                38.0,
                                 &bal_txt,
                                 None,
                             ) {
@@ -1103,19 +1163,6 @@ impl RefaceCsUi {
                                 });
                             }
 
-                            // Live vector ADSR + AEG/FEG balance plot
-                            draw_cs_adsr_plot(
-                                ui,
-                                st.param(RefaceCsParamId::EgAttack),
-                                st.param(RefaceCsParamId::EgDecay),
-                                st.param(RefaceCsParamId::EgSustain),
-                                st.param(RefaceCsParamId::EgRelease),
-                                st.param(RefaceCsParamId::EgBalance),
-                            );
-                        });
-
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
                             for (param, lbl) in [
                                 (RefaceCsParamId::EgAttack, "Attack"),
                                 (RefaceCsParamId::EgDecay, "Decay"),
@@ -1134,7 +1181,7 @@ impl RefaceCsUi {
                                     param.default_value(),
                                     false,
                                     Color32::from_rgb(90, 210, 160),
-                                    44.0,
+                                    38.0,
                                     &v_txt,
                                     None,
                                 ) {
@@ -1146,28 +1193,25 @@ impl RefaceCsUi {
                 });
             *filter_eg_rect = r_flt.response.rect;
 
-            // 4. EFFECT section
+            // 4. EFFECT section + Polymorphic Effect Mini-Plot
             let r_fx = section_frame(Color32::from_rgb(32, 26, 24), Color32::from_rgb(225, 130, 75))
                 .show(ui, |ui| {
                     ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new("EFFECT")
-                                .strong()
-                                .size(12.0)
-                                .color(Color32::from_rgb(255, 175, 115)),
-                        );
-                        ui.add_space(4.0);
-
-                        let mut fx_val = fx_type;
-                        let fx_opts: &[(u8, &str)] = &[
-                            (0, "Distortion"),
-                            (1, "Chorus / Flanger"),
-                            (2, "Phaser"),
-                            (3, "Delay"),
-                            (4, "Off (Thru)"),
-                        ];
                         ui.horizontal(|ui| {
-                            ui.label("Type:");
+                            ui.label(
+                                RichText::new("EFFECT")
+                                    .strong()
+                                    .size(11.5)
+                                    .color(Color32::from_rgb(255, 175, 115)),
+                            );
+                            let mut fx_val = fx_type;
+                            let fx_opts: &[(u8, &str)] = &[
+                                (0, "Distortion"),
+                                (1, "Chorus / Flanger"),
+                                (2, "Phaser"),
+                                (3, "Delay"),
+                                (4, "Off (Thru)"),
+                            ];
                             if ctx.learnable_combo(
                                 ui,
                                 device,
@@ -1176,7 +1220,7 @@ impl RefaceCsUi {
                                 &mut fx_val,
                                 fx_opts,
                                 RefaceCsParamId::EffectType.default_value(),
-                                130.0,
+                                122.0,
                             ) {
                                 ctx.push_cmd(RefaceCsCmd::SetParam {
                                     param: RefaceCsParamId::EffectType,
@@ -1185,8 +1229,9 @@ impl RefaceCsUi {
                             }
                         });
 
-                        ui.add_space(4.0);
+                        ui.add_space(3.0);
                         ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
                             let mut dep = st.param(RefaceCsParamId::EffectDepth);
                             let dep_txt = format!("{dep}");
                             if ctx.learnable_knob(
@@ -1198,8 +1243,8 @@ impl RefaceCsUi {
                                 0..=127,
                                 RefaceCsParamId::EffectDepth.default_value(),
                                 false,
-                                Color32::from_rgb(245, 155, 90),
-                                46.0,
+                                COLOR_SECONDARY_AMBER,
+                                38.0,
                                 &dep_txt,
                                 None,
                             ) {
@@ -1220,8 +1265,8 @@ impl RefaceCsUi {
                                 0..=127,
                                 RefaceCsParamId::EffectRate.default_value(),
                                 false,
-                                Color32::from_rgb(245, 155, 90),
-                                46.0,
+                                COLOR_SECONDARY_AMBER,
+                                38.0,
                                 &rate_txt,
                                 None,
                             ) {
@@ -1230,24 +1275,25 @@ impl RefaceCsUi {
                                     value: rate,
                                 });
                             }
-                        });
 
-                        // Tempo reference when Delay is selected
-                        if fx_type == 3 {
-                            ui.add_space(4.0);
-                            let q_ms = subdivision_ms(ctx.host_bpm, NoteSubdivision::Quarter);
-                            let e_ms = subdivision_ms(ctx.host_bpm, NoteSubdivision::Eighth);
-                            let ed_ms = subdivision_ms(ctx.host_bpm, NoteSubdivision::DottedEighth);
-                            ui.label(
-                                RichText::new(format!(
-                                    "@{:.0} BPM: 1/4={:.0}ms  1/8D={:.0}ms  1/8={:.0}ms",
-                                    ctx.host_bpm, q_ms, ed_ms, e_ms
-                                ))
-                                .monospace()
-                                .size(9.5)
-                                .color(Color32::from_rgb(245, 200, 150)),
-                            );
-                        }
+                            ui.vertical(|ui| {
+                                ui.add_space(12.0);
+                                render_cs_effect_mini_plot(ui, &snap, ctx.host_bpm, 114.0);
+                                if fx_type == 3 {
+                                    let q_ms = subdivision_ms(ctx.host_bpm, NoteSubdivision::Quarter);
+                                    let e_ms = subdivision_ms(ctx.host_bpm, NoteSubdivision::Eighth);
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "@{:.0}BPM 1/4:{:.0} 1/8:{:.0}ms",
+                                            ctx.host_bpm, q_ms, e_ms
+                                        ))
+                                        .monospace()
+                                        .size(8.5)
+                                        .color(Color32::from_rgb(245, 200, 150)),
+                                    );
+                                }
+                            });
+                        });
                     });
                 });
             *effect_rect = r_fx.response.rect;
@@ -1277,13 +1323,19 @@ impl RefaceCsUi {
 
         #[cfg(test)]
         {
+            self.last_layout_rects.viz_workspace = viz_out.workspace_rect;
+            self.last_layout_rects.osc_pad = viz_out.osc_pad_rect;
+            self.last_layout_rects.bode = viz_out.bode_rect;
+            self.last_layout_rects.env_plot = viz_out.env_plot_rect;
+            self.last_layout_rects.env_ruler = viz_out.env_ruler_rect;
+            self.last_layout_rects.env_handles = viz_out.env_handles;
             self.last_layout_rects.osc = osc_rect;
             self.last_layout_rects.lfo = lfo_rect;
             self.last_layout_rects.filter_eg = filter_eg_rect;
             self.last_layout_rects.effect = effect_rect;
             self.last_layout_rects.cutoff_knob = cutoff_knob_rect;
         }
-        let _ = (osc_rect, lfo_rect, filter_eg_rect, effect_rect, cutoff_knob_rect);
+        let _ = (viz_out, osc_rect, lfo_rect, filter_eg_rect, effect_rect, cutoff_knob_rect);
     }
 }
 
@@ -1376,120 +1428,10 @@ fn section_frame(fill: Color32, border: Color32) -> Frame {
         .inner_margin(Margin::symmetric(10, 8))
 }
 
-fn draw_cs_adsr_plot(
-    ui: &mut egui::Ui,
-    attack: u8,
-    decay: u8,
-    sustain: u8,
-    release: u8,
-    balance: u8,
-) {
-    let size = Vec2::new(190.0, 96.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
-    let painter = ui.painter_at(rect);
-
-    painter.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(13, 16, 20));
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(4),
-        Stroke::new(1.0, Color32::from_rgb(52, 74, 68)),
-        egui::StrokeKind::Inside,
-    );
-
-    let pad_x = 10.0;
-    let pad_top = 16.0;
-    let pad_bot = 16.0;
-    let inner = Rect::from_min_max(
-        Pos2::new(rect.left() + pad_x, rect.top() + pad_top),
-        Pos2::new(rect.right() - pad_x, rect.bottom() - pad_bot),
-    );
-    let w = inner.width();
-    let h = inner.height();
-
-    // Subtle grid
-    for i in 1..4 {
-        let y = inner.top() + h * (i as f32 / 4.0);
-        painter.line_segment(
-            [Pos2::new(inner.left(), y), Pos2::new(inner.right(), y)],
-            Stroke::new(0.6, Color32::from_gray(35)),
-        );
-    }
-
-    let a_w = (0.04 + (f32::from(attack) / 127.0) * 0.24) * w;
-    let d_w = (0.05 + (f32::from(decay) / 127.0) * 0.24) * w;
-    let s_w = 0.20 * w;
-    let r_w = (0.05 + (f32::from(release) / 127.0) * 0.23) * w;
-    let s_lvl = f32::from(sustain) / 127.0;
-
-    // AEG depth vs FEG depth from EG Balance (0=AEG max, 64=both equal, 127=FEG max)
-    let bal_norm = f32::from(balance) / 127.0;
-    let aeg_depth = (1.0 - (bal_norm - 0.5).max(0.0) * 2.0).clamp(0.12, 1.0);
-    let feg_depth = (bal_norm * 2.0).clamp(0.0, 1.0);
-
-    let build_pts = |scale: f32| -> Vec<Pos2> {
-        let x0 = inner.left();
-        let x1 = x0 + a_w;
-        let x2 = x1 + d_w;
-        let x3 = x2 + s_w;
-        let x4 = (x3 + r_w).min(inner.right());
-        let y_base = inner.bottom();
-        let y_peak = y_base - h * scale;
-        let y_sus = y_base - h * s_lvl * scale;
-        vec![
-            Pos2::new(x0, y_base),
-            Pos2::new(x1, y_peak),
-            Pos2::new(x2, y_sus),
-            Pos2::new(x3, y_sus),
-            Pos2::new(x4, y_base),
-        ]
-    };
-
-    // Draw AEG envelope (emerald)
-    let aeg_pts = build_pts(aeg_depth);
-    painter.add(Shape::line(
-        aeg_pts,
-        Stroke::new(2.0, Color32::from_rgb(85, 220, 165)),
-    ));
-
-    // Draw FEG envelope (amber-cyan) when FEG > 0
-    if feg_depth > 0.02 {
-        let feg_pts = build_pts(feg_depth);
-        painter.add(Shape::line(
-            feg_pts,
-            Stroke::new(1.8, Color32::from_rgb(245, 190, 80)),
-        ));
-    }
-
-    painter.text(
-        Pos2::new(rect.left() + 6.0, rect.top() + 3.0),
-        egui::Align2::LEFT_TOP,
-        format!("AEG {:3.0}%", aeg_depth * 100.0),
-        egui::FontId::monospace(9.0),
-        Color32::from_rgb(85, 220, 165),
-    );
-    painter.text(
-        Pos2::new(rect.right() - 6.0, rect.top() + 3.0),
-        egui::Align2::RIGHT_TOP,
-        format!("FEG {:3.0}%", feg_depth * 100.0),
-        egui::FontId::monospace(9.0),
-        Color32::from_rgb(245, 190, 80),
-    );
-    painter.text(
-        Pos2::new(rect.center().x, rect.bottom() - 2.0),
-        egui::Align2::CENTER_BOTTOM,
-        format!("A:{attack} D:{decay} S:{sustain} R:{release}"),
-        egui::FontId::monospace(9.0),
-        Color32::from_gray(180),
-    );
-
-    resp.on_hover_text(
-        "Live Reface CS ADSR envelope showing AEG (green) and FEG (amber) depth balance",
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Pos2;
     use midi_host_core::{HostPersistedState, MidiLearnEngine};
 
     #[test]
@@ -1663,6 +1605,292 @@ mod tests {
             out.textures_delta.clear();
             assert!(ui_state.last_layout_rects.osc.width() >= 160.0);
             assert!(ui_state.last_layout_rects.filter_eg.width() >= 160.0);
+            assert!(ui_state.last_layout_rects.viz_workspace.width() >= 200.0);
         }
+    }
+
+    #[test]
+    fn reface_cs_viz_workspace_handles_2d_pads_envelope_scrubber_and_patch_glyphs() {
+        let dev = RefaceCs::new();
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "soundeasel_cs_viz_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp_dir);
+        fs::create_dir_all(&tmp_dir).unwrap();
+
+        let mut sample_st = RefaceCsState::default();
+        sample_st.set_param(RefaceCsParamId::OscType, 4); // FM
+        sample_st.set_param(RefaceCsParamId::Cutoff, 72);
+        sample_st.set_param(RefaceCsParamId::Resonance, 96);
+        let sample_syx = export_device_sync_syx(&dev, &sample_st, false);
+        fs::write(tmp_dir.join("CS-00000007-FM_Bell.syx"), &sample_syx).unwrap();
+
+        let mut ui_state = RefaceCsUi {
+            bank_dir: tmp_dir.clone(),
+            bank_initialized: true,
+            prefs_path: PathBuf::new(),
+            ..Default::default()
+        };
+        ui_state.refresh_bank();
+
+        let mut st = RefaceCsState::default();
+        st.set_param(RefaceCsParamId::OscTexture, 40);
+        st.set_param(RefaceCsParamId::OscMod, 40);
+        st.set_param(RefaceCsParamId::Cutoff, 90);
+        st.set_param(RefaceCsParamId::Resonance, 40);
+        st.set_param(RefaceCsParamId::EgAttack, 45);
+        st.set_param(RefaceCsParamId::EgDecay, 55);
+        st.set_param(RefaceCsParamId::EgSustain, 70);
+        st.set_param(RefaceCsParamId::EgRelease, 50);
+
+        let mut persisted = HostPersistedState::for_device(&dev, st);
+        let mut learn = MidiLearnEngine::default();
+        let mut status = String::new();
+        let egui_ctx = egui::Context::default();
+        let vp = Vec2::new(1220.0, 780.0);
+
+        // Prime layout & verify micro-glyph cache populated without emitting any MIDI commands
+        let mut init_cmds = Vec::new();
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    init_cmds.extend(hctx.pending_cmds);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(init_cmds.is_empty(), "rendering micro-glyphs must not transmit MIDI");
+        assert!(
+            ui_state.patch_glyph_cache.contains_key(&sample_st.tg_bytes),
+            "micro-glyph cache must be keyed by 22-byte tg_bytes"
+        );
+
+        let r = ui_state.last_layout_rects;
+        assert!(!r.viz_workspace.shrink(1.0).intersects(r.osc.shrink(1.0)));
+
+        // 1. 2D drag on Oscillator Texture × Mod pad
+        let pad_p0 = r.osc_pad.center();
+        let pad_p1 = Pos2::new(r.osc_pad.right() - 12.0, r.osc_pad.top() + 14.0);
+        let mut pad_cmds = Vec::new();
+        for (t, events) in [
+            (
+                0.10,
+                vec![
+                    egui::Event::PointerMoved(pad_p0),
+                    egui::Event::PointerButton {
+                        pos: pad_p0,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            ),
+            (0.15, vec![egui::Event::PointerMoved(pad_p1)]),
+            (
+                0.20,
+                vec![egui::Event::PointerButton {
+                    pos: pad_p1,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    pad_cmds.extend(hctx.pending_cmds);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(pad_cmds.iter().any(|c| matches!(
+            c,
+            RefaceCsCmd::SetParam {
+                param: RefaceCsParamId::OscTexture,
+                ..
+            }
+        )));
+        assert!(pad_cmds.iter().any(|c| matches!(
+            c,
+            RefaceCsCmd::SetParam {
+                param: RefaceCsParamId::OscMod,
+                ..
+            }
+        )));
+
+        // 2. 2D drag on Filter Bode canvas -> emits Cutoff & Resonance
+        let bode_p0 = r.bode.center();
+        let bode_p1 = Pos2::new(r.bode.left() + 60.0, r.bode.top() + 16.0);
+        let mut bode_cmds = Vec::new();
+        for (t, events) in [
+            (
+                0.30,
+                vec![
+                    egui::Event::PointerMoved(bode_p0),
+                    egui::Event::PointerButton {
+                        pos: bode_p0,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            ),
+            (0.35, vec![egui::Event::PointerMoved(bode_p1)]),
+            (
+                0.40,
+                vec![egui::Event::PointerButton {
+                    pos: bode_p1,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    bode_cmds.extend(hctx.pending_cmds);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(bode_cmds.iter().any(|c| matches!(
+            c,
+            RefaceCsCmd::SetParam {
+                param: RefaceCsParamId::Cutoff,
+                ..
+            }
+        )));
+        assert!(bode_cmds.iter().any(|c| matches!(
+            c,
+            RefaceCsCmd::SetParam {
+                param: RefaceCsParamId::Resonance,
+                ..
+            }
+        )));
+
+        // 3. Drag Attack handle on AEG/FEG plot -> emits EgAttack
+        let atk_p0 = r.env_handles[0].center();
+        let atk_p1 = Pos2::new(atk_p0.x + 35.0, atk_p0.y);
+        let mut env_cmds = Vec::new();
+        for (t, events) in [
+            (
+                0.50,
+                vec![
+                    egui::Event::PointerMoved(atk_p0),
+                    egui::Event::PointerButton {
+                        pos: atk_p0,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            ),
+            (0.55, vec![egui::Event::PointerMoved(atk_p1)]),
+            (
+                0.60,
+                vec![egui::Event::PointerButton {
+                    pos: atk_p1,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    env_cmds.extend(hctx.pending_cmds);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(env_cmds.iter().any(|c| matches!(
+            c,
+            RefaceCsCmd::SetParam {
+                param: RefaceCsParamId::EgAttack,
+                ..
+            }
+        )));
+
+        // 4. Click top envelope ruler -> updates scrubber_time_s
+        let old_scrub = ui_state.viz_cfg.scrubber_time_s;
+        let scrub_pos = Pos2::new(
+            r.env_plot.left() + r.env_plot.width() * 0.78,
+            r.env_ruler.center().y,
+        );
+        for (t, events) in [
+            (
+                0.70,
+                vec![
+                    egui::Event::PointerMoved(scrub_pos),
+                    egui::Event::PointerButton {
+                        pos: scrub_pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            ),
+            (
+                0.75,
+                vec![egui::Event::PointerButton {
+                    pos: scrub_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(
+            (ui_state.viz_cfg.scrubber_time_s - old_scrub).abs() > 0.1,
+            "clicking envelope ruler must update scrubber_time_s (was {old_scrub}, now {})",
+            ui_state.viz_cfg.scrubber_time_s
+        );
+
+        let _ = fs::remove_dir_all(&tmp_dir);
     }
 }

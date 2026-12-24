@@ -1,6 +1,6 @@
 //! Harmonic / Inharmonic Ratio & Chowning Sideband Ruler widget for the Yamaha Reface DX.
 
-use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
+use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use midi_host_ui::HostUiContext;
 
 use crate::data::dx_algorithms;
@@ -14,6 +14,7 @@ use crate::dx_viz::{
 use crate::ui::dx_algo_graph::{
     color_with_alpha, COLOR_CARRIER, COLOR_FEEDBACK, COLOR_MODULATOR, COLOR_MUTED,
 };
+use crate::viz_common::{draw_harmonic_grid, draw_spectral_stem, format_hz_short};
 
 /// Selectable reference fundamental pitch `f0` for the Ratio & Sideband Ruler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,30 +113,6 @@ impl Default for SidebandRulerOutput {
             hovered_op: None,
         }
     }
-}
-
-fn format_hz_short(hz: f32) -> String {
-    if hz < 10.0 {
-        format!("{hz:.1} Hz")
-    } else if hz < 1000.0 {
-        format!("{hz:.0} Hz")
-    } else {
-        format!("{:.1} kHz", hz / 1000.0)
-    }
-}
-
-fn draw_hollow_diamond(painter: &egui::Painter, center: Pos2, radius: f32, stroke: Stroke) {
-    let pts = vec![
-        Pos2::new(center.x, center.y - radius),
-        Pos2::new(center.x + radius, center.y),
-        Pos2::new(center.x, center.y + radius),
-        Pos2::new(center.x - radius, center.y),
-    ];
-    painter.add(Shape::convex_polygon(
-        pts,
-        Color32::from_rgb(13, 16, 21),
-        stroke,
-    ));
 }
 
 /// Renders the full-width **Harmonic / Inharmonic Ratio & Chowning Sideband Ruler** strip.
@@ -640,46 +617,15 @@ pub fn render_sideband_ruler(
                 );
 
                 // Integer harmonic ticks 1..=16 + subharmonic 0.5 + octaves up to 32
-                let mut ticks: Vec<(f32, bool)> = vec![(0.5, true)];
-                for k in 1u32..=16u32 {
-                    let is_oct = k.is_power_of_two();
-                    ticks.push((k as f32, is_oct));
-                }
-                ticks.push((32.0, true));
-
-                let mut last_lbl_x = f32::NEG_INFINITY;
-                for (r, is_oct) in ticks {
-                    if r < r_min * 0.99 || r > r_max * 1.01 {
-                        continue;
-                    }
-                    let tx = ratio_to_x(r);
-                    let stroke = if is_oct {
-                        Stroke::new(0.9, Color32::from_rgba_unmultiplied(140, 165, 195, 58))
-                    } else {
-                        Stroke::new(0.6, Color32::from_rgba_unmultiplied(110, 130, 155, 24))
-                    };
-                    painter.line_segment(
-                        [Pos2::new(tx, stem_band.top()), Pos2::new(tx, stem_band.bottom())],
-                        stroke,
-                    );
-                    if is_oct && (tx - last_lbl_x >= 32.0) {
-                        last_lbl_x = tx;
-                        let lbl = if cfg.show_hz_axis {
-                            format_hz_short(r * ref_f0_hz)
-                        } else if r < 1.0 {
-                            "0.5×".to_string()
-                        } else {
-                            format!("{}×", r.round() as u32)
-                        };
-                        painter.text(
-                            Pos2::new(tx, axis_y),
-                            egui::Align2::CENTER_CENTER,
-                            lbl,
-                            egui::FontId::monospace(8.5),
-                            Color32::from_gray(155),
-                        );
-                    }
-                }
+                draw_harmonic_grid(
+                    &painter,
+                    stem_band,
+                    axis_y,
+                    ref_f0_hz,
+                    r_min * ref_f0_hz,
+                    r_max * ref_f0_hz,
+                    cfg.show_hz_axis,
+                );
                 // Baseline at bottom of stem band
                 painter.line_segment(
                     [
@@ -754,12 +700,16 @@ pub fn render_sideband_ruler(
                         color_with_alpha(base_col, alpha)
                     };
 
-                    painter.line_segment([Pos2::new(sx, stem_band.bottom()), tip], Stroke::new(width, col));
-                    if s.folded {
-                        draw_hollow_diamond(&painter, tip, if is_stem_hovered { 4.2 } else { 3.3 }, Stroke::new(1.3, col));
-                    } else {
-                        painter.circle_filled(tip, if is_stem_hovered { 3.2 } else { 2.3 }, col);
-                    }
+                    draw_spectral_stem(
+                        &painter,
+                        sx,
+                        stem_band.bottom(),
+                        tip.y,
+                        width,
+                        col,
+                        s.folded,
+                        if is_stem_hovered { 3.2 } else { 2.3 },
+                    );
                 }
 
                 // Render concise stem tooltip overlay when hovering near a sideband stem

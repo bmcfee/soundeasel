@@ -8,15 +8,11 @@ use midi_host_ui::HostUiContext;
 use crate::data::{dx_algorithms, DxAlgorithm};
 use crate::dx::{RefaceDx, RefaceDxCmd, RefaceDxParamId};
 use crate::dx_viz::{format_op_freq_compact, sample_feedback_cycle};
-
-/// Colorblind-safe Carrier role color (`#3F90DA`).
-pub const COLOR_CARRIER: Color32 = Color32::from_rgb(0x3F, 0x90, 0xDA);
-/// Colorblind-safe Modulator role color (`#FFA90E`).
-pub const COLOR_MODULATOR: Color32 = Color32::from_rgb(0xFF, 0xA9, 0x0E);
-/// Muted color for disabled (`OP OFF`) or zero-level operators (`#94A4A2`).
-pub const COLOR_MUTED: Color32 = Color32::from_rgb(0x94, 0xA4, 0xA2);
-/// Vermilion feedback indicator / self-loop color (`#BD1F01`).
-pub const COLOR_FEEDBACK: Color32 = Color32::from_rgb(0xBD, 0x1F, 0x01);
+pub use crate::viz_common::{
+    color_with_alpha, COLOR_ALERT_VERMILION as COLOR_FEEDBACK, COLOR_MUTED_SLATE as COLOR_MUTED,
+    COLOR_PRIMARY_BLUE as COLOR_CARRIER, COLOR_SECONDARY_AMBER as COLOR_MODULATOR,
+};
+use crate::viz_common::draw_arrowhead;
 
 /// Layout & hover results returned from [`render_annotated_algorithm_graph`].
 #[derive(Clone, Copy, Debug)]
@@ -38,12 +34,6 @@ impl Default for AlgoGraphOutput {
     }
 }
 
-#[inline]
-pub fn color_with_alpha(c: Color32, alpha: f32) -> Color32 {
-    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
-}
-
 /// Computes the point on `rect`'s perimeter intersected by a ray from `rect.center()`
 /// in direction `dir`.
 fn rect_edge_point(rect: Rect, dir: Vec2) -> Pos2 {
@@ -62,18 +52,6 @@ fn rect_edge_point(rect: Rect, dir: Vec2) -> Pos2 {
     };
     let t = tx.min(ty);
     c + dir * t
-}
-
-fn draw_arrowhead(painter: &egui::Painter, tip: Pos2, dir: Vec2, size: f32, color: Color32) {
-    let perp = Vec2::new(-dir.y, dir.x);
-    let base = tip - dir * size;
-    let left = base + perp * (size * 0.52);
-    let right = base - perp * (size * 0.52);
-    painter.add(Shape::convex_polygon(
-        vec![tip, left, right],
-        color,
-        Stroke::NONE,
-    ));
 }
 
 /// Renders the Annotated Interactive Algorithm Graph card with its compact 12-algorithm

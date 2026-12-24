@@ -11,6 +11,7 @@ use crate::dx_viz::{
     segment_seconds_to_rate, time_to_axis_x, OpEnvTrajectory,
 };
 use crate::ui::dx_algo_graph::{color_with_alpha, COLOR_CARRIER, COLOR_MODULATOR, COLOR_MUTED};
+use crate::viz_common::{draw_dashed_polyline, draw_scrubber_cursor};
 
 /// Persistent UI configuration for the Overlaid 4-Op Envelope Plot.
 #[derive(Clone, Debug)]
@@ -55,46 +56,6 @@ impl Default for EnvPlotOutput {
             handle_rects: [Rect::NOTHING; 4],
             hovered_op: None,
         }
-    }
-}
-
-/// Renders a dashed (or dotted) polyline with uniform segment spacing along the curve.
-fn draw_dashed_polyline(
-    painter: &egui::Painter,
-    pts: &[Pos2],
-    stroke: Stroke,
-    dash_len: f32,
-    gap_len: f32,
-) {
-    if pts.len() < 2 || dash_len <= 0.1 {
-        return;
-    }
-    let period = dash_len + gap_len.max(0.1);
-    let mut dist = 0.0f32;
-    for win in pts.windows(2) {
-        let a = win[0];
-        let b = win[1];
-        let seg = b - a;
-        let seg_len = seg.length();
-        if seg_len < 1e-4 {
-            continue;
-        }
-        let dir = seg / seg_len;
-        let mut cursor = 0.0f32;
-        while cursor < seg_len {
-            let phase = (dist + cursor) % period;
-            if phase < dash_len {
-                let run = (dash_len - phase).min(seg_len - cursor);
-                let p0 = a + dir * cursor;
-                let p1 = a + dir * (cursor + run);
-                painter.line_segment([p0, p1], stroke);
-                cursor += run;
-            } else {
-                let skip = (period - phase).min(seg_len - cursor);
-                cursor += skip;
-            }
-        }
-        dist += seg_len;
     }
 }
 
@@ -676,23 +637,8 @@ pub fn render_overlaid_envelope_plot(
                 let scrub_x = time_to_x(scrub_t);
                 let evals = evaluate_dx_envelopes_at(&st, cfg.note_hold_s, scrub_t);
 
-                // Vertical cursor line
-                painter.line_segment(
-                    [Pos2::new(scrub_x, ruler_rect.bottom()), Pos2::new(scrub_x, plot.bottom())],
-                    Stroke::new(1.5, Color32::from_rgba_unmultiplied(245, 250, 255, 210)),
-                );
-
-                // Scrubber thumb triangle in top ruler
-                let thumb = vec![
-                    Pos2::new(scrub_x, ruler_rect.bottom()),
-                    Pos2::new(scrub_x - 5.5, ruler_rect.bottom() - 8.5),
-                    Pos2::new(scrub_x + 5.5, ruler_rect.bottom() - 8.5),
-                ];
-                painter.add(Shape::convex_polygon(
-                    thumb,
-                    Color32::from_rgb(235, 245, 255),
-                    Stroke::new(1.0, Color32::from_rgb(35, 45, 60)),
-                ));
+                // Vertical cursor line + thumb triangle in top ruler
+                draw_scrubber_cursor(&painter, scrub_x, ruler_rect.bottom(), plot.bottom());
 
                 // Intersection dots for all 4 operators
                 for (op_idx, ev) in evals.iter().enumerate() {
