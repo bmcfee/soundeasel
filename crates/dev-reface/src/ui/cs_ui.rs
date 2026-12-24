@@ -20,7 +20,7 @@ use crate::ui::browser_util::{
     AsyncPathPicker, BrowserPrefs, FolderPickerModal, LibraryEntry,
 };
 use crate::ui::cs_viz_ui::{
-    render_cs_effect_mini_plot, render_cs_lfo_preview, render_cs_patch_micro_glyph,
+    render_cs_effect_mini_plot, render_cs_lfo_preview, render_cs_patch_micro_glyph_snapshot,
     render_cs_portamento_badge, render_cs_viz_workspace, CsVizConfig,
 };
 use crate::viz_common::{COLOR_PRIMARY_BLUE, COLOR_SECONDARY_AMBER};
@@ -641,6 +641,9 @@ impl RefaceCsUi {
 
                         let row_w = (inner_w - 16.0).max(140.0);
                         let name_w = (row_w - 78.0).max(76.0);
+                        const MAX_GLYPH_DECODES_PER_FRAME: usize = 12;
+                        let mut decoded_this_frame = 0usize;
+                        let mut has_deferred_glyphs = false;
 
                         for filtered_pos in row_range {
                             let entry = self.bank_entries[self.bank_filtered[filtered_pos]].clone();
@@ -650,18 +653,24 @@ impl RefaceCsUi {
                                 .is_some_and(|p| p == &entry.path);
                             let is_fav = self.prefs.is_favorite(&entry.path_key);
 
-                            // Lazily decode visible patch bytes for micro-glyph preview without transmitting MIDI
-                            let tg_opt = if let Some(cached) = self.patch_path_tg_cache.get(&entry.path) {
-                                *cached
-                            } else {
+                            // Lazily decode visible patch bytes (bounded per frame) for micro-glyph
+                            // preview without transmitting any MIDI.
+                            let snap_opt = if let Some(cached) = self.patch_path_tg_cache.get(&entry.path) {
+                                cached.and_then(|tg| self.patch_glyph_cache.get(&tg).copied())
+                            } else if decoded_this_frame < MAX_GLYPH_DECODES_PER_FRAME {
+                                decoded_this_frame += 1;
                                 let loaded = self.load_bank_entry(device, &entry).ok().map(|(_, tg)| tg);
-                                if let Some(tg) = loaded {
-                                    self.patch_glyph_cache
+                                let snap = loaded.map(|tg| {
+                                    *self
+                                        .patch_glyph_cache
                                         .entry(tg)
-                                        .or_insert_with(|| CsSynthSnapshot::from_tg_bytes(&tg));
-                                }
+                                        .or_insert_with(|| CsSynthSnapshot::from_tg_bytes(&tg))
+                                });
                                 self.patch_path_tg_cache.insert(entry.path.clone(), loaded);
-                                loaded
+                                snap
+                            } else {
+                                has_deferred_glyphs = true;
+                                None
                             };
 
                             ui.allocate_ui_with_layout(
@@ -712,11 +721,15 @@ impl RefaceCsUi {
                                         clicked_filtered = Some(filtered_pos);
                                     }
 
-                                    if let Some(tg) = tg_opt {
-                                        render_cs_patch_micro_glyph(ui, &tg);
+                                    if let Some(snap) = snap_opt {
+                                        render_cs_patch_micro_glyph_snapshot(ui, &snap);
                                     }
                                 },
                             );
+                        }
+
+                        if has_deferred_glyphs {
+                            ui.ctx().request_repaint();
                         }
                     });
                 });

@@ -11,7 +11,7 @@ use std::f32::consts::TAU;
 use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
 use midi_host_ui::HostUiContext;
 
-use crate::cs::{RefaceCs, RefaceCsCmd, RefaceCsParamId, CS_TG_LEN};
+use crate::cs::{RefaceCs, RefaceCsCmd, RefaceCsParamId};
 use crate::cs_viz::{
     compute_cs_spectrum, cs_eg_param_to_seconds, cs_eg_seconds_to_param, cs_filter_gain_db,
     cutoff_param_to_hz, evaluate_cs_envelopes_at, feg_cutoff_excursion_hz, hz_to_cutoff_param,
@@ -267,6 +267,7 @@ fn render_cs_osc_workspace(
                     device,
                     &pad_resp,
                     &RefaceCsParamId::OscTexture,
+                    Some("X Axis: OSC Texture"),
                     |ui| {
                         ui.separator();
                         ui.label(RichText::new("Y Axis: OSC Mod").size(10.0).weak());
@@ -710,6 +711,7 @@ fn render_cs_bode_and_ruler(
                     device,
                     &resp,
                     &RefaceCsParamId::Cutoff,
+                    Some("X Axis: Filter Cutoff"),
                     |ui| {
                         ui.separator();
                         ui.label(RichText::new("Y Axis: Resonance").size(10.0).weak());
@@ -1655,10 +1657,9 @@ pub fn render_cs_effect_mini_plot(
     resp.on_hover_text("Polymorphic Reface CS Effect curve preview");
 }
 
-/// Renders a compact `48×20 px` visual micro-glyph for a saved Reface CS patch (`tg_bytes`)
+/// Renders a compact `48×20 px` visual micro-glyph from a cached [`CsSynthSnapshot`]
 /// inside the Patch Bank sidebar without sending anything to hardware.
-pub fn render_cs_patch_micro_glyph(ui: &mut egui::Ui, tg_bytes: &[u8; CS_TG_LEN]) {
-    let snap = CsSynthSnapshot::from_tg_bytes(tg_bytes);
+pub fn render_cs_patch_micro_glyph_snapshot(ui: &mut egui::Ui, snap: &CsSynthSnapshot) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(48.0, 20.0), Sense::hover());
     let painter = ui.painter_at(rect);
 

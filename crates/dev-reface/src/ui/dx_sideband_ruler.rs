@@ -527,8 +527,13 @@ pub fn render_sideband_ruler(
                     // Right-click MIDI Learn chrome for OpFreqCoarse + quick Ratio/Fixed toggle
                     let coarse_param = RefaceDxParamId::OpFreqCoarse(op);
                     let mut toggle_mode = false;
-                    let reset_coarse =
-                        ctx.attach_learn_context_menu(device, &resp, &coarse_param, |ui| {
+                    let menu_title = format!("OP {} Freq Coarse", op + 1);
+                    let reset_coarse = ctx.attach_learn_context_menu(
+                        device,
+                        &resp,
+                        &coarse_param,
+                        Some(&menu_title),
+                        |ui| {
                             ui.separator();
                             let lbl = if op_p.fixed_mode {
                                 format!("Switch OP {} to Ratio Mode", op + 1)

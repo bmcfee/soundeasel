@@ -484,6 +484,17 @@ pub fn render_overlaid_envelope_plot(
                     Color32::from_rgba_unmultiplied(245, 205, 110, 195),
                 );
 
+                // Helpful inline cue when Weighted mode hides a zero-level active operator on baseline
+                if cfg.weighted_scale && active_op_lvl == 0 {
+                    painter.text(
+                        Pos2::new(plot.left() + 6.0, plot.top() + 3.0),
+                        egui::Align2::LEFT_TOP,
+                        format!("OP {} Lv=0 — raise Level or switch to Norm", active_op + 1),
+                        egui::FontId::monospace(8.5),
+                        color_with_alpha(COLOR_MUTED, 0.85),
+                    );
+                }
+
                 // ---- Plot All 4 Operator Curves (non-active first, active on top) ----
                 let mut draw_order: Vec<u8> = (0u8..4u8).filter(|&op| op != active_op).collect();
                 draw_order.push(active_op);

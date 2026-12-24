@@ -262,8 +262,13 @@ pub fn render_annotated_algorithm_graph(
                     let lvl_param = RefaceDxParamId::OpLevel(op);
                     let enabled = op_on[i];
                     let mut toggle_enabled = false;
-                    let reset_lvl =
-                        ctx.attach_learn_context_menu(device, &resp, &lvl_param, |ui| {
+                    let menu_title = format!("OP {} Output Level", op + 1);
+                    let reset_lvl = ctx.attach_learn_context_menu(
+                        device,
+                        &resp,
+                        &lvl_param,
+                        Some(&menu_title),
+                        |ui| {
                             ui.separator();
                             let lbl = if enabled {
                                 format!("Toggle Operator Off (OP {})", op + 1)
