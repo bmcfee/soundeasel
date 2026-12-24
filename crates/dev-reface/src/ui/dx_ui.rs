@@ -1577,6 +1577,37 @@ impl RefaceDxUi {
             .or(env_out.hovered_op)
             .or(ruler_out.hovered_op);
 
+        // Subtle animated highlight on whichever DX viz card corresponds to the touched HW control
+        if let Some((touched, _)) = &ctx.last_hw_touched {
+            let glow = ctx.is_recently_hw_touched(touched);
+            if glow > 0.01 {
+                let target_rect = match touched {
+                    RefaceDxParamId::Algorithm | RefaceDxParamId::OpFeedbackLevel(_) | RefaceDxParamId::OpFeedbackType(_) => {
+                        Some(algo_out.card_rect)
+                    }
+                    RefaceDxParamId::OpLevel(_)
+                    | RefaceDxParamId::OpEgRate(_, _)
+                    | RefaceDxParamId::OpEgLevel(_, _) => Some(env_out.card_rect),
+                    RefaceDxParamId::OpFreqMode(_)
+                    | RefaceDxParamId::OpFreqCoarse(_)
+                    | RefaceDxParamId::OpFreqFine(_)
+                    | RefaceDxParamId::OpDetune(_) => Some(ruler_out.card_rect),
+                    _ => None,
+                };
+                if let Some(rect) = target_rect.filter(|r| r.is_positive()) {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(16));
+                    let alpha = (glow.clamp(0.0, 1.0) * 180.0).round() as u8;
+                    ui.painter().rect_stroke(
+                        rect.expand(1.5),
+                        CornerRadius::same(6),
+                        Stroke::new(2.0, Color32::from_rgba_unmultiplied(80, 235, 175, alpha)),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+            }
+        }
+
         #[cfg(test)]
         {
             self.last_layout_rects.algo_card = algo_out.card_rect;

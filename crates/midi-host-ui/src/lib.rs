@@ -9,13 +9,14 @@ use std::fs;
 use std::hash::Hash;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
 use midi_host_core::{
     emit_panic, export_device_setup_smf, export_device_sync_syx, split_syx_frames, AbBuffer,
-    AuditionMode, AuditionTrigger, BindingBadge, HostPersistedState, IngestResult,
-    MidiLearnEngine, OutboundQueue, SceneTriggerConfig, SceneTriggerKind, StateHistory, SyncScope,
-    SynthDevice, TelemetrySnapshot, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN, DIN_MIDI_MAX_BYTES_PER_SEC,
+    AuditionMode, AuditionTrigger, BindingBadge, HostPersistedState, MidiLearnEngine,
+    OutboundQueue, SceneTriggerConfig, SceneTriggerKind, StateHistory, SyncScope, SynthDevice,
+    TelemetrySnapshot, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN, DIN_MIDI_MAX_BYTES_PER_SEC,
     NUM_SCENE_SLOTS,
 };
 
@@ -54,6 +55,8 @@ pub enum HostUiAction {
     Panic,
     /// User requested a live hardware dump via [`SynthDevice::request_hardware_state`].
     PullFromHardware,
+    /// User toggled Live Hardware Sync Mode.
+    SetHardwareSyncEnabled(bool),
     /// User imported a `.syx` file into device state.
     ImportSyx,
 }
@@ -143,9 +146,16 @@ pub struct HostUiContext<'a, D: SynthDevice> {
     pub unlatched_context_bank: bool,
     /// Whether all soft-takeover states (explicit + Context Bank) were unlatched this frame.
     pub unlatched_all: bool,
+    /// Most recent parameter updated by physical hardware control (`Live HW Sync`) and its timestamp.
+    pub last_hw_touched: Option<(D::ParamId, Instant)>,
+    /// Timestamp of the most recent `StateChanged` event ingested from hardware.
+    pub last_hw_activity: Option<Instant>,
     /// Transient status line displayed in the host footer/toolbar.
     pub status_text: &'a mut String,
 }
+
+/// Duration (in seconds) over which the hardware-touch highlight ring fades out.
+const HW_TOUCH_HIGHLIGHT_SECS: f32 = 0.6;
 
 impl<'a, D: SynthDevice> HostUiContext<'a, D> {
     /// Creates a new UI context for a single frame.
@@ -169,7 +179,42 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             unlatched_params: Vec::new(),
             unlatched_context_bank: false,
             unlatched_all: false,
+            last_hw_touched: None,
+            last_hw_activity: None,
             status_text,
+        }
+    }
+
+    /// Attaches hardware-sync highlight & activity LED timestamps for this frame.
+    #[inline]
+    pub fn with_hw_sync_feedback(
+        mut self,
+        last_hw_touched: Option<(D::ParamId, Instant)>,
+        last_hw_activity: Option<Instant>,
+    ) -> Self {
+        self.last_hw_touched = last_hw_touched;
+        self.last_hw_activity = last_hw_activity;
+        self
+    }
+
+    /// Returns a decaying highlight intensity (`1.0 -> 0.0` over ~600 ms) if `id`
+    /// was recently driven by physical hardware controls.
+    pub fn is_recently_hw_touched(&self, id: &D::ParamId) -> f32 {
+        match &self.last_hw_touched {
+            Some((touched_id, ts)) if touched_id == id => {
+                let age = ts.elapsed().as_secs_f32();
+                (1.0 - age / HW_TOUCH_HIGHLIGHT_SECS).clamp(0.0, 1.0)
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// Returns a decaying activity intensity (`1.0 -> 0.0` over ~600 ms) for the
+    /// toolbar Live HW Sync LED.
+    pub fn hw_activity_intensity(&self) -> f32 {
+        match self.last_hw_activity {
+            Some(ts) => (1.0 - ts.elapsed().as_secs_f32() / HW_TOUCH_HIGHLIGHT_SECS).clamp(0.0, 1.0),
+            None => 0.0,
         }
     }
 
@@ -358,6 +403,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         let mut learn_clicked = false;
         let mut clear_clicked = false;
         let has_explicit = self.learn.table.find_by_param(&param_id).is_some();
+        let hw_glow = self.is_recently_hw_touched(&param_id);
 
         ui.horizontal(|ui| {
             let mut slider = egui::Slider::new(value, range).clamping(egui::SliderClamping::Always);
@@ -368,6 +414,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             if resp.changed() {
                 changed = true;
             }
+            paint_hw_touch_ring(ui, resp.rect, hw_glow, false);
             attach_learn_chrome(
                 ui,
                 &resp,
@@ -417,12 +464,14 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         let mut learn_clicked = false;
         let mut clear_clicked = false;
         let has_explicit = self.learn.table.find_by_param(&param_id).is_some();
+        let hw_glow = self.is_recently_hw_touched(&param_id);
 
         ui.horizontal(|ui| {
             let resp = ui.add(egui::DragValue::new(value).range(range).speed(speed));
             if resp.changed() {
                 changed = true;
             }
+            paint_hw_touch_ring(ui, resp.rect, hw_glow, false);
             attach_learn_chrome(
                 ui,
                 &resp,
@@ -473,6 +522,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         let mut learn_clicked = false;
         let mut clear_clicked = false;
         let has_explicit = self.learn.table.find_by_param(&param_id).is_some();
+        let hw_glow = self.is_recently_hw_touched(&param_id);
 
         let selected_text = options
             .iter()
@@ -494,6 +544,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
                         }
                     }
                 });
+            paint_hw_touch_ring(ui, combo_resp.response.rect, hw_glow, false);
             attach_learn_chrome(
                 ui,
                 &combo_resp.response,
@@ -541,12 +592,14 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         let mut learn_clicked = false;
         let mut clear_clicked = false;
         let has_explicit = self.learn.table.find_by_param(&param_id).is_some();
+        let hw_glow = self.is_recently_hw_touched(&param_id);
 
         ui.horizontal(|ui| {
             let resp = ui.checkbox(checked, label);
             if resp.changed() {
                 changed = true;
             }
+            paint_hw_touch_ring(ui, resp.rect, hw_glow, false);
             attach_learn_chrome(
                 ui,
                 &resp,
@@ -607,6 +660,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         let mut learn_clicked = false;
         let mut clear_clicked = false;
         let has_explicit = self.learn.table.find_by_param(&param_id).is_some();
+        let hw_glow = self.is_recently_hw_touched(&param_id);
 
         ui.horizontal(|ui| {
             let resp = ui.add(egui::Button::new(label).selected(*active));
@@ -614,6 +668,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
                 *active = !*active;
                 changed = true;
             }
+            paint_hw_touch_ring(ui, resp.rect, hw_glow, false);
             attach_learn_chrome(
                 ui,
                 &resp,
@@ -665,6 +720,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         );
         let is_dirty = device.is_param_dirty(&self.persisted.device_state, &param_id);
         let has_explicit = self.learn.table.find_by_param(&param_id).is_some();
+        let hw_glow = self.is_recently_hw_touched(&param_id);
         let mut changed = false;
         let mut reset_clicked = false;
         let mut learn_clicked = false;
@@ -818,6 +874,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
                     None => Color32::from_gray(125),
                 };
                 painter.circle(center, radius, body_fill, Stroke::new(1.6, rim_color));
+                paint_hw_touch_ring(ui, rect, hw_glow, true);
 
                 // Pointer line
                 let p_in = Pos2::new(
@@ -908,6 +965,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         );
         let is_dirty = device.is_param_dirty(&self.persisted.device_state, &param_id);
         let has_explicit = self.learn.table.find_by_param(&param_id).is_some();
+        let hw_glow = self.is_recently_hw_touched(&param_id);
         let mut changed = false;
         let mut reset_clicked = false;
         let mut learn_clicked = false;
@@ -1051,6 +1109,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
                     [Pos2::new(cap.left() + 3.0, thumb_y), Pos2::new(cap.right() - 3.0, thumb_y)],
                     Stroke::new(1.5, Color32::WHITE),
                 );
+                paint_hw_touch_ring(ui, rect, hw_glow, false);
 
                 let tip = format!(
                     "{label}: {display_value} (raw {} / 0x{:02X})\nDrag vertically (Alt+Scroll=step) • Double-click=reset • Right-click=MIDI Learn",
@@ -1157,6 +1216,32 @@ fn sample_arc_points(
             Pos2::new(center.x + radius * a.cos(), center.y + radius * a.sin())
         })
         .collect()
+}
+
+/// Draws a decaying emerald/cyan highlight ring around a control driven by physical hardware.
+fn paint_hw_touch_ring(ui: &egui::Ui, rect: Rect, intensity: f32, circular: bool) {
+    if intensity <= 0.01 {
+        return;
+    }
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(16));
+    let alpha = (intensity.clamp(0.0, 1.0) * 230.0).round() as u8;
+    let color = Color32::from_rgba_unmultiplied(80, 235, 175, alpha);
+    let painter = ui.painter_at(rect.expand(6.0));
+    if circular {
+        painter.circle_stroke(
+            rect.center(),
+            rect.width().min(rect.height()) * 0.5 + 2.0,
+            Stroke::new(2.2, color),
+        );
+    } else {
+        painter.rect_stroke(
+            rect.expand(2.5),
+            CornerRadius::same(5),
+            Stroke::new(2.0, color),
+            egui::StrokeKind::Outside,
+        );
+    }
 }
 
 /// Renders a subtle amber dot indicating a parameter differs from its factory default.
@@ -1633,15 +1718,68 @@ pub fn render_host_toolbar<D: SynthDevice>(
 
         ui.separator();
 
-        if device.supports_hardware_pull()
-            && ui
+        if device.supports_hardware_pull() {
+            if ui
                 .button("Pull from Hardware")
                 .on_hover_text("Request the current voice/patch from connected hardware via Dump Request SysEx")
                 .clicked()
-        {
-            device.request_hardware_state(&ctx.persisted.device_state, out);
-            ctx.push_action(HostUiAction::PullFromHardware);
-            ctx.set_status("Sent hardware Dump Request — awaiting bulk reply...");
+            {
+                device.request_hardware_state(&ctx.persisted.device_state, out);
+                ctx.push_action(HostUiAction::PullFromHardware);
+                ctx.set_status("Sent hardware Dump Request — awaiting bulk reply...");
+            }
+
+            let sync_on = ctx.persisted.hardware_sync_enabled;
+            let mut sync_tip =
+                "Mirrors physical synth controls into UI (requires MIDI Control = ON on hardware)"
+                    .to_string();
+            if device.clap_id().contains("reface-dx") {
+                sync_tip.push_str(
+                    "\nNote: Menu params (EG / LFO / Effects) sync on Preset Change or manual Pull.",
+                );
+            }
+            let sync_btn = if sync_on {
+                egui::Button::new(RichText::new("Live HW Sync").strong().color(Color32::WHITE))
+                    .fill(Color32::from_rgb(28, 122, 92))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(80, 225, 165)))
+            } else {
+                egui::Button::new("Live HW Sync")
+            };
+            if ui.add(sync_btn).on_hover_text(sync_tip).clicked() {
+                let next = !sync_on;
+                ctx.persisted.hardware_sync_enabled = next;
+                ctx.state_replaced = true;
+                ctx.push_action(HostUiAction::SetHardwareSyncEnabled(next));
+                ctx.set_status(if next {
+                    "Live Hardware Sync enabled"
+                } else {
+                    "Live Hardware Sync disabled"
+                });
+            }
+
+            // Activity LED pulsing briefly whenever StateChanged arrives from hardware
+            let activity = ctx.hw_activity_intensity();
+            if activity > 0.01 {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(16));
+            }
+            let (led_rect, led_resp) = ui.allocate_exact_size(Vec2::new(12.0, 14.0), Sense::hover());
+            let led_color = if activity > 0.01 {
+                let g = (150.0 + 105.0 * activity).round() as u8;
+                Color32::from_rgb(55, g, 145)
+            } else if sync_on {
+                Color32::from_rgb(38, 95, 72)
+            } else {
+                Color32::from_rgb(48, 52, 60)
+            };
+            ui.painter()
+                .circle_filled(led_rect.center(), 4.2, led_color);
+            ui.painter().circle_stroke(
+                led_rect.center(),
+                4.2,
+                Stroke::new(1.0, Color32::from_gray(95)),
+            );
+            led_resp.on_hover_text("Hardware Sync activity LED");
         }
 
         if ui
@@ -2473,8 +2611,9 @@ fn render_file_modal<D: SynthDevice>(
                                 let mut candidate = ctx.persisted.device_state.clone();
                                 let mut any_changed = false;
                                 for frame in &frames {
-                                    if device.ingest_hardware_midi(&mut candidate, 0, frame)
-                                        == IngestResult::StateChanged
+                                    if device
+                                        .ingest_hardware_midi(&mut candidate, 0, frame)
+                                        .is_state_changed()
                                     {
                                         any_changed = true;
                                     }

@@ -948,7 +948,7 @@ mod tests {
         }
         use crate::cs::{RefaceCs, RefaceCsState};
         use crate::dx::parse_dx_syx_voices;
-        use midi_host_core::{split_syx_frames, IngestResult, SynthDevice};
+        use midi_host_core::{split_syx_frames, SynthDevice};
         use std::time::Instant;
 
         let empty_favs = HashSet::new();
@@ -992,7 +992,7 @@ mod tests {
                 let mut st = RefaceCsState::default();
                 let mut changed = false;
                 for f in split_syx_frames(&raw) {
-                    if dev.ingest_hardware_midi(&mut st, 0, f) == IngestResult::StateChanged {
+                    if dev.ingest_hardware_midi(&mut st, 0, f).is_state_changed() {
                         changed = true;
                     }
                 }

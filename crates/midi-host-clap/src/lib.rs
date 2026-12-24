@@ -21,10 +21,11 @@ use std::time::{Duration, Instant};
 
 use egui::RichText;
 use midi_host_core::{
-    AuditionScheduler, AuditionTrigger, HostPersistedState, IngestResult, InputRouter, MidiAction,
-    MidiBindingKey, MidiLearnEngine, MidiMappingTable, OutboundPacket, OutboundQueue, SceneSlot,
-    SceneTriggerConfig, StemGate, SynthDevice, TelemetrySnapshot, VoiceActivityTracker,
-    WireTelemetry, DIN_MIDI_MAX_BYTES_PER_SEC, MAX_PACKET_LEN, NUM_SCENE_SLOTS,
+    is_midi_realtime, AuditionScheduler, AuditionTrigger, HostPersistedState, IngestOutcome,
+    InputRouter, MidiAction, MidiBindingKey, MidiLearnEngine, MidiMappingTable, OutboundPacket,
+    OutboundQueue, SceneSlot, SceneTriggerConfig, StemGate, SynthDevice, TelemetrySnapshot,
+    VoiceActivityTracker, WireTelemetry, DIN_MIDI_MAX_BYTES_PER_SEC, MAX_PACKET_LEN,
+    NUM_SCENE_SLOTS,
 };
 use midi_host_ui::{
     render_host_toolbar, HostSessionState, HostToolbarState, HostUiAction, HostUiContext, SynthUi,
@@ -509,15 +510,17 @@ enum AudioToUi<D: SynthDevice> {
 
 /// Non-RT scene snapshot store shared between `activate()`, the lazy scene worker,
 /// and `MidiHostEditor`. Never accessed from the RT audio thread (`process()`).
-struct SharedScenes<S> {
+struct SharedScenes<S, P> {
     scenes: Vec<Option<SceneSlot<S>>>,
     live_state: S,
     active_scene: Option<u8>,
     last_recalled_name: String,
     last_diff_count: usize,
+    last_hw_touched: Option<(P, Instant)>,
+    last_hw_activity: Option<Instant>,
 }
 
-impl<S: Default> SharedScenes<S> {
+impl<S: Default, P> SharedScenes<S, P> {
     fn new(scenes: Vec<Option<SceneSlot<S>>>, live_state: S) -> Self {
         Self {
             scenes,
@@ -525,8 +528,19 @@ impl<S: Default> SharedScenes<S> {
             active_scene: None,
             last_recalled_name: String::new(),
             last_diff_count: 0,
+            last_hw_touched: None,
+            last_hw_activity: None,
         }
     }
+}
+
+/// Non-RT configuration for the direct `midir` hardware monitor port on the control worker.
+#[derive(Clone, Debug, Default)]
+struct HwSyncPortConfig {
+    enabled: bool,
+    port_name: Option<String>,
+    gen: u64,
+    last_error: Option<String>,
 }
 
 /// Stack-allocated incoming hardware MIDI/SysEx packet forwarded lock-free from
@@ -561,8 +575,14 @@ impl HwIngestPacket {
 struct SceneWorkerParts<D: SynthDevice> {
     device: D,
     params: Arc<HostClapParams>,
-    shared_scenes: Arc<Mutex<SharedScenes<D::State>>>,
+    shared_scenes: Arc<Mutex<SharedScenes<D::State, D::ParamId>>>,
     persist_sync: Arc<SharedPersistSync>,
+    hw_sync_config: Arc<Mutex<HwSyncPortConfig>>,
+    applied_hw_port_gen: u64,
+    midir_conn: Option<midir::MidiInputConnection<()>>,
+    midir_ingest_rx: Option<rtrb::Consumer<HwIngestPacket>>,
+    pending_pull_deadline: Option<Instant>,
+    self_thread: Arc<Mutex<Option<Thread>>>,
     repaint_notifier: RepaintNotifier,
     stop: Arc<AtomicBool>,
     scene_req_rx: rtrb::Consumer<u8>,
@@ -578,6 +598,143 @@ struct SceneWorkerParts<D: SynthDevice> {
 }
 
 impl<D: SynthDevice> SceneWorkerParts<D> {
+    fn sync_midir_connection(&mut self) {
+        let cfg = {
+            let Ok(guard) = self.hw_sync_config.lock() else {
+                return;
+            };
+            if guard.gen == self.applied_hw_port_gen {
+                return;
+            }
+            guard.clone()
+        };
+        self.applied_hw_port_gen = cfg.gen;
+        self.midir_conn = None;
+        self.midir_ingest_rx = None;
+
+        if !cfg.enabled {
+            return;
+        }
+        let Some(port_name) = cfg.port_name else {
+            return;
+        };
+
+        let (tx, rx) = rtrb::RingBuffer::new(256);
+        let mut tx = tx;
+        let thread_ref = Arc::clone(&self.self_thread);
+        let res = (|| -> Result<midir::MidiInputConnection<()>, String> {
+            let midi_in = midir::MidiInput::new(self.device.name()).map_err(|e| e.to_string())?;
+            let port = midi_in
+                .ports()
+                .into_iter()
+                .find(|p| midi_in.port_name(p).ok().as_deref() == Some(port_name.as_str()))
+                .ok_or_else(|| format!("HW Sync port not found: {port_name}"))?;
+            midi_in
+                .connect(
+                    &port,
+                    "clap-hw-sync-in",
+                    move |_ts, msg, _| {
+                        if msg.is_empty() || is_midi_realtime(msg) || msg[0] >= 0xF8 {
+                            return;
+                        }
+                        if let Some(pkt) = HwIngestPacket::from_slice(msg) {
+                            if tx.push(pkt).is_ok() {
+                                if let Ok(guard) = thread_ref.lock() {
+                                    if let Some(t) = guard.as_ref() {
+                                        t.unpark();
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    (),
+                )
+                .map_err(|e| e.to_string())
+        })();
+
+        match res {
+            Ok(conn) => {
+                self.midir_conn = Some(conn);
+                self.midir_ingest_rx = Some(rx);
+                if let Ok(mut guard) = self.hw_sync_config.lock() {
+                    guard.last_error = None;
+                }
+            }
+            Err(err) => {
+                if let Ok(mut guard) = self.hw_sync_config.lock() {
+                    guard.last_error = Some(err);
+                }
+            }
+        }
+    }
+
+    fn process_hw_packet(
+        &mut self,
+        pkt: HwIngestPacket,
+        hw_sync_enabled: bool,
+        hw_ingested_state: &mut Option<(
+            D::State,
+            Vec<Option<SceneSlot<D::State>>>,
+            Option<D::ParamId>,
+        )>,
+    ) {
+        const HW_BULK_TIMEOUT: Duration = Duration::from_secs(2);
+        let raw = pkt.as_slice();
+        if raw.is_empty() || is_midi_realtime(raw) || raw[0] >= 0xF8 {
+            return;
+        }
+        // Always allow SysEx (e.g. manual Pull from Hardware Bulk Dumps);
+        // gate live CC / Program Change mirroring on `hw_sync_enabled`.
+        if raw[0] != 0xF0 && !hw_sync_enabled {
+            return;
+        }
+        if self.in_hw_bulk
+            && self
+                .bulk_started_at
+                .is_some_and(|t| t.elapsed() > HW_BULK_TIMEOUT)
+        {
+            self.in_hw_bulk = false;
+            self.bulk_started_at = None;
+        }
+        if !self.in_hw_bulk {
+            if let Ok(guard) = self.shared_scenes.lock() {
+                self.hw_ingest_state = guard.live_state.clone();
+            }
+        }
+        match self
+            .device
+            .ingest_hardware_midi(&mut self.hw_ingest_state, 0, raw)
+        {
+            IngestOutcome::Partial => {
+                if !self.in_hw_bulk {
+                    self.bulk_started_at = Some(Instant::now());
+                }
+                self.in_hw_bulk = true;
+            }
+            IngestOutcome::StateChanged {
+                touched_param,
+                request_pull,
+            } => {
+                self.in_hw_bulk = false;
+                self.bulk_started_at = None;
+                let now = Instant::now();
+                if request_pull {
+                    self.pending_pull_deadline = Some(now + Duration::from_millis(150));
+                }
+                if let Ok(mut guard) = self.shared_scenes.lock() {
+                    guard.live_state = self.hw_ingest_state.clone();
+                    guard.active_scene = None;
+                    guard.last_hw_activity = Some(now);
+                    if let Some(ref p) = touched_param {
+                        guard.last_hw_touched = Some((p.clone(), now));
+                    }
+                    *hw_ingested_state =
+                        Some((guard.live_state.clone(), guard.scenes.clone(), touched_param));
+                }
+            }
+            IngestOutcome::Ignored => {}
+        }
+    }
     fn drain_returned_boxes(&mut self) -> bool {
         let mut dropped = false;
         while let Ok(old_state) = self.worker_drop_rx.pop() {
@@ -626,51 +783,29 @@ impl<D: SynthDevice> SceneWorkerParts<D> {
             handled_any = true;
         }
 
+        self.sync_midir_connection();
+
         // Process incoming hardware SysEx / front-panel CCs on the control worker
         // WITHOUT echoing any Parameter Change / Bulk Dump back to hardware.
-        // Uses `hw_ingest_state` + `in_hw_bulk` (with 2 s timeout) so concurrent GUI edits
-        // never clobber an in-flight multi-frame Bulk Dump buffer, while a dropped Footer
-        // cannot wedge ingestion permanently.
-        const HW_BULK_TIMEOUT: Duration = Duration::from_secs(2);
-        let mut hw_ingested_state: Option<(D::State, Vec<Option<SceneSlot<D::State>>>)> = None;
+        let hw_sync_enabled = self.persist_sync.hw_sync_enabled.load(Ordering::Acquire);
+        let mut hw_ingested_state: Option<(
+            D::State,
+            Vec<Option<SceneSlot<D::State>>>,
+            Option<D::ParamId>,
+        )> = None;
         while let Ok(pkt) = self.hw_ingest_rx.pop() {
             handled_any = true;
-            if self.in_hw_bulk
-                && self
-                    .bulk_started_at
-                    .is_some_and(|t| t.elapsed() > HW_BULK_TIMEOUT)
-            {
-                self.in_hw_bulk = false;
-                self.bulk_started_at = None;
-            }
-            if !self.in_hw_bulk {
-                if let Ok(guard) = self.shared_scenes.lock() {
-                    self.hw_ingest_state = guard.live_state.clone();
-                }
-            }
-            match self
-                .device
-                .ingest_hardware_midi(&mut self.hw_ingest_state, 0, pkt.as_slice())
-            {
-                IngestResult::Partial => {
-                    if !self.in_hw_bulk {
-                        self.bulk_started_at = Some(Instant::now());
-                    }
-                    self.in_hw_bulk = true;
-                }
-                IngestResult::StateChanged => {
-                    self.in_hw_bulk = false;
-                    self.bulk_started_at = None;
-                    if let Ok(mut guard) = self.shared_scenes.lock() {
-                        guard.live_state = self.hw_ingest_state.clone();
-                        guard.active_scene = None;
-                        hw_ingested_state = Some((guard.live_state.clone(), guard.scenes.clone()));
-                    }
-                }
-                IngestResult::Ignored => {}
-            }
+            self.process_hw_packet(pkt, hw_sync_enabled, &mut hw_ingested_state);
         }
-        if let Some((next_state, scenes_snapshot)) = hw_ingested_state {
+        while let Some(pkt) = self
+            .midir_ingest_rx
+            .as_mut()
+            .and_then(|rx| rx.pop().ok())
+        {
+            handled_any = true;
+            self.process_hw_packet(pkt, hw_sync_enabled, &mut hw_ingested_state);
+        }
+        if let Some((next_state, scenes_snapshot, touched_param)) = hw_ingested_state {
             let active_ch = self.device.active_part_channel(&next_state);
             let (muted, soloed) = self.device.stem_gate_masks(&next_state);
             let mut gate = StemGate::new();
@@ -680,7 +815,11 @@ impl<D: SynthDevice> SceneWorkerParts<D> {
 
             // Sync state snapshot to audio thread WITHOUT enqueuing any outbound MIDI!
             let pushed = self.push_to_audio(UiToAudio::SyncState(Box::new(next_state.clone())));
-            let _ = self.push_to_audio(UiToAudio::UnlatchAll);
+            if let Some(p) = touched_param {
+                let _ = self.push_to_audio(UiToAudio::UnlatchParam(p));
+            } else {
+                let _ = self.push_to_audio(UiToAudio::UnlatchAll);
+            }
 
             let existing_json = self.params.state_json.read_clone();
             let mut persisted = serde_json::from_str::<HostPersistedState<D>>(&existing_json)
@@ -700,6 +839,32 @@ impl<D: SynthDevice> SceneWorkerParts<D> {
                     .fetch_add(1, Ordering::Release);
                 self.repaint_notifier.request_repaint();
             }
+        }
+
+        // Fire debounced Dump Request if Program Change triggered `request_pull == true`
+        if self
+            .pending_pull_deadline
+            .is_some_and(|d| Instant::now() >= d)
+        {
+            self.pending_pull_deadline = None;
+            let live_state = self
+                .shared_scenes
+                .lock()
+                .map(|g| g.live_state.clone())
+                .ok();
+            if let Some(st) = live_state {
+                let mut pull_q = OutboundQueue::new(0);
+                self.device.request_hardware_state(&st, &mut pull_q);
+                for pkt in pull_q.drain_all_ordered() {
+                    let min_post = pkt.post_delay_us.div_ceil(1_000);
+                    let _ = self.push_to_audio(UiToAudio::Outbound {
+                        packet: pkt,
+                        ordered: !pkt.is_sysex,
+                        min_post_cooldown_ms: min_post,
+                    });
+                }
+            }
+            handled_any = true;
         }
 
         while let Ok(slot) = self.scene_req_rx.pop() {
@@ -798,6 +963,10 @@ struct SharedPersistSync {
     follow_config_bits: AtomicU16,
     /// Host transport tempo (`f64::to_bits`, fallback `120.0`).
     host_bpm_bits: AtomicU64,
+    /// Whether Live Hardware Sync Mode is enabled.
+    hw_sync_enabled: AtomicBool,
+    /// Whether Host Track MIDI Input should consume recognized hardware CCs/PCs.
+    hw_sync_use_host_track_in: AtomicBool,
     /// Lock-free wire telemetry snapshot published from `process()`.
     telem_bps: AtomicU32,
     telem_peak_bps: AtomicU32,
@@ -817,6 +986,8 @@ impl SharedPersistSync {
             stem_gate_bits: AtomicU32::new(stem_gate.to_atomic_bits()),
             follow_config_bits: AtomicU16::new(InputRouter::new().config_to_atomic_bits()),
             host_bpm_bits: AtomicU64::new(120.0f64.to_bits()),
+            hw_sync_enabled: AtomicBool::new(false),
+            hw_sync_use_host_track_in: AtomicBool::new(false),
             telem_bps: AtomicU32::new(0),
             telem_peak_bps: AtomicU32::new(0),
             telem_pending_sysex: AtomicU32::new(0),
@@ -972,7 +1143,9 @@ where
     worker_drop_tx: rtrb::Producer<Box<D::State>>,
 
     // Non-RT background scene worker (lazily spawned in activate_host(), joined in Drop)
-    shared_scenes: Arc<Mutex<SharedScenes<D::State>>>,
+    shared_scenes: Arc<Mutex<SharedScenes<D::State, D::ParamId>>>,
+    hw_sync_config: Arc<Mutex<HwSyncPortConfig>>,
+    worker_self_thread: Arc<Mutex<Option<Thread>>>,
     worker_parts: Option<SceneWorkerParts<D>>,
     worker_stop: Arc<AtomicBool>,
     worker_thread: Option<Thread>,
@@ -1042,11 +1215,19 @@ where
             default_persisted.scenes.clone(),
             default_persisted.device_state.clone(),
         )));
+        let hw_sync_config = Arc::new(Mutex::new(HwSyncPortConfig::default()));
+        let worker_self_thread = Arc::new(Mutex::new(None));
         let worker_parts = SceneWorkerParts {
             device: D::default(),
             params: Arc::clone(&params),
             shared_scenes: Arc::clone(&shared_scenes),
             persist_sync: Arc::clone(&persist_sync),
+            hw_sync_config: Arc::clone(&hw_sync_config),
+            applied_hw_port_gen: 0,
+            midir_conn: None,
+            midir_ingest_rx: None,
+            pending_pull_deadline: None,
+            self_thread: Arc::clone(&worker_self_thread),
             repaint_notifier: repaint_notifier.clone(),
             stop: Arc::clone(&worker_stop),
             scene_req_rx,
@@ -1081,6 +1262,7 @@ where
             params: Arc::clone(&params),
             persist_sync: Arc::clone(&persist_sync),
             shared_scenes: Arc::clone(&shared_scenes),
+            hw_sync_config: Arc::clone(&hw_sync_config),
             seen_host_gen: 0,
             seen_worker_recall_gen: 0,
             seen_hw_ingest_gen: 0,
@@ -1096,6 +1278,8 @@ where
             last_auto_sync_on_load: default_auto_sync,
             last_scene_trigger: default_scene_trigger,
             last_scene_populated: default_scene_populated,
+            hw_in_ports: Vec::new(),
+            hw_ports_scanned: false,
             to_audio_tx,
             from_audio_rx,
             open_gui_ctx: None,
@@ -1132,6 +1316,8 @@ where
             worker_param_tx,
             worker_drop_tx,
             shared_scenes,
+            hw_sync_config,
+            worker_self_thread,
             worker_parts: Some(worker_parts),
             worker_stop,
             worker_thread: None,
@@ -1150,9 +1336,13 @@ where
             return;
         };
         let stop = Arc::clone(&self.worker_stop);
+        let thread_slot = Arc::clone(&self.worker_self_thread);
         let handle = thread::Builder::new()
             .name("soundeasel-scene-worker".to_string())
             .spawn(move || {
+                if let Ok(mut guard) = thread_slot.lock() {
+                    *guard = Some(thread::current());
+                }
                 while !stop.load(Ordering::Acquire) {
                     if !parts.drain_once() {
                         thread::park_timeout(Duration::from_millis(5));
@@ -1200,6 +1390,20 @@ where
 
         self.audio_scene_trigger = loaded.scene_trigger;
         self.audio_scene_populated = loaded.scene_populated_flags();
+        let hw_sync_enabled = loaded.hardware_sync_enabled;
+        let hw_port_name = loaded.hardware_monitor_port_name.clone();
+        self.persist_sync
+            .hw_sync_enabled
+            .store(hw_sync_enabled, Ordering::Release);
+        self.persist_sync.hw_sync_use_host_track_in.store(
+            hw_sync_enabled && hw_port_name.is_none(),
+            Ordering::Release,
+        );
+        if let Ok(mut cfg) = self.hw_sync_config.lock() {
+            cfg.enabled = hw_sync_enabled;
+            cfg.port_name = hw_port_name;
+            cfg.gen = cfg.gen.wrapping_add(1);
+        }
         if let Ok(mut guard) = self.shared_scenes.lock() {
             guard.scenes = loaded.scenes.clone();
             guard.live_state = loaded.device_state.clone();
@@ -1223,6 +1427,10 @@ where
                 .reset_messages(&self.audio_state, &mut self.audio_queue);
             self.device
                 .sync_hardware(&self.audio_state, &mut self.audio_queue);
+        }
+        if hw_sync_enabled {
+            self.device
+                .set_hardware_sync_mode(&self.audio_state, true, &mut self.audio_queue);
         }
         self.last_macros = self.params.macro_values();
         self.last_scene_select = self.params.scene_select.value();
@@ -1544,7 +1752,15 @@ where
                             continue;
                         }
                     }
-                    if self.device.supports_hardware_pull() {
+                    if self.device.supports_hardware_pull()
+                        && self
+                            .persist_sync
+                            .hw_sync_use_host_track_in
+                            .load(Ordering::Acquire)
+                        && self
+                            .device
+                            .recognizes_hardware_pc(&self.audio_state, channel, program)
+                    {
                         if let Some(pkt) = HwIngestPacket::from_slice(&raw_msg) {
                             if self.hw_ingest_tx.push(pkt).is_ok() {
                                 if let Some(t) = &self.worker_thread {
@@ -1552,6 +1768,8 @@ where
                                 }
                             }
                         }
+                        // Consume recognized hardware Program Change so it never loops back out
+                        continue;
                     }
                     io.send_event(event);
                 }
@@ -1675,7 +1893,15 @@ where
                             }
                         }
                         MidiAction::PassThrough => {
-                            if self.device.supports_hardware_pull() {
+                            if self.device.supports_hardware_pull()
+                                && self
+                                    .persist_sync
+                                    .hw_sync_use_host_track_in
+                                    .load(Ordering::Acquire)
+                                && self
+                                    .device
+                                    .recognizes_hardware_cc(&self.audio_state, channel, cc)
+                            {
                                 if let Some(pkt) = HwIngestPacket::from_slice(&raw_msg) {
                                     if self.hw_ingest_tx.push(pkt).is_ok() {
                                         if let Some(t) = &self.worker_thread {
@@ -1683,6 +1909,8 @@ where
                                         }
                                     }
                                 }
+                                // Consume recognized hardware CC so it never echoes back out
+                                continue;
                             }
                             let mut emitted_same = false;
                             let router = &mut self.audio_router;
@@ -1957,7 +2185,8 @@ where
     device_ui: U,
     params: Arc<HostClapParams>,
     persist_sync: Arc<SharedPersistSync>,
-    shared_scenes: Arc<Mutex<SharedScenes<D::State>>>,
+    shared_scenes: Arc<Mutex<SharedScenes<D::State, D::ParamId>>>,
+    hw_sync_config: Arc<Mutex<HwSyncPortConfig>>,
     seen_host_gen: u64,
     seen_worker_recall_gen: u64,
     seen_hw_ingest_gen: u64,
@@ -1973,6 +2202,8 @@ where
     last_auto_sync_on_load: bool,
     last_scene_trigger: SceneTriggerConfig,
     last_scene_populated: [bool; NUM_SCENE_SLOTS],
+    hw_in_ports: Vec<String>,
+    hw_ports_scanned: bool,
     to_audio_tx: rtrb::Producer<UiToAudio<D>>,
     from_audio_rx: rtrb::Consumer<AudioToUi<D>>,
     open_gui_ctx: Option<GuiContext>,
@@ -1983,6 +2214,34 @@ where
     D: SynthDevice + 'static,
     U: SynthUi<D> + Default + Send + 'static,
 {
+    fn refresh_hw_in_ports(&mut self) {
+        self.hw_in_ports.clear();
+        if let Ok(midi_in) = midir::MidiInput::new("soundeasel-clap-enum") {
+            for p in midi_in.ports() {
+                if let Ok(name) = midi_in.port_name(&p) {
+                    self.hw_in_ports.push(name);
+                }
+            }
+        }
+        self.hw_ports_scanned = true;
+    }
+
+    fn apply_hw_sync_config(&self) {
+        let enabled = self.persisted.hardware_sync_enabled;
+        let port_name = self.persisted.hardware_monitor_port_name.clone();
+        self.persist_sync
+            .hw_sync_enabled
+            .store(enabled, Ordering::Release);
+        self.persist_sync
+            .hw_sync_use_host_track_in
+            .store(enabled && port_name.is_none(), Ordering::Release);
+        if let Ok(mut cfg) = self.hw_sync_config.lock() {
+            cfg.enabled = enabled;
+            cfg.port_name = port_name;
+            cfg.gen = cfg.gen.wrapping_add(1);
+        }
+    }
+
     fn sync_routing_atomics(&self) {
         let active_ch = self
             .device
@@ -2106,6 +2365,7 @@ where
             self.sync_shared_scenes();
         }
         self.sync_routing_atomics();
+        self.apply_hw_sync_config();
         self.seen_worker_recall_gen = self
             .persist_sync
             .worker_recall_gen
@@ -2242,10 +2502,27 @@ where
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
+        if self.device.supports_hardware_pull() && !self.hw_ports_scanned {
+            self.refresh_hw_in_ports();
+        }
         self.reload_if_host_restored();
         let mut state_dirty = self.sync_from_scene_worker();
         state_dirty |= self.sync_from_hw_ingest();
         state_dirty |= self.drain_audio_notifications();
+
+        if let Ok(mut cfg) = self.hw_sync_config.lock() {
+            if let Some(err) = cfg.last_error.take() {
+                self.status_text = format!("HW Sync Port error: {err}");
+            }
+        }
+
+        let (last_hw_touched, last_hw_activity) = self
+            .shared_scenes
+            .lock()
+            .map(|g| (g.last_hw_touched.clone(), g.last_hw_activity))
+            .unwrap_or((None, None));
+        let mut hw_port_refresh_clicked = false;
+        let mut hw_port_changed = false;
 
         let tab_before = self.device_ui.active_tab_id();
         let table_before = self.learn.table.clone();
@@ -2265,8 +2542,12 @@ where
             ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
 
-        // Top toolbar reusing midi_host_ui::render_host_toolbar (no standalone port pickers)
+        let mut hw_port_selection = self.persisted.hardware_monitor_port_name.clone();
+
+        // Top toolbar reusing midi_host_ui::render_host_toolbar
         egui::Panel::top("clap_host_toolbar").show(ui, |ui| {
+            let supports_pull = self.device.supports_hardware_pull();
+            let hw_ports = &self.hw_in_ports;
             let mut host_ctx = HostUiContext::new(
                 &mut self.persisted,
                 &mut self.learn,
@@ -2274,7 +2555,8 @@ where
                 &mut self.status_text,
             )
             .with_session(&mut self.session)
-            .with_telemetry(host_bpm, telemetry);
+            .with_telemetry(host_bpm, telemetry)
+            .with_hw_sync_feedback(last_hw_touched.clone(), last_hw_activity);
             render_host_toolbar(
                 ui,
                 &self.device,
@@ -2287,6 +2569,47 @@ where
                             .size(11.0)
                             .weak(),
                     );
+                    if supports_pull {
+                        ui.separator();
+                        let selected_lbl = hw_port_selection
+                            .as_deref()
+                            .unwrap_or("Host Track In");
+                        egui::ComboBox::from_id_salt("clap_hw_sync_port")
+                            .selected_text(format!("HW Sync Port: {selected_lbl}"))
+                            .width(195.0)
+                            .show_ui(ui, |ui| {
+                                if ui
+                                    .selectable_label(
+                                        hw_port_selection.is_none(),
+                                        "Host Track In (fallback)",
+                                    )
+                                    .clicked()
+                                    && hw_port_selection.is_some()
+                                {
+                                    hw_port_selection = None;
+                                    hw_port_changed = true;
+                                }
+                                for name in hw_ports {
+                                    let is_sel =
+                                        hw_port_selection.as_deref() == Some(name.as_str());
+                                    if ui.selectable_label(is_sel, name).clicked() && !is_sel {
+                                        hw_port_selection = Some(name.clone());
+                                        hw_port_changed = true;
+                                    }
+                                }
+                            })
+                            .response
+                            .on_hover_text(
+                                "Direct read-only USB-MIDI monitor port (avoids REAPER feedback loops) or Host Track In fallback",
+                            );
+                        if ui
+                            .small_button("↻")
+                            .on_hover_text("Refresh MIDI input ports")
+                            .clicked()
+                        {
+                            hw_port_refresh_clicked = true;
+                        }
+                    }
                 },
             );
             pending_cmds.extend(host_ctx.pending_cmds);
@@ -2325,7 +2648,8 @@ where
                 tab_before,
                 &mut self.status_text,
             )
-            .with_telemetry(host_bpm, telemetry);
+            .with_telemetry(host_bpm, telemetry)
+            .with_hw_sync_feedback(last_hw_touched, last_hw_activity);
             self.device_ui.ui(ui, &self.device, &mut host_ctx);
             pending_cmds.extend(host_ctx.pending_cmds);
             pending_actions.extend(host_ctx.pending_actions);
@@ -2333,6 +2657,26 @@ where
             unlatched_context_bank |= host_ctx.unlatched_context_bank;
             unlatched_all |= host_ctx.unlatched_all;
         });
+
+        if hw_port_refresh_clicked {
+            self.refresh_hw_in_ports();
+        }
+        if hw_port_changed {
+            self.persisted.hardware_monitor_port_name = hw_port_selection.clone();
+            if hw_port_selection.is_some() {
+                self.persisted.hardware_sync_enabled = true;
+            }
+            self.apply_hw_sync_config();
+            state_dirty = true;
+            if self.persisted.hardware_sync_enabled {
+                let mut pull_q = OutboundQueue::new(0);
+                self.device
+                    .set_hardware_sync_mode(&self.persisted.device_state, true, &mut pull_q);
+                self.device
+                    .request_hardware_state(&self.persisted.device_state, &mut pull_q);
+                self.forward_queue_to_audio(&mut pull_q, true);
+            }
+        }
 
         // Handle toolbar & browser routing / audition / panic actions lock-free
         let mut had_panic = false;
@@ -2347,6 +2691,21 @@ where
                 HostUiAction::Panic => {
                     had_panic = true;
                     let _ = self.to_audio_tx.push(UiToAudio::ResetRoutingAndAudition);
+                }
+                HostUiAction::SetHardwareSyncEnabled(enabled) => {
+                    self.apply_hw_sync_config();
+                    state_dirty = true;
+                    if enabled {
+                        let mut pull_q = OutboundQueue::new(0);
+                        self.device.set_hardware_sync_mode(
+                            &self.persisted.device_state,
+                            true,
+                            &mut pull_q,
+                        );
+                        self.device
+                            .request_hardware_state(&self.persisted.device_state, &mut pull_q);
+                        self.forward_queue_to_audio(&mut pull_q, true);
+                    }
                 }
                 _ => {}
             }
@@ -3220,13 +3579,42 @@ mod tests {
                 state: &mut Self::State,
                 _port: u8,
                 raw_msg: &[u8],
-            ) -> IngestResult {
+            ) -> IngestOutcome<Self::ParamId> {
                 if raw_msg.len() == 6 && raw_msg[0] == 0xF0 && raw_msg[5] == 0xF7 {
                     let idx = usize::from(raw_msg[3]).min(3);
                     state.vals[idx] = raw_msg[4];
-                    return IngestResult::StateChanged;
+                    return IngestOutcome::StateChanged {
+                        touched_param: Some(TestParam::P(idx)),
+                        request_pull: false,
+                    };
                 }
-                IngestResult::Ignored
+                if raw_msg.len() == 3 && (raw_msg[0] & 0xF0) == 0xB0 && raw_msg[1] == 74 {
+                    state.vals[0] = raw_msg[2];
+                    return IngestOutcome::StateChanged {
+                        touched_param: Some(TestParam::P(0)),
+                        request_pull: false,
+                    };
+                }
+                if raw_msg.len() == 2 && (raw_msg[0] & 0xF0) == 0xC0 {
+                    return IngestOutcome::StateChanged {
+                        touched_param: None,
+                        request_pull: true,
+                    };
+                }
+                IngestOutcome::Ignored
+            }
+            fn recognizes_hardware_cc(&self, _state: &Self::State, _channel: u8, cc: u8) -> bool {
+                cc == 74
+            }
+            fn recognizes_hardware_pc(&self, _state: &Self::State, _channel: u8, _program: u8) -> bool {
+                true
+            }
+            fn request_hardware_state(&self, _state: &Self::State, out: &mut OutboundQueue) {
+                out.push(OutboundPacket::sysex(
+                    0,
+                    &[0xF0, 0x43, 0x20, 0x7F, 0x1C, 0x05, 0x0E, 0x0F, 0x00, 0xF7],
+                    None,
+                ));
             }
             fn apply_edit(&self, s: &mut Self::State, c: Self::EditCmd, q: &mut OutboundQueue) {
                 TestDevice.apply_edit(s, c, q);
@@ -3286,5 +3674,51 @@ mod tests {
         // Editor mirrors ingested state cleanly
         assert!(editor.sync_from_hw_ingest());
         assert_eq!(editor.persisted.device_state.vals[2], 111);
+
+        // Host Track In fallback: recognized CC (74) is consumed & ingested with ZERO echo,
+        // while unrecognized CC (1 = Mod Wheel) passes through to hardware.
+        // Also test Macro zero-echo guard: P(0) is Macro 1's target, so syncing P(0) must NOT
+        // trigger Macro 1 echo on subsequent process_rt_step().
+        plugin.persist_sync.hw_sync_enabled.store(true, Ordering::Release);
+        plugin.persist_sync.hw_sync_use_host_track_in.store(true, Ordering::Release);
+        let mut io3 = TestEventIo::new(vec![
+            NoteEvent::MidiCC {
+                timing: 1,
+                channel: 0,
+                cc: 74,
+                value: 90.0 / 127.0,
+            },
+            NoteEvent::MidiCC {
+                timing: 2,
+                channel: 0,
+                cc: 1,
+                value: 0.5,
+            },
+        ]);
+        plugin.process_rt_step(256, &mut io3);
+        assert_eq!(io3.emitted.len(), 1, "only unrecognized CC 1 should pass through");
+        assert!(matches!(io3.emitted[0], NoteEvent::MidiCC { cc: 1, .. }));
+
+        assert!(plugin.drain_scene_worker_once());
+        let mut io4 = TestEventIo::new(Vec::new());
+        plugin.process_rt_step(256, &mut io4);
+        assert!(io4.emitted.is_empty(), "zero-echo Macro guard must not echo P(0) back out");
+        assert_eq!(plugin.audio_state.vals[0], 90);
+
+        // Program Change triggers debounced Dump Request after 150 ms
+        let mut io5 = TestEventIo::new(vec![NoteEvent::MidiProgramChange {
+            timing: 0,
+            channel: 0,
+            program: 5,
+        }]);
+        plugin.process_rt_step(256, &mut io5);
+        assert!(io5.emitted.is_empty(), "recognized PC must be consumed in Host Track In mode");
+        assert!(plugin.drain_scene_worker_once());
+        std::thread::sleep(Duration::from_millis(160));
+        assert!(plugin.drain_scene_worker_once());
+        let mut io6 = TestEventIo::new(Vec::new());
+        plugin.process_rt_step(256, &mut io6);
+        assert_eq!(io6.emitted.len(), 1, "debounced Dump Request must be emitted");
+        assert!(matches!(io6.emitted[0], NoteEvent::MidiSysEx { .. }));
     }
 }

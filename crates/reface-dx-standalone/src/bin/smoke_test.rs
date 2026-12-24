@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use dev_reface::{dx_catalog, RefaceDx, RefaceDxCmd, RefaceDxParamId, RefaceDxState};
 use midi_host_core::{
-    export_device_sync_syx, split_syx_frames, IngestResult, OutboundPacket, OutboundQueue,
+    export_device_sync_syx, split_syx_frames, OutboundPacket, OutboundQueue,
     SynthDevice,
 };
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
@@ -262,8 +262,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             "reface-dx-in",
             move |_ts, msg, _| {
                 if let Ok(mut guard) = rx_state.lock() {
-                    if RefaceDx.ingest_hardware_midi(&mut guard.0, 0, msg)
-                        == IngestResult::StateChanged
+                    if RefaceDx
+                        .ingest_hardware_midi(&mut guard.0, 0, msg)
+                        .is_state_changed()
                     {
                         guard.1 = true;
                     }
@@ -295,7 +296,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let raw_syx = export_device_sync_syx(&dev, &simulated, false);
         let mut guard = shared_state.lock().unwrap();
         for frame in split_syx_frames(&raw_syx) {
-            if dev.ingest_hardware_midi(&mut guard.0, 0, frame) == IngestResult::StateChanged {
+            if dev.ingest_hardware_midi(&mut guard.0, 0, frame).is_state_changed() {
                 guard.1 = true;
             }
         }

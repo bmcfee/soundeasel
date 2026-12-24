@@ -21,15 +21,42 @@ pub enum SyncScope {
     DeviceSpecific(u8),
 }
 
-/// Outcome of ingesting an incoming hardware MIDI message into device state.
+/// Returns `true` if `raw` is a single-byte MIDI System Realtime message
+/// (`0xF8..=0xFF`, including `0xF8` Timing Clock and `0xFE` Active Sensing).
+#[inline]
+pub fn is_midi_realtime(raw: &[u8]) -> bool {
+    raw.len() == 1 && raw[0] >= 0xF8
+}
+
+/// Origin of a parameter or state edit in host control loops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum IngestResult {
+pub enum MidiEditOrigin {
+    Ui,
+    DawAutomation,
+    ControllerLearn,
+    HardwareSync,
+}
+
+/// Outcome of ingesting an incoming hardware MIDI message into device state.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum IngestOutcome<P> {
     /// Message was unrelated to this device (or realtime noise such as `0xFE` Active Sensing).
     Ignored,
     /// Message was accepted as part of a multi-frame transfer (e.g. Bulk Header or intermediate block).
     Partial,
     /// Device state was updated and UI/host mirrors should refresh without echoing back to hardware.
-    StateChanged,
+    StateChanged {
+        touched_param: Option<P>,
+        request_pull: bool,
+    },
+}
+
+impl<P> IngestOutcome<P> {
+    /// Returns `true` when this outcome represents a committed state change.
+    #[inline]
+    pub fn is_state_changed(&self) -> bool {
+        matches!(self, Self::StateChanged { .. })
+    }
 }
 
 /// Hardware synthesizer driver contract decoupled from GUI and MIDI I/O.
@@ -73,6 +100,12 @@ pub trait SynthDevice: Send + Sync + 'static {
     /// its current patch/edit buffer. Default is a no-op.
     fn request_hardware_state(&self, _state: &Self::State, _out: &mut OutboundQueue) {}
 
+    /// Enqueues any hardware setup messages needed when Live Hardware Sync Mode
+    /// is enabled/disabled (e.g. Yamaha Reface System Parameter `00 00 0E = 01`
+    /// to turn MIDI Control ON so physical controls transmit CCs).
+    fn set_hardware_sync_mode(&self, _state: &Self::State, _enabled: bool, _out: &mut OutboundQueue) {
+    }
+
     /// Parses an incoming MIDI/SysEx message received from hardware and updates
     /// `state` in place without emitting any outbound MIDI (preventing feedback loops).
     fn ingest_hardware_midi(
@@ -80,8 +113,20 @@ pub trait SynthDevice: Send + Sync + 'static {
         _state: &mut Self::State,
         _port: u8,
         _raw_msg: &[u8],
-    ) -> IngestResult {
-        IngestResult::Ignored
+    ) -> IngestOutcome<Self::ParamId> {
+        IngestOutcome::Ignored
+    }
+
+    /// Returns `true` if `(channel, cc)` is a recognized live hardware CC for this device
+    /// (used by CLAP `Host Track In` mode to consume and ingest without echoing).
+    fn recognizes_hardware_cc(&self, _state: &Self::State, _channel: u8, _cc: u8) -> bool {
+        false
+    }
+
+    /// Returns `true` if `(channel, program)` is a recognized hardware Program Change for this
+    /// device (used by CLAP `Host Track In` mode to consume and ingest without echoing).
+    fn recognizes_hardware_pc(&self, _state: &Self::State, _channel: u8, _program: u8) -> bool {
+        false
     }
 
     /// Applies an edit command to `state` and enqueues the corresponding MIDI
@@ -177,5 +222,22 @@ pub trait SynthDevice: Send + Sync + 'static {
         if scope == SyncScope::Full {
             self.sync_hardware(state, out);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_midi_realtime;
+
+    #[test]
+    fn midi_realtime_helper_filters_f8_through_ff_only() {
+        for b in 0xF8u8..=0xFFu8 {
+            assert!(is_midi_realtime(&[b]), "0x{b:02X} must be realtime");
+        }
+        assert!(!is_midi_realtime(&[]));
+        assert!(!is_midi_realtime(&[0xF7]));
+        assert!(!is_midi_realtime(&[0xF0, 0x7E, 0xF7]));
+        assert!(!is_midi_realtime(&[0xFE, 0x00]));
+        assert!(!is_midi_realtime(&[0xB0, 74, 64]));
     }
 }

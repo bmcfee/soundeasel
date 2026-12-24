@@ -1,11 +1,12 @@
 //! Yamaha Reface CS synthesizer driver (`SynthDevice` implementation).
 
-use midi_host_core::{IngestResult, OutboundQueue, SyncScope, SynthDevice};
+use midi_host_core::{is_midi_realtime, IngestOutcome, OutboundQueue, SyncScope, SynthDevice};
 use serde::{Deserialize, Serialize};
 
 use crate::yamaha::{
-    bulk_dump_packet, dump_request_packet, param_change_packet, parse_yamaha_sysex,
-    receive_channel_packet, YamahaMessage, BULK_FOOTER_ADDR, BULK_HEADER_ADDR, MODEL_CS,
+    bulk_dump_packet, dump_request_packet, midi_control_packet, param_change_packet,
+    parse_yamaha_sysex, receive_channel_packet, YamahaMessage, BULK_FOOTER_ADDR, BULK_HEADER_ADDR,
+    MODEL_CS,
 };
 
 /// Tone Generator Common parameter block size in bytes (`30 00 00 .. 30 00 15`).
@@ -55,6 +56,10 @@ fn default_tg_bytes() -> [u8; CS_TG_LEN] {
     CS_INIT_TG_BYTES
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Complete serializable state of the Yamaha Reface CS.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RefaceCsState {
@@ -64,6 +69,9 @@ pub struct RefaceCsState {
     /// Active MIDI channel (`0..=15`, default `0` = Ch 1).
     #[serde(default)]
     pub midi_channel: u8,
+    /// Accept incoming hardware CCs on any MIDI channel when `true` (default `true`).
+    #[serde(default = "default_true")]
+    pub omni_hw_rx: bool,
     /// Software patch name metadata (Reface CS has no onboard voice memory).
     #[serde(default = "default_patch_name")]
     pub patch_name: String,
@@ -83,6 +91,7 @@ impl Default for RefaceCsState {
         Self {
             device_id: 0,
             midi_channel: 0,
+            omni_hw_rx: true,
             patch_name: default_patch_name(),
             tg_bytes: CS_INIT_TG_BYTES,
             bulk_buffer: CsBulkBuffer::default(),
@@ -95,6 +104,7 @@ impl PartialEq for RefaceCsState {
     fn eq(&self, other: &Self) -> bool {
         self.device_id == other.device_id
             && self.midi_channel == other.midi_channel
+            && self.omni_hw_rx == other.omni_hw_rx
             && self.patch_name == other.patch_name
             && self.tg_bytes == other.tg_bytes
     }
@@ -364,31 +374,33 @@ impl SynthDevice for RefaceCs {
         ));
     }
 
+    fn set_hardware_sync_mode(&self, state: &Self::State, enabled: bool, out: &mut OutboundQueue) {
+        if enabled {
+            out.push(midi_control_packet(0, state.device_id, MODEL_CS, true));
+        }
+    }
+
     fn ingest_hardware_midi(
         &self,
         state: &mut Self::State,
         _port: u8,
         raw_msg: &[u8],
-    ) -> IngestResult {
-        if raw_msg.is_empty() {
-            return IngestResult::Ignored;
-        }
-        // Ignore MIDI Realtime messages including Active Sensing (0xFE) and Clock (0xF8)
-        if raw_msg[0] >= 0xF8 {
-            return IngestResult::Ignored;
+    ) -> IngestOutcome<Self::ParamId> {
+        if raw_msg.is_empty() || is_midi_realtime(raw_msg) || raw_msg[0] >= 0xF8 {
+            return IngestOutcome::Ignored;
         }
 
         // Handle Yamaha Reface CS SysEx
         if raw_msg[0] == 0xF0 {
             let Some(msg) = parse_yamaha_sysex(raw_msg, MODEL_CS) else {
-                return IngestResult::Ignored;
+                return IngestOutcome::Ignored;
             };
             match msg {
                 YamahaMessage::BulkDump { addr, data, .. } => {
                     if addr == BULK_HEADER_ADDR {
                         state.bulk_buffer.in_bulk = true;
                         state.bulk_buffer.tg = None;
-                        return IngestResult::Partial;
+                        return IngestOutcome::Partial;
                     }
                     if addr == CS_TG_BASE_ADDR && data.len() == CS_TG_LEN {
                         let mut tg = [0u8; CS_TG_LEN];
@@ -396,60 +408,85 @@ impl SynthDevice for RefaceCs {
                         sanitize_cs_tg_bytes(&mut tg);
                         if state.bulk_buffer.in_bulk {
                             state.bulk_buffer.tg = Some(tg);
-                            return IngestResult::Partial;
+                            return IngestOutcome::Partial;
                         }
                         state.tg_bytes = tg;
                         state.bulk_ingest_seq = state.bulk_ingest_seq.wrapping_add(1);
-                        return IngestResult::StateChanged;
+                        return IngestOutcome::StateChanged {
+                            touched_param: None,
+                            request_pull: false,
+                        };
                     }
                     if addr == BULK_FOOTER_ADDR {
                         state.bulk_buffer.in_bulk = false;
                         if let Some(tg) = state.bulk_buffer.tg.take() {
                             state.tg_bytes = tg;
                             state.bulk_ingest_seq = state.bulk_ingest_seq.wrapping_add(1);
-                            return IngestResult::StateChanged;
+                            return IngestOutcome::StateChanged {
+                                touched_param: None,
+                                request_pull: false,
+                            };
                         }
-                        return IngestResult::Ignored;
+                        return IngestOutcome::Ignored;
                     }
-                    return IngestResult::Ignored;
+                    return IngestOutcome::Ignored;
                 }
                 YamahaMessage::ParamChange { addr, data, .. } => {
                     if addr[0] == 0x30 && addr[1] == 0x00 {
                         let start = usize::from(addr[2]);
-                        let mut changed = false;
+                        let mut changed_count = 0usize;
+                        let mut last_touched = None;
                         for (i, &val) in data.iter().enumerate() {
                             let off = start + i;
                             if let Some(param) = RefaceCsParamId::from_offset(off) {
                                 let clamped = param.clamp(val);
-                                state.tg_bytes[off] = clamped;
-                                changed = true;
+                                if state.tg_bytes[off] != clamped {
+                                    state.tg_bytes[off] = clamped;
+                                    changed_count += 1;
+                                    last_touched = Some(param);
+                                }
                             }
                         }
-                        return if changed {
-                            IngestResult::StateChanged
+                        return if changed_count > 0 {
+                            IngestOutcome::StateChanged {
+                                touched_param: if changed_count == 1 { last_touched } else { None },
+                                request_pull: false,
+                            }
                         } else {
-                            IngestResult::Ignored
+                            IngestOutcome::Ignored
                         };
                     }
-                    return IngestResult::Ignored;
+                    return IngestOutcome::Ignored;
                 }
             }
         }
 
         // Handle front-panel Control Change when MIDI Control is ON
         if (raw_msg[0] & 0xF0) == 0xB0 && raw_msg.len() >= 3 {
+            let ch = raw_msg[0] & 0x0F;
+            if !state.omni_hw_rx && ch != (state.midi_channel & 0x0F) {
+                return IngestOutcome::Ignored;
+            }
             let cc = raw_msg[1] & 0x7F;
             let val = raw_msg[2] & 0x7F;
             if let Some((param, decoded)) = decode_cs_cc(cc, val) {
                 let clamped = param.clamp(decoded);
                 if state.tg_bytes[param.offset()] != clamped {
                     state.tg_bytes[param.offset()] = clamped;
-                    return IngestResult::StateChanged;
+                    return IngestOutcome::StateChanged {
+                        touched_param: Some(param),
+                        request_pull: false,
+                    };
                 }
             }
         }
 
-        IngestResult::Ignored
+        IngestOutcome::Ignored
+    }
+
+    fn recognizes_hardware_cc(&self, state: &Self::State, channel: u8, cc: u8) -> bool {
+        (state.omni_hw_rx || (channel & 0x0F) == (state.midi_channel & 0x0F))
+            && decode_cs_cc(cc, 0).is_some()
     }
 
     fn apply_edit(&self, state: &mut Self::State, cmd: Self::EditCmd, out: &mut OutboundQueue) {
@@ -547,9 +584,11 @@ impl SynthDevice for RefaceCs {
     fn reset_state(&self, state: &mut Self::State) {
         let dev_id = state.device_id;
         let ch = state.midi_channel;
+        let omni = state.omni_hw_rx;
         *state = RefaceCsState::default();
         state.device_id = dev_id;
         state.midi_channel = ch;
+        state.omni_hw_rx = omni;
     }
 
     fn sanitize_state(&self, state: &mut Self::State) {
@@ -647,13 +686,16 @@ mod tests {
         );
 
         let mut dst = RefaceCsState::default();
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[0]), IngestResult::Partial);
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[1]), IngestResult::Partial);
+        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[0]), IngestOutcome::Partial);
+        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[1]), IngestOutcome::Partial);
         // Not committed until Footer arrives
         assert_ne!(dst.tg_bytes, src.tg_bytes);
         assert_eq!(
             dev.ingest_hardware_midi(&mut dst, 0, frames[2]),
-            IngestResult::StateChanged
+            IngestOutcome::StateChanged {
+                touched_param: None,
+                request_pull: false,
+            }
         );
         assert_eq!(dst.tg_bytes, src.tg_bytes);
     }
@@ -664,10 +706,14 @@ mod tests {
         let mut state = RefaceCsState::default();
         let mut q = OutboundQueue::new(20);
 
-        // Active Sensing 0xFE is cleanly ignored
+        // Active Sensing 0xFE and Clock 0xF8 are cleanly ignored
         assert_eq!(
             dev.ingest_hardware_midi(&mut state, 0, &[0xFE]),
-            IngestResult::Ignored
+            IngestOutcome::Ignored
+        );
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut state, 0, &[0xF8]),
+            IngestOutcome::Ignored
         );
 
         // Cutoff Parameter Change has no byte count and no checksum, and coalesces
@@ -684,8 +730,134 @@ mod tests {
         // Front-panel CC ingestion (CC 80 = OSC Type -> 64 => Oscillator Sync [2])
         assert_eq!(
             dev.ingest_hardware_midi(&mut state, 0, &[0xB0, 80, 64]),
-            IngestResult::StateChanged
+            IngestOutcome::StateChanged {
+                touched_param: Some(RefaceCsParamId::OscType),
+                request_pull: false,
+            }
         );
         assert_eq!(state.param(RefaceCsParamId::OscType), 2);
+        // Repeated unchanged value returns Ignored
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut state, 0, &[0xB0, 80, 64]),
+            IngestOutcome::Ignored
+        );
+    }
+
+    #[test]
+    fn cs_all_17_ccs_bucket_boundaries_channel_filter_and_roundtrip() {
+        let dev = RefaceCs::new();
+        let mut state = RefaceCsState::default();
+
+        // Exact 5-bucket boundaries for CC 17 (EffectType), CC 78 (LfoAssign), CC 80 (OscType)
+        let bucket_cases = [
+            (0u8, 0u8),
+            (25, 0),
+            (26, 1),
+            (51, 1),
+            (52, 2),
+            (76, 2),
+            (77, 3),
+            (102, 3),
+            (103, 4),
+            (127, 4),
+        ];
+        for (cc, param) in [
+            (17u8, RefaceCsParamId::EffectType),
+            (78u8, RefaceCsParamId::LfoAssign),
+            (80u8, RefaceCsParamId::OscType),
+        ] {
+            // Reset to a value different from 0 so first 0 triggers StateChanged
+            state.set_param(param, 4);
+            for &(cc_val, expected_bucket) in &bucket_cases {
+                let prev = state.param(param);
+                let out = dev.ingest_hardware_midi(&mut state, 0, &[0xB0, cc, cc_val]);
+                if prev == expected_bucket {
+                    assert_eq!(out, IngestOutcome::Ignored);
+                } else {
+                    assert_eq!(
+                        out,
+                        IngestOutcome::StateChanged {
+                            touched_param: Some(param),
+                            request_pull: false,
+                        }
+                    );
+                }
+                assert_eq!(state.param(param), expected_bucket);
+            }
+        }
+
+        // All 14 continuous CCs + 3 stepped CCs roundtrip against Bulk Dump tg_bytes
+        let mut cc_state = RefaceCsState::default();
+        let cc_targets: &[(u8, u8, RefaceCsParamId, u8)] = &[
+            (78, 95, RefaceCsParamId::LfoAssign, 3),
+            (77, 41, RefaceCsParamId::LfoDepth, 41),
+            (76, 88, RefaceCsParamId::LfoSpeed, 88),
+            (20, 37, RefaceCsParamId::Portamento, 37),
+            (80, 32, RefaceCsParamId::OscType, 1),
+            (81, 53, RefaceCsParamId::OscTexture, 53),
+            (82, 91, RefaceCsParamId::OscMod, 91),
+            (74, 72, RefaceCsParamId::Cutoff, 72),
+            (71, 65, RefaceCsParamId::Resonance, 65),
+            (83, 100, RefaceCsParamId::EgBalance, 100),
+            (73, 15, RefaceCsParamId::EgAttack, 15),
+            (75, 48, RefaceCsParamId::EgDecay, 48),
+            (79, 110, RefaceCsParamId::EgSustain, 110),
+            (72, 33, RefaceCsParamId::EgRelease, 33),
+            (17, 64, RefaceCsParamId::EffectType, 2),
+            (18, 79, RefaceCsParamId::EffectDepth, 79),
+            (19, 12, RefaceCsParamId::EffectRate, 12),
+        ];
+        for &(cc, cc_val, param, expected) in cc_targets {
+            let outcome = dev.ingest_hardware_midi(&mut cc_state, 0, &[0xB0, cc, cc_val]);
+            assert_eq!(
+                outcome,
+                IngestOutcome::StateChanged {
+                    touched_param: Some(param),
+                    request_pull: false,
+                }
+            );
+            assert_eq!(cc_state.param(param), expected);
+        }
+
+        // Build equivalent state via Bulk Dump and verify identical tg_bytes
+        let mut expected_state = RefaceCsState::default();
+        for &(_, _, param, expected) in cc_targets {
+            expected_state.set_param(param, expected);
+        }
+        let syx = export_device_sync_syx(&dev, &expected_state, false);
+        let frames = split_syx_frames(&syx);
+        let mut bulk_state = RefaceCsState::default();
+        for f in frames {
+            dev.ingest_hardware_midi(&mut bulk_state, 0, f);
+        }
+        assert_eq!(cc_state.tg_bytes, bulk_state.tg_bytes);
+
+        // Channel filter when omni_hw_rx == false
+        cc_state.omni_hw_rx = false;
+        cc_state.midi_channel = 2; // Ch 3
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut cc_state, 0, &[0xB0, 74, 10]),
+            IngestOutcome::Ignored
+        );
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut cc_state, 0, &[0xB2, 74, 10]),
+            IngestOutcome::StateChanged {
+                touched_param: Some(RefaceCsParamId::Cutoff),
+                request_pull: false,
+            }
+        );
+        assert_eq!(cc_state.param(RefaceCsParamId::Cutoff), 10);
+
+        // Enabling Live HW Sync emits System Parameter Change 00 00 0E = 01 (MIDI Control ON)
+        let mut sync_q = OutboundQueue::new(20);
+        dev.set_hardware_sync_mode(&cc_state, false, &mut sync_q);
+        assert!(sync_q.is_empty());
+        dev.set_hardware_sync_mode(&cc_state, true, &mut sync_q);
+        let pkts: Vec<_> = sync_q.drain_all_sysex().collect();
+        assert_eq!(pkts.len(), 1);
+        assert_eq!(
+            pkts[0].as_slice(),
+            &[0xF0, 0x43, 0x10, 0x7F, 0x1C, 0x03, 0x00, 0x00, 0x0E, 0x01, 0xF7]
+        );
     }
 }

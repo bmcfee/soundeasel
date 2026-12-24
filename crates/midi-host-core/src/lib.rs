@@ -16,7 +16,7 @@ pub mod syx;
 pub mod telemetry;
 pub mod tempo;
 
-pub use device::{IngestResult, SyncScope, SynthDevice};
+pub use device::{is_midi_realtime, IngestOutcome, MidiEditOrigin, SyncScope, SynthDevice};
 pub use learn::{
     BindingBadge, MidiAction, MidiBindingEntry, MidiBindingKey, MidiLearnEngine, MidiMappingTable,
     TakeoverState, DEFAULT_CONTEXT_BANK_CCS, SOFT_TAKEOVER_TOLERANCE_STEPS,

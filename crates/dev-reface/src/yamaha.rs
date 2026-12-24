@@ -30,6 +30,8 @@ pub const MODEL_DX: u8 = 0x05;
 pub const SYSTEM_BASE_ADDR: [u8; 3] = [0x00, 0x00, 0x00];
 /// System MIDI Receive Channel parameter address (`00 00 01`).
 pub const SYSTEM_RX_CHANNEL_ADDR: [u8; 3] = [0x00, 0x00, 0x01];
+/// System MIDI Control parameter address (`00 00 0E`).
+pub const SYSTEM_MIDI_CONTROL_ADDR: [u8; 3] = [0x00, 0x00, 0x0E];
 /// Voice / TG Bulk Header address (`0E 0F 00`).
 pub const BULK_HEADER_ADDR: [u8; 3] = [0x0E, 0x0F, 0x00];
 /// Voice / TG Bulk Footer address (`0F 0F 00`).
@@ -207,6 +209,30 @@ pub fn encode_receive_channel_change(device_id: u8, model_id: u8, rx_channel: u8
         .to_vec()
 }
 
+/// Builds a zero-allocation [`OutboundPacket`] for a System Parameter Change setting
+/// MIDI Control (`00 00 0E`): `0` = Off, `1` = On.
+pub fn midi_control_packet(
+    port: u8,
+    device_id: u8,
+    model_id: u8,
+    enabled: bool,
+) -> OutboundPacket {
+    param_change_packet(
+        port,
+        device_id,
+        model_id,
+        SYSTEM_MIDI_CONTROL_ADDR,
+        &[u8::from(enabled)],
+    )
+}
+
+/// Encodes a System Parameter Change setting MIDI Control (`00 00 0E`) into a `Vec<u8>`.
+pub fn encode_midi_control_change(device_id: u8, model_id: u8, enabled: bool) -> Vec<u8> {
+    midi_control_packet(0, device_id, model_id, enabled)
+        .as_slice()
+        .to_vec()
+}
+
 /// Parses and validates an incoming Yamaha Reface SysEx frame for `expected_model`.
 ///
 /// Returns `None` for non-SysEx messages, realtime bytes (such as `0xFE` Active Sensing),
@@ -352,6 +378,18 @@ mod tests {
         assert_eq!(
             dx_op2_lvl,
             vec![0xF0, 0x43, 0x10, 0x7F, 0x1C, 0x05, 0x31, 0x01, 0x12, 0x64, 0xF7]
+        );
+    }
+
+    #[test]
+    fn golden_midi_control_on_bytes() {
+        assert_eq!(
+            encode_midi_control_change(0, MODEL_CS, true),
+            vec![0xF0, 0x43, 0x10, 0x7F, 0x1C, 0x03, 0x00, 0x00, 0x0E, 0x01, 0xF7]
+        );
+        assert_eq!(
+            encode_midi_control_change(0, MODEL_DX, true),
+            vec![0xF0, 0x43, 0x10, 0x7F, 0x1C, 0x05, 0x00, 0x00, 0x0E, 0x01, 0xF7]
         );
     }
 }
