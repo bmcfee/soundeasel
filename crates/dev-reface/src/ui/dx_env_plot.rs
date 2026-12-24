@@ -441,7 +441,7 @@ pub fn render_overlaid_envelope_plot(
                         break;
                     }
                     let tx = time_to_x(tick_s);
-                    if tx - last_tick_x < 38.0 {
+                    if tx - last_tick_x < 38.0 || tx > ruler_rect.right() - 28.0 {
                         continue;
                     }
                     last_tick_x = tx;

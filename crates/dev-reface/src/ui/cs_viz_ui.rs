@@ -93,7 +93,7 @@ pub fn render_cs_viz_workspace(
     let eval = evaluate_cs_envelopes_at(&snap, cfg.note_hold_s, cfg.scrubber_time_s);
 
     let mut out = CsVizOutput::default();
-    let w = avail_w.max(260.0);
+    let w = (avail_w - 14.0).max(260.0);
 
     let resp = if w >= 680.0 {
         let gap = 6.0f32;
@@ -1226,7 +1226,7 @@ fn render_cs_envelope_plot(
                         break;
                     }
                     let tx = t_to_px(tick_s);
-                    if tx - last_tx < 40.0 {
+                    if tx - last_tx < 40.0 || tx > ruler_rect.right() - 28.0 {
                         continue;
                     }
                     last_tx = tx;
@@ -1609,13 +1609,22 @@ pub fn render_cs_effect_mini_plot(
                     1.8,
                 );
             }
-            painter.text(
-                Pos2::new(plot.right() - 2.0, plot.bottom() - 1.0),
-                egui::Align2::RIGHT_BOTTOM,
-                format!("{delay_ms:.0}ms"),
+            let delay_lbl = format!("{delay_ms:.0}ms");
+            let galley = painter.layout_no_wrap(
+                delay_lbl,
                 egui::FontId::monospace(7.5),
-                Color32::from_gray(200),
+                Color32::from_gray(220),
             );
+            let badge = Rect::from_min_size(
+                Pos2::new(plot.right() - galley.size().x - 4.0, plot.top()),
+                galley.size() + Vec2::new(4.0, 2.0),
+            );
+            painter.rect_filled(
+                badge,
+                CornerRadius::same(2),
+                Color32::from_rgba_unmultiplied(14, 17, 23, 215),
+            );
+            painter.galley(badge.min + Vec2::new(2.0, 1.0), galley, Color32::from_gray(220));
         }
         CsEffectPlot::ModFilter { points, is_phaser } => {
             let pts: Vec<Pos2> = points

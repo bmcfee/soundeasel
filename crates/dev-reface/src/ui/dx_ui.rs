@@ -1518,7 +1518,7 @@ impl RefaceDxUi {
         device: &RefaceDx,
         ctx: &mut HostUiContext<'_, RefaceDx>,
     ) {
-        let avail_w = ui.available_width().max(260.0);
+        let avail_w = (ui.available_width() - 12.0).max(260.0);
         let prev_hover = self.last_hovered_op;
 
         let (algo_out, env_out) = if avail_w >= 680.0 {
