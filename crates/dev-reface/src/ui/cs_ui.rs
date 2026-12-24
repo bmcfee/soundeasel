@@ -13,25 +13,32 @@ use midi_host_ui::{default_patches_dir, HostUiContext, SynthUi};
 use crate::cs::{RefaceCs, RefaceCsCmd, RefaceCsParamId, RefaceCsState, CS_TG_LEN};
 use crate::data::cs_catalog;
 use crate::ui::browser_util::{
-    detect_soundmondo_dir, filter_entries, next_random_index, sanitize_filename,
-    scan_patch_directory, LibraryEntry,
+    detect_soundmondo_dir, filter_entries, format_count, friendly_dir_label, next_random_index,
+    paint_list_row_bg, sanitize_filename, scan_patch_directory, star_toggle_button,
+    AsyncPathPicker, BrowserPrefs, FolderPickerModal, LibraryEntry,
 };
 
-/// Yamaha Reface CS `egui` editor with signal-path layout and directory-backed Local Patch Bank
-/// (virtualized for fast browsing across 10k+ SoundMondo `.syx` archives).
+/// Yamaha Reface CS `egui` editor with signal-path layout and user-friendly Patch Bank browser
+/// (native OS folder picker, in-app folder modal, favorites, live search, Up/Down stepping,
+/// virtualized for 10k+ SoundMondo `.syx` archives).
 pub struct RefaceCsUi {
     bank_dir: PathBuf,
-    bank_dir_draft: String,
     bank_entries: Vec<LibraryEntry>,
     bank_filtered: Vec<usize>,
     bank_search: String,
+    favorites_only: bool,
     bank_selected_path: Option<PathBuf>,
+    scroll_to_filtered_pos: Option<usize>,
     bank_initialized: bool,
     rng_state: u64,
     save_as_syx: bool,
     receive_ch_choice: u8,
     pending_pull_save_seq: Option<u64>,
     show_bank_sidebar: bool,
+    prefs_path: PathBuf,
+    prefs: BrowserPrefs,
+    folder_picker: AsyncPathPicker,
+    folder_modal: FolderPickerModal,
     #[cfg(test)]
     last_layout_rects: CsLayoutRects,
 }
@@ -66,25 +73,26 @@ impl Default for CsLayoutRects {
 impl Default for RefaceCsUi {
     fn default() -> Self {
         let user_dir = default_patches_dir().join("reface_cs");
-        let dir = if !user_dir.is_dir() {
-            detect_soundmondo_dir("CS").unwrap_or(user_dir)
-        } else {
-            user_dir
-        };
-        let draft = dir.display().to_string();
+        let prefs_path = default_patches_dir().join("reface_cs_browser.json");
+        let dir = detect_soundmondo_dir("CS").unwrap_or(user_dir);
         Self {
             bank_dir: dir,
-            bank_dir_draft: draft,
             bank_entries: Vec::new(),
             bank_filtered: Vec::new(),
             bank_search: String::new(),
+            favorites_only: false,
             bank_selected_path: None,
+            scroll_to_filtered_pos: None,
             bank_initialized: false,
             rng_state: 0x5EED_C500_8765_4321,
             save_as_syx: false,
             receive_ch_choice: 0,
             pending_pull_save_seq: None,
             show_bank_sidebar: true,
+            prefs_path,
+            prefs: BrowserPrefs::default(),
+            folder_picker: AsyncPathPicker::default(),
+            folder_modal: FolderPickerModal::default(),
             #[cfg(test)]
             last_layout_rects: CsLayoutRects::default(),
         }
@@ -110,14 +118,26 @@ impl RefaceCsUi {
         }
     }
 
+    fn set_bank_dir(&mut self, dir: PathBuf) {
+        self.bank_dir = dir;
+        self.prefs.record_dir(&self.bank_dir);
+        self.prefs.save(&self.prefs_path);
+        self.refresh_bank();
+    }
+
     fn refresh_bank(&mut self) {
         self.bank_entries = scan_patch_directory(&self.bank_dir);
-        self.bank_filtered = filter_entries(&self.bank_entries, &self.bank_search);
+        self.rebuild_filter();
         self.bank_initialized = true;
     }
 
     fn rebuild_filter(&mut self) {
-        self.bank_filtered = filter_entries(&self.bank_entries, &self.bank_search);
+        self.bank_filtered = filter_entries(
+            &self.bank_entries,
+            &self.bank_search,
+            self.favorites_only,
+            &self.prefs.favorites,
+        );
     }
 
     fn current_filtered_pos(&self) -> Option<usize> {
@@ -300,9 +320,23 @@ impl RefaceCsUi {
         device: &RefaceCs,
         ctx: &mut HostUiContext<'_, RefaceCs>,
         max_width: f32,
+        body_height: f32,
     ) {
         if !self.bank_initialized {
+            self.prefs = BrowserPrefs::load(&self.prefs_path);
+            if let Some(last) = self.prefs.last_dir.clone() {
+                if last.is_dir() {
+                    self.bank_dir = last;
+                }
+            }
             self.refresh_bank();
+        }
+
+        if let Some(picked_dir) = self.folder_picker.poll() {
+            if picked_dir.is_dir() {
+                self.set_bank_dir(picked_dir.clone());
+                ctx.set_status(format!("Opened folder: {}", picked_dir.display()));
+            }
         }
 
         // Complete pending Pull+Save only when an actual hardware Bulk Dump commits
@@ -318,93 +352,182 @@ impl RefaceCsUi {
             }
         }
 
-        let inner_w = (max_width - 22.0).max(160.0);
+        // Keyboard Up/Down patch stepping when not typing in a text box
+        if !self.folder_modal.open
+            && !self.bank_filtered.is_empty()
+            && !ui.ctx().egui_wants_keyboard_input()
+        {
+            let step: Option<isize> = ui.input(|i| {
+                if i.key_pressed(egui::Key::ArrowDown) {
+                    Some(1)
+                } else if i.key_pressed(egui::Key::ArrowUp) {
+                    Some(-1)
+                } else {
+                    None
+                }
+            });
+            if let Some(delta) = step {
+                let count = self.bank_filtered.len();
+                let next = match self.current_filtered_pos() {
+                    Some(pos) if delta > 0 => (pos + 1) % count,
+                    Some(pos) => (pos + count - 1) % count,
+                    None if delta > 0 => 0,
+                    None => count - 1,
+                };
+                self.load_filtered_at(next, device, ctx);
+                self.scroll_to_filtered_pos = Some(next);
+            }
+        }
+
+        let inner_w = (max_width - 22.0).max(180.0);
+        let user_dir = Self::user_patches_dir();
+        let folder_label = friendly_dir_label(&self.bank_dir, "CS", &user_dir);
+
         let frame_resp = section_frame(Color32::from_rgb(20, 23, 29), Color32::from_rgb(52, 60, 74))
             .show(ui, |ui| {
                 ui.set_min_width(inner_w);
                 ui.set_max_width(inner_w);
+                ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
+
+                ui.label(
+                    RichText::new("PATCH LIBRARY")
+                        .strong()
+                        .size(11.5)
+                        .color(Color32::from_rgb(135, 200, 255)),
+                );
+
+                // ---- FOLDER SOURCE PICKER (Clean Dropdown + Native OS "Open...") ----
+                let mut switch_dir: Option<PathBuf> = None;
+                let mut open_in_app_modal = false;
+                let mut do_rescan = false;
+
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("PATCH BANK")
-                            .strong()
-                            .size(11.0)
-                            .color(Color32::from_rgb(135, 200, 255)),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Ref").on_hover_text("Rescan folder").clicked() {
-                            self.refresh_bank();
-                        }
-                        if ui
-                            .small_button("User")
-                            .on_hover_text("Jump to SoundEasel user Reface CS patches folder")
-                            .clicked()
-                        {
-                            self.bank_dir = Self::user_patches_dir();
-                            self.bank_dir_draft = self.bank_dir.display().to_string();
-                            self.refresh_bank();
-                        }
-                        if let Some(sm_dir) = detect_soundmondo_dir("CS") {
+                    let combo_w = (inner_w - 66.0).max(105.0);
+                    egui::ComboBox::from_id_salt("cs_bank_folder_combo")
+                        .selected_text(RichText::new(&folder_label).strong())
+                        .width(combo_w)
+                        .show_ui(ui, |ui| {
+                            if let Some(sm) = detect_soundmondo_dir("CS") {
+                                if ui
+                                    .selectable_label(self.bank_dir == sm, "SoundMondo CS")
+                                    .on_hover_text(sm.display().to_string())
+                                    .clicked()
+                                {
+                                    switch_dir = Some(sm);
+                                }
+                            }
                             if ui
-                                .small_button("SM")
-                                .on_hover_text(format!("Jump to {}", sm_dir.display()))
+                                .selectable_label(self.bank_dir == user_dir, "My Patches")
+                                .on_hover_text(user_dir.display().to_string())
                                 .clicked()
                             {
-                                self.bank_dir = sm_dir;
-                                self.bank_dir_draft = self.bank_dir.display().to_string();
-                                self.refresh_bank();
+                                let _ = fs::create_dir_all(&user_dir);
+                                switch_dir = Some(user_dir.clone());
                             }
+
+                            let sm_opt = detect_soundmondo_dir("CS");
+                            let recents: Vec<PathBuf> = self
+                                .prefs
+                                .recent_dirs
+                                .iter()
+                                .filter(|p| {
+                                    p.is_dir()
+                                        && **p != user_dir
+                                        && sm_opt.as_ref().is_none_or(|sm| **p != *sm)
+                                })
+                                .cloned()
+                                .collect();
+                            if !recents.is_empty() {
+                                ui.separator();
+                                ui.label(RichText::new("Recent Folders").size(10.0).weak());
+                                for recent in recents {
+                                    let lbl = friendly_dir_label(&recent, "CS", &user_dir);
+                                    if ui
+                                        .selectable_label(self.bank_dir == recent, lbl)
+                                        .on_hover_text(recent.display().to_string())
+                                        .clicked()
+                                    {
+                                        switch_dir = Some(recent);
+                                    }
+                                }
+                            }
+
+                            ui.separator();
+                            if ui.button("Browse Folders (In-App)...").clicked() {
+                                open_in_app_modal = true;
+                            }
+                            if ui.button("Rescan Current Folder").clicked() {
+                                do_rescan = true;
+                            }
+                        })
+                        .response
+                        .on_hover_text(self.bank_dir.display().to_string());
+
+                    if ui
+                        .add_enabled(
+                            !self.folder_picker.is_open(),
+                            egui::Button::new("Open...").min_size(Vec2::new(58.0, 20.0)),
+                        )
+                        .on_hover_text("Choose any folder containing .syx or .json patches")
+                        .clicked()
+                    {
+                        if !self.folder_picker.open_folder(
+                            "Choose Reface CS Patch Folder",
+                            &self.bank_dir,
+                            ui.ctx().clone(),
+                        ) {
+                            open_in_app_modal = true;
                         }
-                    });
-                });
-
-                ui.horizontal(|ui| {
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(&mut self.bank_dir_draft)
-                            .desired_width((inner_w - 36.0).max(100.0))
-                            .font(egui::TextStyle::Monospace),
-                    );
-                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        self.bank_dir = PathBuf::from(&self.bank_dir_draft);
-                        self.refresh_bank();
-                    }
-                    if ui.small_button("Go").clicked() {
-                        self.bank_dir = PathBuf::from(&self.bank_dir_draft);
-                        self.refresh_bank();
                     }
                 });
 
+                if let Some(dir) = switch_dir {
+                    self.set_bank_dir(dir);
+                }
+                if open_in_app_modal {
+                    self.folder_modal.open_at(&self.bank_dir);
+                }
+                if do_rescan {
+                    self.refresh_bank();
+                }
+
+                // ---- SEARCH BAR + FAVORITES FILTER ----
                 ui.horizontal(|ui| {
+                    let clear_w = if self.bank_search.is_empty() { 0.0 } else { 22.0 };
+                    let search_w = (inner_w - 28.0 - clear_w).max(100.0);
                     let search_resp = ui.add(
                         egui::TextEdit::singleline(&mut self.bank_search)
-                            .desired_width((inner_w - 82.0).max(76.0))
-                            .hint_text("Filter patches..."),
+                            .desired_width(search_w)
+                            .hint_text("Search patches (e.g. pad, bass)..."),
                     );
                     if search_resp.changed() {
                         self.rebuild_filter();
                     }
-                    if !self.bank_search.is_empty() && ui.small_button("x").clicked() {
+                    if !self.bank_search.is_empty()
+                        && ui.small_button("x").on_hover_text("Clear search").clicked()
+                    {
                         self.bank_search.clear();
                         self.rebuild_filter();
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format!(
-                                "{}/{}",
-                                self.bank_filtered.len(),
-                                self.bank_entries.len()
-                            ))
-                            .monospace()
-                            .size(9.5)
-                            .color(Color32::from_gray(170)),
-                        );
-                    });
+                    if star_toggle_button(ui, self.favorites_only, 20.0)
+                        .on_hover_text(if self.favorites_only {
+                            "Showing Favorites only (click to show all)"
+                        } else {
+                            "Filter to starred Favorites only"
+                        })
+                        .clicked()
+                    {
+                        self.favorites_only = !self.favorites_only;
+                        self.rebuild_filter();
+                    }
                 });
 
+                // ---- TRANSPORT ROW (Prev / Next / Random + Count) ----
                 ui.horizontal(|ui| {
                     let count = self.bank_filtered.len();
                     if ui
-                        .add_enabled(count > 0, egui::Button::new("<").small())
-                        .on_hover_text("Previous filtered patch")
+                        .add_enabled(count > 0, egui::Button::new("Prev").small())
+                        .on_hover_text("Previous patch (Up Arrow)")
                         .clicked()
                     {
                         let next = match self.current_filtered_pos() {
@@ -412,10 +535,11 @@ impl RefaceCsUi {
                             None => count - 1,
                         };
                         self.load_filtered_at(next, device, ctx);
+                        self.scroll_to_filtered_pos = Some(next);
                     }
                     if ui
-                        .add_enabled(count > 0, egui::Button::new(">").small())
-                        .on_hover_text("Next filtered patch")
+                        .add_enabled(count > 0, egui::Button::new("Next").small())
+                        .on_hover_text("Next patch (Down Arrow)")
                         .clicked()
                     {
                         let next = match self.current_filtered_pos() {
@@ -423,40 +547,169 @@ impl RefaceCsUi {
                             None => 0,
                         };
                         self.load_filtered_at(next, device, ctx);
+                        self.scroll_to_filtered_pos = Some(next);
                     }
                     if ui
-                        .add_enabled(count > 0, egui::Button::new("Rnd").small())
-                        .on_hover_text("Load a random patch from the current filter")
+                        .add_enabled(count > 0, egui::Button::new("Random").small())
+                        .on_hover_text("Audition a random patch from the current list")
                         .clicked()
                     {
                         if let Some(pos) = next_random_index(&mut self.rng_state, count) {
                             self.load_filtered_at(pos, device, ctx);
+                            self.scroll_to_filtered_pos = Some(pos);
                         }
                     }
-                    ui.checkbox(&mut self.save_as_syx, ".syx");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let count_txt = if self.bank_filtered.len() == self.bank_entries.len() {
+                            format!("{}", format_count(self.bank_entries.len()))
+                        } else {
+                            format!(
+                                "{}/{}",
+                                format_count(self.bank_filtered.len()),
+                                format_count(self.bank_entries.len())
+                            )
+                        };
+                        ui.label(
+                            RichText::new(count_txt)
+                                .size(10.0)
+                                .color(Color32::from_gray(165)),
+                        );
+                    });
                 });
 
+                // ---- VIRTUALIZED SPACIOUS PATCH LIST (24px rows) ----
+                let row_h = 24.0f32;
+                let list_h = (body_height - 200.0).clamp(150.0, 500.0);
+                let mut clicked_filtered: Option<usize> = None;
+                let mut toggle_fav_key: Option<String> = None;
+
+                let mut scroll = egui::ScrollArea::vertical()
+                    .id_salt("cs_patch_bank_scroll")
+                    .max_height(list_h)
+                    .auto_shrink([false, false]);
+                if let Some(target_pos) = self.scroll_to_filtered_pos.take() {
+                    let offset = (target_pos as f32 * (row_h + 2.0) - list_h * 0.35).max(0.0);
+                    scroll = scroll.vertical_scroll_offset(offset);
+                }
+
+                scroll.show_rows(ui, row_h, self.bank_filtered.len(), |ui, row_range| {
+                    ui.set_min_width(inner_w - 14.0);
+                    ui.set_max_width(inner_w - 14.0);
+                    ui.spacing_mut().item_spacing.y = 2.0;
+
+                    if self.bank_filtered.is_empty() {
+                        ui.add_space(12.0);
+                        let msg = if self.favorites_only {
+                            "No starred favorites match.\nClick a star next to any patch to favorite it."
+                        } else if !self.bank_search.is_empty() {
+                            "No patches match your search."
+                        } else {
+                            "No .syx or .json patches found here.\nClick Open... to choose a folder."
+                        };
+                        ui.label(RichText::new(msg).size(11.0).weak());
+                        return;
+                    }
+
+                    let row_w = (inner_w - 16.0).max(140.0);
+                    let name_w = (row_w - 26.0).max(100.0);
+
+                    for filtered_pos in row_range {
+                        let entry = &self.bank_entries[self.bank_filtered[filtered_pos]];
+                        let selected = self
+                            .bank_selected_path
+                            .as_ref()
+                            .is_some_and(|p| p == &entry.path);
+                        let is_fav = self.prefs.is_favorite(&entry.path_key);
+
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(row_w, row_h),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                let full_rect = ui.max_rect();
+                                let hovered = ui.rect_contains_pointer(full_rect);
+                                paint_list_row_bg(
+                                    ui,
+                                    full_rect,
+                                    selected,
+                                    hovered,
+                                    filtered_pos % 2 == 1,
+                                );
+
+                                ui.spacing_mut().item_spacing.x = 3.0;
+                                if star_toggle_button(ui, is_fav, 18.0)
+                                    .on_hover_text(if is_fav {
+                                        "Remove Favorite"
+                                    } else {
+                                        "Add Favorite"
+                                    })
+                                    .clicked()
+                                {
+                                    toggle_fav_key = Some(entry.path_key.clone());
+                                }
+
+                                let lbl = if entry.is_syx {
+                                    entry.display_name.clone()
+                                } else {
+                                    format!("{} [json]", entry.display_name)
+                                };
+                                let col = if selected {
+                                    Color32::WHITE
+                                } else {
+                                    Color32::from_gray(225)
+                                };
+                                let name_btn = ui
+                                    .add_sized(
+                                        Vec2::new(name_w, row_h - 2.0),
+                                        egui::Button::new(RichText::new(lbl).size(12.0).color(col))
+                                            .frame(false)
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(entry.path.display().to_string());
+                                if name_btn.clicked() {
+                                    clicked_filtered = Some(filtered_pos);
+                                }
+                            },
+                        );
+                    }
+                });
+
+                if let Some(key) = toggle_fav_key {
+                    self.prefs.toggle_favorite(&key);
+                    self.prefs.save(&self.prefs_path);
+                    if self.favorites_only {
+                        self.rebuild_filter();
+                    }
+                }
+                if let Some(pos) = clicked_filtered {
+                    self.load_filtered_at(pos, device, ctx);
+                }
+
+                // ---- SAVE / PULL FOOTER ----
+                ui.separator();
                 ui.horizontal(|ui| {
                     if ui
-                        .small_button("Save As")
-                        .on_hover_text("Save current patch into user patch bank folder")
+                        .small_button("Save Patch")
+                        .on_hover_text("Save current patch to My Patches folder")
                         .clicked()
                     {
                         let snap = ctx.persisted.clone();
                         match self.save_current_to_bank(device, &snap, self.save_as_syx) {
-                            Ok(p) => ctx.set_status(format!("Saved bank patch: {}", p.display())),
-                            Err(e) => ctx.set_status(format!("Bank save failed: {e}")),
+                            Ok(p) => ctx.set_status(format!("Saved patch: {}", p.display())),
+                            Err(e) => ctx.set_status(format!("Save failed: {e}")),
                         }
                     }
                     if ui
-                        .small_button("Pull + Save")
-                        .on_hover_text("Send Dump Request to Reface CS and save received voice to bank")
+                        .small_button("Pull & Save")
+                        .on_hover_text("Request live CS voice from hardware and save to My Patches")
                         .clicked()
                     {
                         self.pending_pull_save_seq = Some(ctx.device_state().bulk_ingest_seq);
                         ctx.push_cmd(RefaceCsCmd::RequestHardwareState);
                         ctx.set_status("Requested live CS patch - will auto-save on arrival...");
                     }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.checkbox(&mut self.save_as_syx, ".syx");
+                    });
                 });
 
                 if self.pending_pull_save_seq.is_some() {
@@ -470,50 +723,6 @@ impl RefaceCsUi {
                             self.pending_pull_save_seq = None;
                         }
                     });
-                }
-
-                ui.separator();
-
-                let mut clicked_filtered: Option<usize> = None;
-                let avail_h = (ui.available_height() - 6.0).max(160.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("cs_patch_bank_scroll")
-                    .max_height(avail_h)
-                    .auto_shrink([false, false])
-                    .show_rows(ui, 19.0, self.bank_filtered.len(), |ui, row_range| {
-                        ui.set_min_width(inner_w - 14.0);
-                        ui.set_max_width(inner_w - 14.0);
-                        if self.bank_filtered.is_empty() {
-                            ui.label(
-                                RichText::new("No .json / .syx patches match.")
-                                    .size(10.5)
-                                    .weak(),
-                            );
-                            return;
-                        }
-                        for filtered_pos in row_range {
-                            let entry = &self.bank_entries[self.bank_filtered[filtered_pos]];
-                            let tag = if entry.is_syx { "SYX" } else { "JSN" };
-                            let selected = self
-                                .bank_selected_path
-                                .as_ref()
-                                .is_some_and(|p| p == &entry.path);
-                            let lbl = format!("[{tag}] {}", entry.display_name);
-                            if ui
-                                .add_sized(
-                                    Vec2::new((inner_w - 16.0).max(120.0), 18.0),
-                                    egui::Button::selectable(selected, lbl).truncate(),
-                                )
-                                .on_hover_text(entry.path.display().to_string())
-                                .clicked()
-                            {
-                                clicked_filtered = Some(filtered_pos);
-                            }
-                        }
-                    });
-
-                if let Some(pos) = clicked_filtered {
-                    self.load_filtered_at(pos, device, ctx);
                 }
             });
         #[cfg(test)]
@@ -1091,8 +1300,8 @@ impl SynthUi<RefaceCs> for RefaceCsUi {
         ui.add_space(6.0);
 
         let avail = ui.available_size();
-        if self.show_bank_sidebar && avail.x >= 760.0 {
-            let sidebar_w = 240.0f32;
+        if self.show_bank_sidebar && avail.x >= 780.0 {
+            let sidebar_w = 270.0f32;
             let main_w = (avail.x - sidebar_w - 8.0).max(200.0);
             let body_h = avail.y.max(200.0);
             ui.horizontal_top(|ui| {
@@ -1102,7 +1311,7 @@ impl SynthUi<RefaceCs> for RefaceCsUi {
                     |ui| {
                         ui.set_min_width(sidebar_w);
                         ui.set_max_width(sidebar_w);
-                        self.render_bank_sidebar(ui, device, ctx, sidebar_w);
+                        self.render_bank_sidebar(ui, device, ctx, sidebar_w, body_h);
                     },
                 );
                 ui.add_space(6.0);
@@ -1135,7 +1344,7 @@ impl SynthUi<RefaceCs> for RefaceCsUi {
                     self.render_signal_path(ui, device, ctx);
                     if self.show_bank_sidebar {
                         ui.add_space(8.0);
-                        self.render_bank_sidebar(ui, device, ctx, full_w);
+                        self.render_bank_sidebar(ui, device, ctx, full_w, 440.0);
                     }
                 });
             #[cfg(test)]
@@ -1143,6 +1352,17 @@ impl SynthUi<RefaceCs> for RefaceCsUi {
                 self.last_layout_rects.signal_path = main_resp.inner_rect;
             }
             let _ = main_resp;
+        }
+
+        if let Some(chosen) = self.folder_modal.show(
+            ui.ctx(),
+            "cs_folder_picker_modal",
+            "Choose Reface CS Patch Folder",
+            "CS",
+            &Self::user_patches_dir(),
+        ) {
+            self.set_bank_dir(chosen.clone());
+            ctx.set_status(format!("Opened folder: {}", chosen.display()));
         }
     }
 }
@@ -1279,6 +1499,7 @@ mod tests {
         let dev = RefaceCs::new();
         let mut ui_state = RefaceCsUi::default();
         ui_state.bank_initialized = true;
+        ui_state.prefs_path = PathBuf::new();
         let mut persisted = HostPersistedState::for_device(&dev, RefaceCsState::default());
         let mut learn = MidiLearnEngine::default();
         let mut toolbar = HostToolbarState::for_device_slug("reface_cs");
@@ -1318,8 +1539,8 @@ mod tests {
         let r = ui_state.last_layout_rects;
         let sb = r.sidebar.expect("sidebar must render at 1220x780");
         assert!(
-            sb.width() >= 200.0 && sb.width() <= 250.0,
-            "sidebar must stay bounded around 240px, got {:?}",
+            sb.width() >= 245.0 && sb.width() <= 285.0 && sb.bottom() <= vp.y + 1.0,
+            "sidebar must stay bounded around 270px and within viewport height, got {:?}",
             sb
         );
         assert!(
