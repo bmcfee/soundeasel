@@ -12,10 +12,11 @@ use std::path::{Path, PathBuf};
 
 use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
 use midi_host_core::{
-    emit_panic, export_device_setup_smf, export_device_sync_syx, AbBuffer, AuditionMode,
-    AuditionTrigger, BindingBadge, HostPersistedState, MidiLearnEngine, OutboundQueue,
-    SceneTriggerConfig, SceneTriggerKind, StateHistory, SyncScope, SynthDevice, TelemetrySnapshot,
-    DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN, DIN_MIDI_MAX_BYTES_PER_SEC, NUM_SCENE_SLOTS,
+    emit_panic, export_device_setup_smf, export_device_sync_syx, split_syx_frames, AbBuffer,
+    AuditionMode, AuditionTrigger, BindingBadge, HostPersistedState, IngestResult,
+    MidiLearnEngine, OutboundQueue, SceneTriggerConfig, SceneTriggerKind, StateHistory, SyncScope,
+    SynthDevice, TelemetrySnapshot, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN, DIN_MIDI_MAX_BYTES_PER_SEC,
+    NUM_SCENE_SLOTS,
 };
 
 /// High-level host actions emitted by [`render_host_toolbar`].
@@ -51,6 +52,10 @@ pub enum HostUiAction {
     TriggerAudition(AuditionTrigger),
     /// All Notes Off + All Sound Off panic was triggered (clear audition/router state).
     Panic,
+    /// User requested a live hardware dump via [`SynthDevice::request_hardware_state`].
+    PullFromHardware,
+    /// User imported a `.syx` file into device state.
+    ImportSyx,
 }
 
 /// Non-persisted per-session Undo/Redo history and A/B comparison buffers.
@@ -1225,6 +1230,7 @@ pub trait SynthUi<D: SynthDevice> {
 enum FileModalMode {
     SavePatch,
     LoadPatch,
+    ImportSyx,
     ExportSyx,
     ExportMid,
 }
@@ -1265,8 +1271,10 @@ pub struct HostToolbarState {
     patches_dir: PathBuf,
     patch_path: String,
     syx_path: String,
+    import_syx_path: String,
     mid_path: String,
     include_reset_in_syx: bool,
+    send_imported_syx_to_hw: bool,
     include_reset_in_mid: bool,
     smf_bpm: f64,
     smf_ppqn: u16,
@@ -1276,6 +1284,7 @@ pub struct HostToolbarState {
     pub follow_active_part: bool,
     pub audition_mode: AuditionMode,
     discovered_patches: Vec<PathBuf>,
+    discovered_syx: Vec<PathBuf>,
 }
 
 impl Default for HostToolbarState {
@@ -1292,9 +1301,11 @@ impl HostToolbarState {
             modal: None,
             patch_path: dir.join(format!("{device_slug}_patch.json")).display().to_string(),
             syx_path: dir.join(format!("{device_slug}_sync.syx")).display().to_string(),
+            import_syx_path: dir.join(format!("{device_slug}_sync.syx")).display().to_string(),
             mid_path: dir.join(format!("{device_slug}_setup.mid")).display().to_string(),
             patches_dir: dir,
             include_reset_in_syx: true,
+            send_imported_syx_to_hw: true,
             include_reset_in_mid: true,
             smf_bpm: DEFAULT_SMF_BPM,
             smf_ppqn: DEFAULT_SMF_PPQN,
@@ -1304,24 +1315,31 @@ impl HostToolbarState {
             follow_active_part: false,
             audition_mode: AuditionMode::Note,
             discovered_patches: Vec::new(),
+            discovered_syx: Vec::new(),
         }
     }
 
     fn refresh_discovered_patches(&mut self) {
         self.discovered_patches.clear();
+        self.discovered_syx.clear();
         for dir in [self.patches_dir.as_path(), Path::new("patches")] {
             if let Ok(read_dir) = fs::read_dir(dir) {
                 for entry in read_dir.flatten() {
                     let p = entry.path();
-                    if p.extension().and_then(|e| e.to_str()) == Some("json")
-                        && !self.discovered_patches.contains(&p)
-                    {
-                        self.discovered_patches.push(p);
+                    match p.extension().and_then(|e| e.to_str()) {
+                        Some("json") if !self.discovered_patches.contains(&p) => {
+                            self.discovered_patches.push(p);
+                        }
+                        Some("syx") if !self.discovered_syx.contains(&p) => {
+                            self.discovered_syx.push(p);
+                        }
+                        _ => {}
                     }
                 }
             }
         }
         self.discovered_patches.sort();
+        self.discovered_syx.sort();
     }
 }
 
@@ -1373,7 +1391,7 @@ pub fn render_host_toolbar<D: SynthDevice>(
         ui.separator();
         port_controls(ui);
         ui.separator();
-        render_telemetry_strip(ui, &ctx.telemetry);
+        render_telemetry_strip(ui, &ctx.telemetry, device.max_polyphony());
     });
 
     ui.add_space(1.0);
@@ -1402,6 +1420,9 @@ pub fn render_host_toolbar<D: SynthDevice>(
             out.clear();
             device.reset_state(&mut ctx.persisted.device_state);
             device.reset_messages(&ctx.persisted.device_state, out);
+            if out.is_empty() {
+                device.sync_hardware(&ctx.persisted.device_state, out);
+            }
             ctx.persisted.active_scene = None;
             ctx.state_replaced = true;
             ctx.clear_queue_requested = true;
@@ -1529,6 +1550,18 @@ pub fn render_host_toolbar<D: SynthDevice>(
 
         ui.separator();
 
+        if device.supports_hardware_pull() {
+            if ui
+                .button("Pull from Hardware")
+                .on_hover_text("Request the current voice/patch from connected hardware via Dump Request SysEx")
+                .clicked()
+            {
+                device.request_hardware_state(&ctx.persisted.device_state, out);
+                ctx.push_action(HostUiAction::PullFromHardware);
+                ctx.set_status("Sent hardware Dump Request — awaiting bulk reply...");
+            }
+        }
+
         if ui
             .button("Sync Full")
             .on_hover_text("Transmit all non-default global, EFX, and per-part parameters to hardware")
@@ -1593,6 +1626,16 @@ pub fn render_host_toolbar<D: SynthDevice>(
         if ui.button("Load Patch").clicked() {
             toolbar.refresh_discovered_patches();
             toolbar.modal = Some(FileModalMode::LoadPatch);
+        }
+        if device.supports_hardware_pull() {
+            if ui
+                .button("Import .syx")
+                .on_hover_text("Import a raw .syx bulk dump file into the editor")
+                .clicked()
+            {
+                toolbar.refresh_discovered_patches();
+                toolbar.modal = Some(FileModalMode::ImportSyx);
+            }
         }
         if ui.button("Export .syx").clicked() {
             toolbar.modal = Some(FileModalMode::ExportSyx);
@@ -1785,7 +1828,7 @@ pub fn render_host_toolbar<D: SynthDevice>(
     render_scene_modals(ui, ctx, toolbar);
 }
 
-fn render_telemetry_strip(ui: &mut egui::Ui, telemetry: &TelemetrySnapshot) {
+fn render_telemetry_strip(ui: &mut egui::Ui, telemetry: &TelemetrySnapshot, max_polyphony: u16) {
     let util = telemetry.utilization.clamp(0.0, 1.0);
     let bar_color = if telemetry.utilization > 0.85 {
         Color32::from_rgb(235, 75, 65)
@@ -1837,7 +1880,8 @@ fn render_telemetry_strip(ui: &mut egui::Ui, telemetry: &TelemetrySnapshot) {
     )
     .on_hover_text("Pending paced SysEx packets in OutboundQueue");
 
-    let v_color = if telemetry.total_held_voices >= 56 {
+    let warn_voices = ((u32::from(max_polyphony) * 7) / 8).max(1) as u16;
+    let v_color = if telemetry.total_held_voices >= warn_voices {
         Color32::from_rgb(235, 95, 75)
     } else if telemetry.total_held_voices > 0 {
         Color32::from_rgb(130, 215, 170)
@@ -1845,12 +1889,12 @@ fn render_telemetry_strip(ui: &mut egui::Ui, telemetry: &TelemetrySnapshot) {
         Color32::from_gray(165)
     };
     ui.label(
-        RichText::new(format!("V:{}/64", telemetry.total_held_voices))
+        RichText::new(format!("V:{}/{}", telemetry.total_held_voices, max_polyphony))
             .monospace()
             .size(10.0)
             .color(v_color),
     )
-    .on_hover_text("Active held MIDI voices (SC-88Pro 64-voice polyphony reference)");
+    .on_hover_text(format!("Active held MIDI voices ({max_polyphony}-voice polyphony reference)"));
 }
 
 fn render_scene_strip<D: SynthDevice>(
@@ -2224,6 +2268,7 @@ fn render_file_modal<D: SynthDevice>(
     let title = match mode {
         FileModalMode::SavePatch => "Save Patch (.json)",
         FileModalMode::LoadPatch => "Load Patch (.json)",
+        FileModalMode::ImportSyx => "Import SysEx (.syx)",
         FileModalMode::ExportSyx => "Export SysEx (.syx)",
         FileModalMode::ExportMid => "Export Setup MIDI (.mid)",
     };
@@ -2308,6 +2353,82 @@ fn render_file_modal<D: SynthDevice>(
                                 close_now = true;
                             }
                             Err(e) => ctx.set_status(format!("Load failed: {e}")),
+                        }
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close_now = true;
+                    }
+                });
+            }
+            FileModalMode::ImportSyx => {
+                ui.label("SysEx (.syx) file path:");
+                ui.text_edit_singleline(&mut toolbar.import_syx_path);
+                ui.checkbox(
+                    &mut toolbar.send_imported_syx_to_hw,
+                    "Sync imported patch to hardware",
+                );
+                if !toolbar.discovered_syx.is_empty() {
+                    ui.separator();
+                    ui.label(format!("Discovered .syx files ({}):", toolbar.patches_dir.display()));
+                    egui::ScrollArea::vertical()
+                        .max_height(140.0)
+                        .show(ui, |ui| {
+                            for p in &toolbar.discovered_syx {
+                                let label = p.display().to_string();
+                                if ui
+                                    .selectable_label(toolbar.import_syx_path == label, &label)
+                                    .clicked()
+                                {
+                                    toolbar.import_syx_path = label;
+                                }
+                            }
+                        });
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Import").clicked() {
+                        match fs::read(&toolbar.import_syx_path) {
+                            Ok(raw) => {
+                                let frames = split_syx_frames(&raw);
+                                let mut candidate = ctx.persisted.device_state.clone();
+                                let mut any_changed = false;
+                                for frame in &frames {
+                                    if device.ingest_hardware_midi(&mut candidate, 0, frame)
+                                        == IngestResult::StateChanged
+                                    {
+                                        any_changed = true;
+                                    }
+                                }
+                                if any_changed {
+                                    device.sanitize_state(&mut candidate);
+                                    if let Some(session) = ctx.session.as_deref_mut() {
+                                        session.history.push_undo_checkpoint_forced(
+                                            ctx.persisted.device_state.clone(),
+                                        );
+                                    }
+                                    ctx.persisted.device_state = candidate;
+                                    ctx.persisted.active_scene = None;
+                                    ctx.state_replaced = true;
+                                    ctx.unlatch_all();
+                                    ctx.push_action(HostUiAction::ImportSyx);
+                                    if toolbar.send_imported_syx_to_hw {
+                                        device.sync_hardware(&ctx.persisted.device_state, out);
+                                    }
+                                    ctx.set_status(format!(
+                                        "Imported {} SysEx frame(s) from {}",
+                                        frames.len(),
+                                        toolbar.import_syx_path
+                                    ));
+                                    close_now = true;
+                                } else {
+                                    ctx.set_status(format!(
+                                        "No recognized {} SysEx patch found in {} ({} frame(s))",
+                                        device.name(),
+                                        toolbar.import_syx_path,
+                                        frames.len()
+                                    ));
+                                }
+                            }
+                            Err(e) => ctx.set_status(format!("Import .syx failed: {e}")),
                         }
                     }
                     if ui.button("Cancel").clicked() {

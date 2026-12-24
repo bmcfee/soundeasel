@@ -27,10 +27,49 @@ pub fn export_device_sync_syx<D: SynthDevice>(
     drain_syx_bytes(&mut queue)
 }
 
+/// Splits a raw `.syx` byte buffer into individual `0xF0 ..= 0xF7` SysEx frames.
+///
+/// Any trailing or inter-frame padding bytes outside `0xF0 ..= 0xF7` are skipped.
+pub fn split_syx_frames(raw: &[u8]) -> Vec<&[u8]> {
+    let mut frames = Vec::new();
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == 0xF0 {
+            let start = i;
+            i += 1;
+            while i < raw.len() && raw[i] != 0xF7 {
+                // If a nested 0xF0 starts before 0xF7, restart from the new frame
+                if raw[i] == 0xF0 {
+                    break;
+                }
+                i += 1;
+            }
+            if i < raw.len() && raw[i] == 0xF7 {
+                frames.push(&raw[start..=i]);
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    frames
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::OutboundPacket;
+
+    #[test]
+    fn split_syx_frames_extracts_all_frames() {
+        let raw = [
+            0x00, 0xF0, 0x43, 0x00, 0xF7, 0xFE, 0xF0, 0x43, 0x01, 0x02, 0xF7, 0xF0, 0x43,
+        ];
+        let frames = split_syx_frames(&raw);
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0], &[0xF0, 0x43, 0x00, 0xF7]);
+        assert_eq!(frames[1], &[0xF0, 0x43, 0x01, 0x02, 0xF7]);
+    }
 
     #[test]
     fn drain_syx_bytes_concatenates_only_sysex_in_order() {

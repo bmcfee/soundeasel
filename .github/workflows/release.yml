@@ -27,6 +27,8 @@ jobs:
 
       - name: Validate SC-88Pro JSON tables
         run: python3 scripts/validate_sc88pro_data.py
+      - name: Validate Reface CS/DX JSON tables
+        run: python3 scripts/validate_reface_data.py
       - name: Verify exported .reabank and .midnam files are in sync
         run: python3 scripts/export_bank_files.py --check
 
@@ -98,7 +100,8 @@ jobs:
             libgl1-mesa-dev \
             libx11-dev \
             libxcb1-dev \
-            libxkbcommon-dev
+            libxkbcommon-dev \
+            desktop-file-utils
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -109,21 +112,35 @@ jobs:
       - name: Run platform tests
         run: cargo test --workspace --all-targets
 
-      - name: Build standalone binary
-        run: cargo build --release -p sc88pro-standalone --bin soundeasel-sc88pro
+      - name: Build standalone binaries
+        run: |
+          cargo build --release -p sc88pro-standalone --bin soundeasel-sc88pro
+          cargo build --release -p reface-cs-standalone --bin soundeasel-reface-cs
+          cargo build --release -p reface-dx-standalone --bin soundeasel-reface-dx
 
-      - name: Bundle CLAP plugin
-        run: cargo xtask bundle sc88pro-clap --release
+      - name: Bundle CLAP plugins
+        run: |
+          cargo xtask bundle sc88pro-clap --release
+          cargo xtask bundle reface-cs-clap --release
+          cargo xtask bundle reface-dx-clap --release
 
       - name: Package Unix archive (.tar.gz)
         if: matrix.archive == 'tar.gz'
         shell: bash
         run: |
           set -euo pipefail
-          STAGE="soundeasel-sc88pro-${{ steps.version.outputs.tag }}-${{ matrix.target }}"
+          STAGE="soundeasel-${{ steps.version.outputs.tag }}-${{ matrix.target }}"
           mkdir -p "dist/${STAGE}"
           cp -R target/bundled/soundeasel-sc88pro.clap "dist/${STAGE}/"
+          cp -R target/bundled/soundeasel-reface-cs.clap "dist/${STAGE}/"
+          cp -R target/bundled/soundeasel-reface-dx.clap "dist/${STAGE}/"
           cp target/release/soundeasel-sc88pro "dist/${STAGE}/"
+          cp target/release/soundeasel-reface-cs "dist/${STAGE}/"
+          cp target/release/soundeasel-reface-dx "dist/${STAGE}/"
+          if [[ "${{ runner.os }}" == "Linux" ]]; then
+            cp -R packaging/linux/applications "dist/${STAGE}/applications"
+            cp -R packaging/linux/icons "dist/${STAGE}/icons"
+          fi
           cp -R exports "dist/${STAGE}/exports"
           cp LICENSE* "dist/${STAGE}/" 2>/dev/null || true
           COPYFILE_DISABLE=1 tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
@@ -136,15 +153,33 @@ jobs:
             fi
           )
 
+      - name: Package Debian desktop application package (.deb)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x scripts/package_deb.sh
+          ./scripts/package_deb.sh --version "${{ steps.version.outputs.tag }}" --out-dir dist
+          (
+            cd dist
+            for deb in *.deb; do
+              sha256sum "${deb}" > "${deb}.sha256"
+            done
+          )
+
       - name: Package Windows archive (.zip)
         if: matrix.archive == 'zip'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $stage = "soundeasel-sc88pro-${{ steps.version.outputs.tag }}-${{ matrix.target }}"
+          $stage = "soundeasel-${{ steps.version.outputs.tag }}-${{ matrix.target }}"
           New-Item -ItemType Directory -Force -Path "dist/$stage" | Out-Null
           Copy-Item -Recurse "target/bundled/soundeasel-sc88pro.clap" "dist/$stage/"
+          Copy-Item -Recurse "target/bundled/soundeasel-reface-cs.clap" "dist/$stage/"
+          Copy-Item -Recurse "target/bundled/soundeasel-reface-dx.clap" "dist/$stage/"
           Copy-Item "target/release/soundeasel-sc88pro.exe" "dist/$stage/"
+          Copy-Item "target/release/soundeasel-reface-cs.exe" "dist/$stage/"
+          Copy-Item "target/release/soundeasel-reface-dx.exe" "dist/$stage/"
           Copy-Item -Recurse "exports" "dist/$stage/exports"
           Compress-Archive -Path "dist/$stage" -DestinationPath "dist/$stage.zip" -Force
           $hash = (Get-FileHash -Algorithm SHA256 "dist/$stage.zip").Hash.ToLower()
@@ -155,6 +190,7 @@ jobs:
         with:
           name: release-${{ matrix.target }}
           path: |
+            dist/*.deb
             dist/*.tar.gz
             dist/*.zip
             dist/*.sha256
@@ -189,15 +225,28 @@ jobs:
         with:
           generate_release_notes: true
           files: |
+            release-assets/*.deb
             release-assets/*.tar.gz
             release-assets/*.zip
             release-assets/SHA256SUMS.txt
           body: |
             ## Pre-built Assets
 
-            Each archive contains the **CLAP plugin** (`soundeasel-sc88pro.clap`), the **standalone desktop controller** (`soundeasel-sc88pro`), and DAW bank definition files (`exports/sc88pro.reabank` & `exports/sc88pro.midnam`).
+            ### Supported Hardware Synthesizers
+            - **Roland SC-88Pro** (`soundeasel-sc88pro` + `soundeasel-sc88pro.clap`)
+            - **Yamaha Reface CS** (`soundeasel-reface-cs` + `soundeasel-reface-cs.clap`)
+            - **Yamaha Reface DX** (`soundeasel-reface-dx` + `soundeasel-reface-dx.clap`)
 
-            ### CLAP Installation Paths
-            - **Linux**: `~/.clap/soundeasel-sc88pro.clap`
-            - **macOS (Apple Silicon)**: `~/Library/Audio/Plug-Ins/CLAP/soundeasel-sc88pro.clap` *(unsigned build; if Gatekeeper blocks loading, run `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/soundeasel-sc88pro.clap`)*
-            - **Windows**: `C:\Program Files\Common Files\CLAP\soundeasel-sc88pro.clap`
+            ### Linux Desktop Package (`.deb`)
+            Install all three standalone desktop applications (with `.desktop` application menu launchers & icons), system-wide CLAP plugins (`/usr/lib/clap/`), and DAW bank files (`/usr/share/soundeasel/exports/`):
+            ```bash
+            sudo apt install ./soundeasel_*_amd64.deb
+            ```
+
+            ### Portable Archives (`.tar.gz` / `.zip`)
+            Each archive contains all three **CLAP plugins**, all three **standalone desktop controllers**, and DAW bank definition files (`exports/sc88pro.reabank` & `exports/sc88pro.midnam`).
+
+            #### CLAP Installation Paths
+            - **Linux**: `~/.clap/` (or `/usr/lib/clap/` when installed via `.deb`)
+            - **macOS (Apple Silicon)**: `~/Library/Audio/Plug-Ins/CLAP/` *(unsigned build; if Gatekeeper blocks loading, run `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/soundeasel-*.clap`)*
+            - **Windows**: `C:\Program Files\Common Files\CLAP\`

@@ -1,0 +1,351 @@
+//! Bidirectional hardware MIDI smoke test for the Yamaha Reface DX using `midir`.
+//!
+//! Sends a Dump Request (`0E 0F 00`), decodes and prints the live hardware voice,
+//! nudges Op 2 Output Level via Parameter Change (`31 01 12`), and restores the captured voice.
+//!
+//! Usage:
+//!   cargo run -p reface-dx-standalone --bin reface-dx-smoke-test -- --list
+//!   cargo run -p reface-dx-standalone --bin reface-dx-smoke-test -- --dry-run
+//!   cargo run -p reface-dx-standalone --bin reface-dx-smoke-test -- --port "reface DX"
+
+use std::env;
+use std::error::Error;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use dev_reface::{dx_catalog, RefaceDx, RefaceDxCmd, RefaceDxParamId, RefaceDxState};
+use midi_host_core::{
+    export_device_sync_syx, split_syx_frames, IngestResult, OutboundPacket, OutboundQueue,
+    SynthDevice,
+};
+use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
+
+struct Args {
+    list_only: bool,
+    dry_run: bool,
+    out_selector: Option<String>,
+    in_selector: Option<String>,
+    device_id: u8,
+    cooldown_ms: u32,
+    timeout_ms: u64,
+}
+
+fn parse_args() -> Result<Args, Box<dyn Error>> {
+    let mut args = Args {
+        list_only: false,
+        dry_run: false,
+        out_selector: None,
+        in_selector: None,
+        device_id: 0,
+        cooldown_ms: RefaceDx.default_sysex_cooldown_ms(),
+        timeout_ms: 2500,
+    };
+
+    let mut it = env::args().skip(1);
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--list" | "-l" => args.list_only = true,
+            "--dry-run" => args.dry_run = true,
+            "--port" | "-p" => {
+                let val = it.next().ok_or("--port requires an index or name substring")?;
+                args.out_selector = Some(val.clone());
+                args.in_selector = Some(val);
+            }
+            "--out" => {
+                args.out_selector = Some(it.next().ok_or("--out requires a port selector")?);
+            }
+            "--in" => {
+                args.in_selector = Some(it.next().ok_or("--in requires a port selector")?);
+            }
+            "--device-id" => {
+                args.device_id = it.next().ok_or("--device-id requires 0..15")?.parse::<u8>()? & 0x0F;
+            }
+            "--cooldown-ms" => {
+                args.cooldown_ms = it.next().ok_or("--cooldown-ms requires an integer")?.parse()?;
+            }
+            "--timeout-ms" => {
+                args.timeout_ms = it.next().ok_or("--timeout-ms requires an integer")?.parse()?;
+            }
+            "--help" | "-h" => {
+                println!(
+                    "Yamaha Reface DX bidirectional MIDI smoke test\n\n\
+                     Options:\n  \
+                       --list, -l            List available MIDI In/Out ports and exit\n  \
+                       --port, -p <SEL>      Select matching MIDI In & Out port by index or substring\n  \
+                       --out <SEL>           Select MIDI Out port specifically\n  \
+                       --in <SEL>            Select MIDI In port specifically\n  \
+                       --device-id <0..15>   Yamaha Device ID (default: 0)\n  \
+                       --cooldown-ms <MS>    SysEx pacing cooldown in ms (default: 20)\n  \
+                       --timeout-ms <MS>     Timeout waiting for Bulk Dump reply (default: 2500)\n  \
+                       --dry-run             Simulate dump reply and print encoded packets without hardware"
+                );
+                std::process::exit(0);
+            }
+            other => return Err(format!("Unknown argument: {other}").into()),
+        }
+    }
+    Ok(args)
+}
+
+fn format_hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn pick_port<T, F>(ports: &[T], name_fn: F, selector: &Option<String>, default_needle: &str) -> Result<usize, Box<dyn Error>>
+where
+    F: Fn(&T) -> Option<String>,
+{
+    if ports.is_empty() {
+        return Err("No MIDI ports found (pass --dry-run to test without hardware)".into());
+    }
+    match selector {
+        Some(sel) => {
+            if let Ok(idx) = sel.parse::<usize>() {
+                if idx < ports.len() {
+                    return Ok(idx);
+                }
+                return Err(format!("Port index {idx} out of range (0..{})", ports.len()).into());
+            }
+            let needle = sel.to_lowercase();
+            ports
+                .iter()
+                .enumerate()
+                .find_map(|(i, p)| {
+                    name_fn(p)
+                        .filter(|n| n.to_lowercase().contains(&needle))
+                        .map(|_| i)
+                })
+                .ok_or_else(|| format!("No MIDI port matching {sel:?}").into())
+        }
+        None => {
+            let needle = default_needle.to_lowercase();
+            Ok(ports
+                .iter()
+                .enumerate()
+                .find_map(|(i, p)| {
+                    name_fn(p)
+                        .filter(|n| n.to_lowercase().contains(&needle))
+                        .map(|_| i)
+                })
+                .unwrap_or(0))
+        }
+    }
+}
+
+fn drain_paced(
+    queue: &mut OutboundQueue,
+    conn: Option<&mut MidiOutputConnection>,
+    start: Instant,
+    dry_run: bool,
+) -> Result<usize, Box<dyn Error>> {
+    let mut conn = conn;
+    let mut sent = 0usize;
+    while !queue.is_empty() {
+        let mut batch: Vec<OutboundPacket> = Vec::new();
+        queue.drain_ready(|pkt| batch.push(pkt));
+        for pkt in batch {
+            let ms = start.elapsed().as_millis();
+            println!("[{ms:5} ms] TX {}", format_hex(pkt.as_slice()));
+            if let Some(c) = conn.as_deref_mut() {
+                c.send(pkt.as_slice())?;
+            }
+            sent += 1;
+        }
+        if let Some(wait_ms) = queue.next_ready_in_ms() {
+            if wait_ms > 0 {
+                if !dry_run {
+                    thread::sleep(Duration::from_millis(u64::from(wait_ms)));
+                }
+                queue.advance_ms(wait_ms);
+            }
+        }
+    }
+    Ok(sent)
+}
+
+fn print_dx_patch(state: &RefaceDxState) {
+    let cat = dx_catalog();
+    let fx1 = state.param(RefaceDxParamId::Effect1Type);
+    let fx2 = state.param(RefaceDxParamId::Effect2Type);
+    let fx1_name = cat
+        .effect_types
+        .get(&fx1.to_string())
+        .map_or("Unknown", |m| m.name.as_str());
+    let fx2_name = cat
+        .effect_types
+        .get(&fx2.to_string())
+        .map_or("Unknown", |m| m.name.as_str());
+
+    println!("Decoded Yamaha Reface DX voice:");
+    println!(
+        "  Name: \"{}\" | Algorithm: ALGO {} | FX1: {fx1_name} | FX2: {fx2_name}",
+        state.voice_name(),
+        state.algorithm() + 1,
+    );
+    for op in 0u8..4u8 {
+        println!(
+            "  OP {}: on={} level={:3} fb={:3} ({}) mode={} coarse={:2} fine={:02}",
+            op + 1,
+            state.param(RefaceDxParamId::OpEnabled(op)),
+            state.param(RefaceDxParamId::OpLevel(op)),
+            state.param(RefaceDxParamId::OpFeedbackLevel(op)),
+            if state.param(RefaceDxParamId::OpFeedbackType(op)) == 0 {
+                "Saw"
+            } else {
+                "Sq "
+            },
+            if state.param(RefaceDxParamId::OpFreqMode(op)) == 0 {
+                "Ratio"
+            } else {
+                "Fixed"
+            },
+            state.param(RefaceDxParamId::OpFreqCoarse(op)),
+            state.param(RefaceDxParamId::OpFreqFine(op)),
+        );
+    }
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let args = parse_args()?;
+    let midi_out = MidiOutput::new("reface-dx-smoke-out")?;
+    let midi_in = MidiInput::new("reface-dx-smoke-in")?;
+    let out_ports = midi_out.ports();
+    let in_ports = midi_in.ports();
+
+    println!("MIDI Output ports ({}):", out_ports.len());
+    for (i, p) in out_ports.iter().enumerate() {
+        println!(
+            "  [{i}] {}",
+            midi_out.port_name(p).unwrap_or_else(|_| "<unknown>".into())
+        );
+    }
+    println!("MIDI Input ports ({}):", in_ports.len());
+    for (i, p) in in_ports.iter().enumerate() {
+        println!(
+            "  [{i}] {}",
+            midi_in.port_name(p).unwrap_or_else(|_| "<unknown>".into())
+        );
+    }
+
+    if args.list_only {
+        return Ok(());
+    }
+
+    let dev = RefaceDx::new();
+    let shared_state = Arc::new(Mutex::new((RefaceDxState::default(), false)));
+    if let Ok(mut g) = shared_state.lock() {
+        g.0.device_id = args.device_id;
+    }
+
+    let mut _in_conn: Option<MidiInputConnection<()>> = None;
+    let mut out_conn: Option<MidiOutputConnection> = None;
+
+    if args.dry_run {
+        println!("\nRunning in --dry-run mode (no hardware MIDI opened).");
+    } else {
+        let out_idx = pick_port(&out_ports, |p| midi_out.port_name(p).ok(), &args.out_selector, "reface DX")?;
+        let in_idx = pick_port(&in_ports, |p| midi_in.port_name(p).ok(), &args.in_selector, "reface DX")?;
+        println!(
+            "\nOpening Out [{out_idx}] {} | In [{in_idx}] {}",
+            midi_out.port_name(&out_ports[out_idx])?,
+            midi_in.port_name(&in_ports[in_idx])?
+        );
+
+        let rx_state = Arc::clone(&shared_state);
+        _in_conn = Some(midi_in.connect(
+            &in_ports[in_idx],
+            "reface-dx-in",
+            move |_ts, msg, _| {
+                if let Ok(mut guard) = rx_state.lock() {
+                    if RefaceDx.ingest_hardware_midi(&mut guard.0, 0, msg)
+                        == IngestResult::StateChanged
+                    {
+                        guard.1 = true;
+                    }
+                }
+            },
+            (),
+        )?);
+        out_conn = Some(midi_out.connect(&out_ports[out_idx], "reface-dx-out")?);
+    }
+
+    let mut queue = OutboundQueue::new(args.cooldown_ms);
+    let start = Instant::now();
+
+    // 1. Send Dump Request (0E 0F 00)
+    println!("\n--- Step 1: Request Live Voice (Dump Request 0E 0F 00) ---");
+    let req_state = shared_state.lock().unwrap().0.clone();
+    dev.request_hardware_state(&req_state, &mut queue);
+    drain_paced(&mut queue, out_conn.as_mut(), start, args.dry_run)?;
+
+    // 2. Wait for reply (or simulate loopback in --dry-run)
+    if args.dry_run {
+        let mut simulated = RefaceDxState {
+            device_id: args.device_id,
+            ..Default::default()
+        };
+        simulated.set_voice_name_bytes("DX Smoke");
+        simulated.set_param(RefaceDxParamId::Algorithm, 7); // ALGO 8
+        simulated.set_param(RefaceDxParamId::OpLevel(1), 90);
+        let raw_syx = export_device_sync_syx(&dev, &simulated, false);
+        let mut guard = shared_state.lock().unwrap();
+        for frame in split_syx_frames(&raw_syx) {
+            if dev.ingest_hardware_midi(&mut guard.0, 0, frame) == IngestResult::StateChanged {
+                guard.1 = true;
+            }
+        }
+    } else {
+        let deadline = Instant::now() + Duration::from_millis(args.timeout_ms);
+        while Instant::now() < deadline {
+            if shared_state.lock().unwrap().1 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    let (captured, received) = {
+        let guard = shared_state.lock().unwrap();
+        (guard.0.clone(), guard.1)
+    };
+    if !received {
+        return Err("Timed out waiting for Reface DX Bulk Dump reply".into());
+    }
+    print_dx_patch(&captured);
+
+    // 3. Nudge Op 2 Output Level via Parameter Change
+    println!("\n--- Step 2: Nudge OP 2 Output Level via Parameter Change ---");
+    let mut working = captured.clone();
+    let orig_lvl = working.param(RefaceDxParamId::OpLevel(1));
+    let nudged = if orig_lvl > 110 {
+        orig_lvl - 16
+    } else {
+        orig_lvl + 16
+    };
+    println!("OP 2 Level: {orig_lvl} -> {nudged}");
+    dev.apply_edit(
+        &mut working,
+        RefaceDxCmd::SetParam {
+            param: RefaceDxParamId::OpLevel(1),
+            value: nudged,
+        },
+        &mut queue,
+    );
+    drain_paced(&mut queue, out_conn.as_mut(), start, args.dry_run)?;
+
+    if !args.dry_run {
+        thread::sleep(Duration::from_millis(250));
+    }
+
+    // 4. Restore captured patch via Bulk Dump
+    println!("\n--- Step 3: Restore Captured Voice (Bulk Dump, 241 B) ---");
+    dev.sync_hardware(&captured, &mut queue);
+    let restored = drain_paced(&mut queue, out_conn.as_mut(), start, args.dry_run)?;
+    println!("Smoke test complete (restored via {restored} Bulk Dump frames).");
+    Ok(())
+}

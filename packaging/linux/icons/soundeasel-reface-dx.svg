@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1d222c"/>
+      <stop offset="100%" stop-color="#0f1218"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="22" fill="url(#bg)" stroke="#50dcaf" stroke-width="4"/>
+  <text x="64" y="28" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="14" fill="#d8f9ee">reface DX</text>
+  <!-- 4-operator FM algorithm diagram -->
+  <g stroke="#8fc7ff" stroke-width="3" fill="none">
+    <line x1="42" y1="48" x2="42" y2="66"/>
+    <line x1="86" y1="48" x2="86" y2="66"/>
+    <line x1="42" y1="78" x2="86" y2="78" stroke="#50dcaf"/>
+  </g>
+  <circle cx="42" cy="44" r="10" fill="#2c4e82" stroke="#8fc7ff" stroke-width="2.5"/>
+  <circle cx="86" cy="44" r="10" fill="#2c4e82" stroke="#f5a54b" stroke-width="2.5"/>
+  <rect x="32" y="64" width="20" height="20" rx="4" fill="#237d58" stroke="#73ebb4" stroke-width="2.5"/>
+  <rect x="76" y="64" width="20" height="20" rx="4" fill="#237d58" stroke="#73ebb4" stroke-width="2.5"/>
+  <!-- Mini keys -->
+  <g transform="translate(18,90)">
+    <rect x="0" y="0" width="92" height="22" rx="3" fill="#e8eff5"/>
+    <g fill="#161b24">
+      <rect x="10" y="0" width="7" height="13" rx="1"/>
+      <rect x="23" y="0" width="7" height="13" rx="1"/>
+      <rect x="47" y="0" width="7" height="13" rx="1"/>
+      <rect x="60" y="0" width="7" height="13" rx="1"/>
+      <rect x="73" y="0" width="7" height="13" rx="1"/>
+    </g>
+  </g>
+</svg>

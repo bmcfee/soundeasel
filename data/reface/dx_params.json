@@ -1,0 +1,2317 @@
+{
+  "device": "Yamaha Reface DX",
+  "source_manual": "docs/reface_en_dl_b0.pdf (pp. 6-10)",
+  "manufacturer_id": 67,
+  "group_id": [
+    127,
+    28
+  ],
+  "model_id": 5,
+  "blocks": {
+    "system": {
+      "base_address": [
+        0,
+        0,
+        0
+      ],
+      "data_size": 32,
+      "bulk_byte_count": 36
+    },
+    "bulk_header": {
+      "base_address": [
+        14,
+        15,
+        0
+      ],
+      "data_size": 0,
+      "bulk_byte_count": 4
+    },
+    "voice_common": {
+      "base_address": [
+        48,
+        0,
+        0
+      ],
+      "data_size": 38,
+      "bulk_byte_count": 42
+    },
+    "operator": {
+      "base_address_template": [
+        49,
+        "op",
+        0
+      ],
+      "operator_count": 4,
+      "data_size": 28,
+      "bulk_byte_count": 32
+    },
+    "bulk_footer": {
+      "base_address": [
+        15,
+        15,
+        0
+      ],
+      "data_size": 0,
+      "bulk_byte_count": 4
+    }
+  },
+  "program_change_banks": [
+    {
+      "bank": 1,
+      "program_min": 0,
+      "program_max": 7,
+      "label": "Bank 1-1 .. 1-8"
+    },
+    {
+      "bank": 2,
+      "program_min": 8,
+      "program_max": 15,
+      "label": "Bank 2-1 .. 2-8"
+    },
+    {
+      "bank": 3,
+      "program_min": 16,
+      "program_max": 23,
+      "label": "Bank 3-1 .. 3-8"
+    },
+    {
+      "bank": 4,
+      "program_min": 24,
+      "program_max": 31,
+      "label": "Bank 4-1 .. 4-8"
+    }
+  ],
+  "system_parameters": [
+    {
+      "name": "MIDI transmit channel (TR CH)",
+      "address": [
+        0,
+        0,
+        0
+      ],
+      "size": 1,
+      "offset_in_block": 0,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "description": "1 – 16, off"
+    },
+    {
+      "name": "MIDI receive channel (RV CH)",
+      "address": [
+        0,
+        0,
+        1
+      ],
+      "size": 1,
+      "offset_in_block": 1,
+      "min": 0,
+      "max": 16,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 16,
+      "description": "1 – 16, All"
+    },
+    {
+      "name": "Master Tune",
+      "address": [
+        0,
+        0,
+        2
+      ],
+      "size": 4,
+      "offset_in_block": 2,
+      "min": 0,
+      "max": 15,
+      "reserved": false,
+      "control_kind": "range",
+      "description": "-102.4 – +102.3 (cent) 1st bit 3-0 : bit 15-12 2nd bit 3-0 : bit 11-8 3rd bit 3-0 : bit 7-4 4th bit 3-0 : bit 3-0"
+    },
+    {
+      "name": "Local Control (CONTROL)",
+      "address": [
+        0,
+        0,
+        6
+      ],
+      "size": 1,
+      "offset_in_block": 6,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 1,
+      "enum_labels": {
+        "0": "Off",
+        "1": "On"
+      },
+      "description": "off, ON"
+    },
+    {
+      "name": "Master Transpose",
+      "address": [
+        0,
+        0,
+        7
+      ],
+      "size": 1,
+      "offset_in_block": 7,
+      "min": 52,
+      "max": 76,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 64,
+      "description": "-12 – +12 (semitones)"
+    },
+    {
+      "name": "Tempo MSB Tempo LSB",
+      "address": [
+        0,
+        0,
+        8
+      ],
+      "size": 2,
+      "offset_in_block": 8,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "description": "30 – 300 1st bit 6-0 : bit 13-7 2nd bit 6-0 : bit 6-0"
+    },
+    {
+      "name": "LCD Contrast (CONTRAST)",
+      "address": [
+        0,
+        0,
+        10
+      ],
+      "size": 1,
+      "offset_in_block": 10,
+      "min": 0,
+      "max": 63,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 28,
+      "description": "0 – 63"
+    },
+    {
+      "name": "Sustain Pedal Select (SUSTAIN)",
+      "address": [
+        0,
+        0,
+        11
+      ],
+      "size": 1,
+      "offset_in_block": 11,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 0,
+      "enum_labels": {
+        "0": "FC3",
+        "1": "FC4/5"
+      },
+      "description": "FC3, FC4/5"
+    },
+    {
+      "name": "Auto Power-Off (AUTO P.OFF)",
+      "address": [
+        0,
+        0,
+        12
+      ],
+      "size": 1,
+      "offset_in_block": 12,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 1,
+      "enum_labels": {
+        "0": "Off",
+        "1": "On"
+      },
+      "description": "off, ON"
+    },
+    {
+      "name": "Speaker Output (SP)",
+      "address": [
+        0,
+        0,
+        13
+      ],
+      "size": 1,
+      "offset_in_block": 13,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 1,
+      "enum_labels": {
+        "0": "Off",
+        "1": "On"
+      },
+      "description": "off, ON"
+    },
+    {
+      "name": "MIDI Control (CONTROL)",
+      "address": [
+        0,
+        0,
+        14
+      ],
+      "size": 1,
+      "offset_in_block": 14,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 0,
+      "enum_labels": {
+        "0": "Off",
+        "1": "On"
+      },
+      "description": "off, ON"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        15
+      ],
+      "size": 1,
+      "offset_in_block": 15,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        16
+      ],
+      "size": 1,
+      "offset_in_block": 16,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        17
+      ],
+      "size": 1,
+      "offset_in_block": 17,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        18
+      ],
+      "size": 1,
+      "offset_in_block": 18,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        19
+      ],
+      "size": 1,
+      "offset_in_block": 19,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        20
+      ],
+      "size": 1,
+      "offset_in_block": 20,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        21
+      ],
+      "size": 1,
+      "offset_in_block": 21,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        22
+      ],
+      "size": 1,
+      "offset_in_block": 22,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        23
+      ],
+      "size": 1,
+      "offset_in_block": 23,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        24
+      ],
+      "size": 1,
+      "offset_in_block": 24,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        25
+      ],
+      "size": 1,
+      "offset_in_block": 25,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        26
+      ],
+      "size": 1,
+      "offset_in_block": 26,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        27
+      ],
+      "size": 1,
+      "offset_in_block": 27,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        28
+      ],
+      "size": 1,
+      "offset_in_block": 28,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        29
+      ],
+      "size": 1,
+      "offset_in_block": 29,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        30
+      ],
+      "size": 1,
+      "offset_in_block": 30,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        0,
+        0,
+        31
+      ],
+      "size": 1,
+      "offset_in_block": 31,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    }
+  ],
+  "voice_common_parameters": [
+    {
+      "name": "Voice Name1",
+      "address": [
+        48,
+        0,
+        0
+      ],
+      "size": 1,
+      "offset_in_block": 0,
+      "min": 32,
+      "max": 126,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 73,
+      "description": "32 – 126 (ASCII)"
+    },
+    {
+      "name": "Voice Name2",
+      "address": [
+        48,
+        0,
+        1
+      ],
+      "size": 1,
+      "offset_in_block": 1,
+      "min": 32,
+      "max": 126,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 110,
+      "description": "32 – 126 (ASCII)"
+    },
+    {
+      "name": "Voice Name3",
+      "address": [
+        48,
+        0,
+        2
+      ],
+      "size": 1,
+      "offset_in_block": 2,
+      "min": 32,
+      "max": 126,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 105,
+      "description": "32 – 126 (ASCII)"
+    },
+    {
+      "name": "Voice Name4",
+      "address": [
+        48,
+        0,
+        3
+      ],
+      "size": 1,
+      "offset_in_block": 3,
+      "min": 32,
+      "max": 126,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 116,
+      "description": "32 – 126 (ASCII)"
+    },
+    {
+      "name": "Voice Name5",
+      "address": [
+        48,
+        0,
+        4
+      ],
+      "size": 1,
+      "offset_in_block": 4,
+      "min": 32,
+      "max": 126,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 32,
+      "description": "32 – 126 (ASCII)"
+    },
+    {
+      "name": "Voice Name6",
+      "address": [
+        48,
+        0,
+        5
+      ],
+      "size": 1,
+      "offset_in_block": 5,
+      "min": 32,
+      "max": 126,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 86,
+      "description": "32 – 126 (ASCII)"
+    },
+    {
+      "name": "Voice Name7",
+      "address": [
+        48,
+        0,
+        6
+      ],
+      "size": 1,
+      "offset_in_block": 6,
+      "min": 32,
+      "max": 126,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 111,
+      "description": "32 – 126 (ASCII)"
+    },
+    {
+      "name": "Voice Name8",
+      "address": [
+        48,
+        0,
+        7
+      ],
+      "size": 1,
+      "offset_in_block": 7,
+      "min": 32,
+      "max": 126,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 105,
+      "description": "32 – 126 (ASCII)"
+    },
+    {
+      "name": "Voice Name9",
+      "address": [
+        48,
+        0,
+        8
+      ],
+      "size": 1,
+      "offset_in_block": 8,
+      "min": 32,
+      "max": 126,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 99,
+      "description": "32 – 126 (ASCII)"
+    },
+    {
+      "name": "Voice Name10",
+      "address": [
+        48,
+        0,
+        9
+      ],
+      "size": 1,
+      "offset_in_block": 9,
+      "min": 32,
+      "max": 126,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 101,
+      "description": "32 – 126 (ASCII)"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        48,
+        0,
+        10
+      ],
+      "size": 1,
+      "offset_in_block": 10,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        48,
+        0,
+        11
+      ],
+      "size": 1,
+      "offset_in_block": 11,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    },
+    {
+      "name": "Transpose (TP)",
+      "address": [
+        48,
+        0,
+        12
+      ],
+      "size": 1,
+      "offset_in_block": 12,
+      "min": 40,
+      "max": 88,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 64,
+      "description": "-24 – +24 (semitones)"
+    },
+    {
+      "name": "Part Mode",
+      "address": [
+        48,
+        0,
+        13
+      ],
+      "size": 1,
+      "offset_in_block": 13,
+      "min": 0,
+      "max": 2,
+      "reserved": false,
+      "control_kind": "enum",
+      "default": 0,
+      "enum_labels": {
+        "0": "Poly",
+        "1": "Mono-Full",
+        "2": "Mono-Legato"
+      },
+      "description": "poly (POLY), Mono-Full (MONO-FULL), Mono-Legato (MONO-LGATO)",
+      "notes": "MONO-FULL: applied to all notes MONO-LGATO: applied only to notes played legato"
+    },
+    {
+      "name": "Portamento Time (PORTA)",
+      "address": [
+        48,
+        0,
+        14
+      ],
+      "size": 1,
+      "offset_in_block": 14,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0
+    },
+    {
+      "name": "Pitch Bend Range (PB)",
+      "address": [
+        48,
+        0,
+        15
+      ],
+      "size": 1,
+      "offset_in_block": 15,
+      "min": 40,
+      "max": 88,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 66,
+      "description": "-24 – +24 (semitones)"
+    },
+    {
+      "name": "Algorithm (ALGO)",
+      "address": [
+        48,
+        0,
+        16
+      ],
+      "size": 1,
+      "offset_in_block": 16,
+      "min": 0,
+      "max": 11,
+      "reserved": false,
+      "control_kind": "enum",
+      "default": 0,
+      "enum_labels": {
+        "0": "ALGO 1",
+        "1": "ALGO 2",
+        "2": "ALGO 3",
+        "3": "ALGO 4",
+        "4": "ALGO 5",
+        "5": "ALGO 6",
+        "6": "ALGO 7",
+        "7": "ALGO 8",
+        "8": "ALGO 9",
+        "9": "ALGO 10",
+        "10": "ALGO 11",
+        "11": "ALGO 12"
+      },
+      "midi_cc": 80,
+      "description": "ALGO 1 – 12"
+    },
+    {
+      "name": "LFO Wave (WAVE)",
+      "address": [
+        48,
+        0,
+        17
+      ],
+      "size": 1,
+      "offset_in_block": 17,
+      "min": 0,
+      "max": 6,
+      "reserved": false,
+      "control_kind": "enum",
+      "default": 0,
+      "enum_labels": {
+        "0": "Sine",
+        "1": "Triangle",
+        "2": "Saw Up",
+        "3": "Saw Down",
+        "4": "Square",
+        "5": "Sample & Hold 8",
+        "6": "Sample & Hold"
+      },
+      "description": "sine (SIN), triangle (TRI), sawtooth up (SAW U), sawtooth down (SAW D), square (SQ), sample & hold 8 (S&H8), sample & hold (S&H)"
+    },
+    {
+      "name": "LFO Speed (SPEED)",
+      "address": [
+        48,
+        0,
+        18
+      ],
+      "size": 1,
+      "offset_in_block": 18,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 35,
+      "description": "0 – 127"
+    },
+    {
+      "name": "LFO Delay (DELAY)",
+      "address": [
+        48,
+        0,
+        19
+      ],
+      "size": 1,
+      "offset_in_block": 19,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "description": "0 – 127"
+    },
+    {
+      "name": "LFO Pitch Modulation Depth (PMD)",
+      "address": [
+        48,
+        0,
+        20
+      ],
+      "size": 1,
+      "offset_in_block": 20,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "description": "0 (no LFO) – 127 (max)"
+    },
+    {
+      "name": "Pitch EG Rate 1 (PITCH EG Rate)",
+      "address": [
+        48,
+        0,
+        21
+      ],
+      "size": 1,
+      "offset_in_block": 21,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 127,
+      "description": "0 (slow) – 127 (fast)"
+    },
+    {
+      "name": "Pitch EG Rate 2 (PITCH EG Rate)",
+      "address": [
+        48,
+        0,
+        22
+      ],
+      "size": 1,
+      "offset_in_block": 22,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 127,
+      "description": "0 (slow) – 127 (fast)"
+    },
+    {
+      "name": "Pitch EG Rate 3 (PITCH EG Rate)",
+      "address": [
+        48,
+        0,
+        23
+      ],
+      "size": 1,
+      "offset_in_block": 23,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 127,
+      "description": "0 (slow) – 127 (fast)"
+    },
+    {
+      "name": "Pitch EG Rate 4 (PITCH EG Rate)",
+      "address": [
+        48,
+        0,
+        24
+      ],
+      "size": 1,
+      "offset_in_block": 24,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 127,
+      "description": "0 (slow) – 127 (fast)"
+    },
+    {
+      "name": "Pitch EG Level 1 (PITCH EG Level)",
+      "address": [
+        48,
+        0,
+        25
+      ],
+      "size": 1,
+      "offset_in_block": 25,
+      "min": 16,
+      "max": 112,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 64,
+      "description": "-48 (-4 octave) – +48 (+4 octave)"
+    },
+    {
+      "name": "Pitch EG Level 2 (PITCH EG Level)",
+      "address": [
+        48,
+        0,
+        26
+      ],
+      "size": 1,
+      "offset_in_block": 26,
+      "min": 16,
+      "max": 112,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 64,
+      "description": "-48 (-4 octave) – +48 (+4 octave)"
+    },
+    {
+      "name": "Pitch EG Level 3 (PITCH EG Level)",
+      "address": [
+        48,
+        0,
+        27
+      ],
+      "size": 1,
+      "offset_in_block": 27,
+      "min": 16,
+      "max": 112,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 64,
+      "description": "-48 (-4 octave) – +48 (+4 octave)"
+    },
+    {
+      "name": "Pitch EG Level 4 (PITCH EG Level)",
+      "address": [
+        48,
+        0,
+        28
+      ],
+      "size": 1,
+      "offset_in_block": 28,
+      "min": 16,
+      "max": 112,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 64,
+      "description": "-48 (-4 octave) – +48 (+4 octave)"
+    },
+    {
+      "name": "Effect 1 Type",
+      "address": [
+        48,
+        0,
+        29
+      ],
+      "size": 1,
+      "offset_in_block": 29,
+      "min": 0,
+      "max": 7,
+      "reserved": false,
+      "control_kind": "enum",
+      "default": 0,
+      "enum_labels": {
+        "0": "Thru (Off)",
+        "1": "Distortion",
+        "2": "Touch Wah",
+        "3": "Chorus",
+        "4": "Flanger",
+        "5": "Phaser",
+        "6": "Delay",
+        "7": "Reverb"
+      },
+      "description": "thru (THRU), distortion (DIST), touch wah (T.WAH), chorus (CHO), flanger (FLA), phaser (PHA), delay (DLY), reverb (REV)"
+    },
+    {
+      "name": "Effect 1 Parameter 1 (*Note)",
+      "address": [
+        48,
+        0,
+        30
+      ],
+      "size": 1,
+      "offset_in_block": 30,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 64,
+      "description": "0 – 127",
+      "notes": "DRIVE: distortion SENS: touch wah DEPTH: chorus, flanger, phaser, delay, reverb"
+    },
+    {
+      "name": "Effect 1 Parameter 2 (*Note)",
+      "address": [
+        48,
+        0,
+        31
+      ],
+      "size": 1,
+      "offset_in_block": 31,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 64,
+      "description": "0 – 127",
+      "notes": "TONE: distortion REZ: touch wah RATE: chorus, flanger, phaser TIME: delay, reverb"
+    },
+    {
+      "name": "Effect 2 Type",
+      "address": [
+        48,
+        0,
+        32
+      ],
+      "size": 1,
+      "offset_in_block": 32,
+      "min": 0,
+      "max": 7,
+      "reserved": false,
+      "control_kind": "enum",
+      "default": 0,
+      "enum_labels": {
+        "0": "Thru (Off)",
+        "1": "Distortion",
+        "2": "Touch Wah",
+        "3": "Chorus",
+        "4": "Flanger",
+        "5": "Phaser",
+        "6": "Delay",
+        "7": "Reverb"
+      },
+      "description": "thru (THRU), distortion (DIST), touch wah (T.WAH), chorus (CHO), flanger (FLA), phaser (PHA), delay (DLY), reverb (REV)"
+    },
+    {
+      "name": "Effect 2 Parameter 1 (*Note)",
+      "address": [
+        48,
+        0,
+        33
+      ],
+      "size": 1,
+      "offset_in_block": 33,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 64,
+      "description": "0 – 127",
+      "notes": "DRIVE: distortion SENS: touch wah DEPTH: chorus, flanger, phaser, delay, reverb"
+    },
+    {
+      "name": "Effect 2 Parameter 2 (*Note)",
+      "address": [
+        48,
+        0,
+        34
+      ],
+      "size": 1,
+      "offset_in_block": 34,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 64,
+      "description": "0 – 127",
+      "notes": "TONE: distortion REZ: touch wah RATE: chorus, flanger, phaser TIME: delay, reverb"
+    },
+    {
+      "name": "reserved",
+      "address": [
+        48,
+        0,
+        35
+      ],
+      "size": 3,
+      "offset_in_block": 35,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    }
+  ],
+  "operator_parameters": [
+    {
+      "name": "OP ON-OFF (OP)",
+      "address_template": [
+        49,
+        "op",
+        0
+      ],
+      "address": [
+        49,
+        0,
+        0
+      ],
+      "size": 1,
+      "offset_in_block": 0,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 1,
+      "enum_labels": {
+        "0": "Off",
+        "1": "On"
+      },
+      "description": "off, ON"
+    },
+    {
+      "name": "OP EG Rate 1",
+      "address_template": [
+        49,
+        "op",
+        1
+      ],
+      "address": [
+        49,
+        0,
+        1
+      ],
+      "size": 1,
+      "offset_in_block": 1,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 127,
+      "description": "0 (slow) – 127 (fast)"
+    },
+    {
+      "name": "OP EG Rate 2",
+      "address_template": [
+        49,
+        "op",
+        2
+      ],
+      "address": [
+        49,
+        0,
+        2
+      ],
+      "size": 1,
+      "offset_in_block": 2,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 127,
+      "description": "0 (slow) – 127 (fast)"
+    },
+    {
+      "name": "OP EG Rate 3",
+      "address_template": [
+        49,
+        "op",
+        3
+      ],
+      "address": [
+        49,
+        0,
+        3
+      ],
+      "size": 1,
+      "offset_in_block": 3,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 127,
+      "description": "0 (slow) – 127 (fast)"
+    },
+    {
+      "name": "OP EG Rate 4",
+      "address_template": [
+        49,
+        "op",
+        4
+      ],
+      "address": [
+        49,
+        0,
+        4
+      ],
+      "size": 1,
+      "offset_in_block": 4,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 80,
+      "description": "0 (slow) – 127 (fast)"
+    },
+    {
+      "name": "OP EG Level 1",
+      "address_template": [
+        49,
+        "op",
+        5
+      ],
+      "address": [
+        49,
+        0,
+        5
+      ],
+      "size": 1,
+      "offset_in_block": 5,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 127,
+      "description": "0 (no output) – 127 (max)"
+    },
+    {
+      "name": "OP EG Level 2",
+      "address_template": [
+        49,
+        "op",
+        6
+      ],
+      "address": [
+        49,
+        0,
+        6
+      ],
+      "size": 1,
+      "offset_in_block": 6,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 127,
+      "description": "0 (no output) – 127 (max)"
+    },
+    {
+      "name": "OP EG Level 3",
+      "address_template": [
+        49,
+        "op",
+        7
+      ],
+      "address": [
+        49,
+        0,
+        7
+      ],
+      "size": 1,
+      "offset_in_block": 7,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 127,
+      "description": "0 (no output) – 127 (max)"
+    },
+    {
+      "name": "OP EG Level 4",
+      "address_template": [
+        49,
+        "op",
+        8
+      ],
+      "address": [
+        49,
+        0,
+        8
+      ],
+      "size": 1,
+      "offset_in_block": 8,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "description": "0 (no output) – 127 (max)"
+    },
+    {
+      "name": "OP EG Keyboard Rate Scaling (KSC-R)",
+      "address_template": [
+        49,
+        "op",
+        9
+      ],
+      "address": [
+        49,
+        0,
+        9
+      ],
+      "size": 1,
+      "offset_in_block": 9,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "description": "0 – 127"
+    },
+    {
+      "name": "OP Keyboard Level Scaling Left Depth (KSC-Level)",
+      "address_template": [
+        49,
+        "op",
+        10
+      ],
+      "address": [
+        49,
+        0,
+        10
+      ],
+      "size": 1,
+      "offset_in_block": 10,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "description": "0 (flat: no variation) – 127 (max)"
+    },
+    {
+      "name": "OP Keyboard Level Scaling Right Depth (KSC-Level)",
+      "address_template": [
+        49,
+        "op",
+        11
+      ],
+      "address": [
+        49,
+        0,
+        11
+      ],
+      "size": 1,
+      "offset_in_block": 11,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "description": "0 (flat: no variation) – 127 (max)"
+    },
+    {
+      "name": "OP Keyboard Level Scaling Left Curve (KSC-Level)",
+      "address_template": [
+        49,
+        "op",
+        12
+      ],
+      "address": [
+        49,
+        0,
+        12
+      ],
+      "size": 1,
+      "offset_in_block": 12,
+      "min": 0,
+      "max": 3,
+      "reserved": false,
+      "control_kind": "enum",
+      "default": 0,
+      "enum_labels": {
+        "0": "-Linear",
+        "1": "-Exponential",
+        "2": "+Exponential",
+        "3": "+Linear"
+      },
+      "description": "-linear (-LIN), -exponential (-EXP), +exponential (+EXP), +linear (+LIN)"
+    },
+    {
+      "name": "OP Keyboard Level Scaling Right Curve (KSC-Level)",
+      "address_template": [
+        49,
+        "op",
+        13
+      ],
+      "address": [
+        49,
+        0,
+        13
+      ],
+      "size": 1,
+      "offset_in_block": 13,
+      "min": 0,
+      "max": 3,
+      "reserved": false,
+      "control_kind": "enum",
+      "default": 0,
+      "enum_labels": {
+        "0": "-Linear",
+        "1": "-Exponential",
+        "2": "+Exponential",
+        "3": "+Linear"
+      },
+      "description": "-linear (-LIN), -exponential (-EXP), +exponential (+EXP), +linear (+LIN)"
+    },
+    {
+      "name": "OP LFO AMD Depth (LFO AMD)",
+      "address_template": [
+        49,
+        "op",
+        14
+      ],
+      "address": [
+        49,
+        0,
+        14
+      ],
+      "size": 1,
+      "offset_in_block": 14,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "description": "0 (no amplitude) – 127 (max)"
+    },
+    {
+      "name": "OP LFO PMD ON/ OFF (LFO PMD On/ Off)",
+      "address_template": [
+        49,
+        "op",
+        15
+      ],
+      "address": [
+        49,
+        0,
+        15
+      ],
+      "size": 1,
+      "offset_in_block": 15,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 1,
+      "enum_labels": {
+        "0": "Off",
+        "1": "On"
+      },
+      "description": "off, ON"
+    },
+    {
+      "name": "OP PEG ON/OFF (PITCH EG On/Off)",
+      "address_template": [
+        49,
+        "op",
+        16
+      ],
+      "address": [
+        49,
+        0,
+        16
+      ],
+      "size": 1,
+      "offset_in_block": 16,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 1,
+      "enum_labels": {
+        "0": "Off",
+        "1": "On"
+      },
+      "description": "off, ON"
+    },
+    {
+      "name": "OP Level Velocity Sensitivity (VEL.S)",
+      "address_template": [
+        49,
+        "op",
+        17
+      ],
+      "address": [
+        49,
+        0,
+        17
+      ],
+      "size": 1,
+      "offset_in_block": 17,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "description": "0 (no touch response) – 127 (max)"
+    },
+    {
+      "name": "OP Level Output Level (LEVEL)",
+      "address_template": [
+        49,
+        "op",
+        18
+      ],
+      "address": [
+        49,
+        0,
+        18
+      ],
+      "size": 1,
+      "offset_in_block": 18,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "description": "0 – 127"
+    },
+    {
+      "name": "OP Level Feedback Level (FB)",
+      "address_template": [
+        49,
+        "op",
+        19
+      ],
+      "address": [
+        49,
+        0,
+        19
+      ],
+      "size": 1,
+      "offset_in_block": 19,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0,
+      "description": "0 – 127"
+    },
+    {
+      "name": "OP Level Feedback Type (FB)",
+      "address_template": [
+        49,
+        "op",
+        20
+      ],
+      "address": [
+        49,
+        0,
+        20
+      ],
+      "size": 1,
+      "offset_in_block": 20,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 0,
+      "enum_labels": {
+        "0": "Sawtooth",
+        "1": "Square"
+      },
+      "description": "sawtooth, square"
+    },
+    {
+      "name": "OP Freq. Mode (MODE)",
+      "address_template": [
+        49,
+        "op",
+        21
+      ],
+      "address": [
+        49,
+        0,
+        21
+      ],
+      "size": 1,
+      "offset_in_block": 21,
+      "min": 0,
+      "max": 1,
+      "reserved": false,
+      "control_kind": "toggle",
+      "default": 0,
+      "enum_labels": {
+        "0": "Ratio",
+        "1": "Fixed (Hz)"
+      },
+      "description": "frequency/ratio (Ratio), fixed freq/Hz (Fixed)"
+    },
+    {
+      "name": "OP Freq. Coarse (RATIO/FREQ)",
+      "address_template": [
+        49,
+        "op",
+        22
+      ],
+      "address": [
+        49,
+        0,
+        22
+      ],
+      "size": 1,
+      "offset_in_block": 22,
+      "min": 0,
+      "max": 31,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 1
+    },
+    {
+      "name": "OP Freq. Fine (RATIO/FREQ)",
+      "address_template": [
+        49,
+        "op",
+        23
+      ],
+      "address": [
+        49,
+        0,
+        23
+      ],
+      "size": 1,
+      "offset_in_block": 23,
+      "min": 0,
+      "max": 99,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 0
+    },
+    {
+      "name": "OP Freq, Detune (DTUNE)",
+      "address_template": [
+        49,
+        "op",
+        24
+      ],
+      "address": [
+        49,
+        0,
+        24
+      ],
+      "size": 1,
+      "offset_in_block": 24,
+      "min": 0,
+      "max": 127,
+      "reserved": false,
+      "control_kind": "range",
+      "default": 64,
+      "description": "-64 – +63"
+    },
+    {
+      "name": "reserved",
+      "address_template": [
+        49,
+        "op",
+        25
+      ],
+      "address": [
+        49,
+        0,
+        25
+      ],
+      "size": 3,
+      "offset_in_block": 25,
+      "min": 0,
+      "max": 127,
+      "reserved": true,
+      "control_kind": "range"
+    }
+  ],
+  "control_changes": [
+    {
+      "cc": 80,
+      "name": "ALGO (algorithm)",
+      "block": "voice_common",
+      "operator": null,
+      "address": [
+        48,
+        0,
+        16
+      ],
+      "offset_in_block": 16,
+      "cc_ranges": [
+        {
+          "value": 0,
+          "label": "ALGO 1",
+          "transmitted": 0,
+          "recognized_min": 0,
+          "recognized_max": 11
+        },
+        {
+          "value": 1,
+          "label": "ALGO 2",
+          "transmitted": 12,
+          "recognized_min": 12,
+          "recognized_max": 21
+        },
+        {
+          "value": 2,
+          "label": "ALGO 3",
+          "transmitted": 23,
+          "recognized_min": 22,
+          "recognized_max": 32
+        },
+        {
+          "value": 3,
+          "label": "ALGO 4",
+          "transmitted": 35,
+          "recognized_min": 33,
+          "recognized_max": 42
+        },
+        {
+          "value": 4,
+          "label": "ALGO 5",
+          "transmitted": 46,
+          "recognized_min": 43,
+          "recognized_max": 53
+        },
+        {
+          "value": 5,
+          "label": "ALGO 6",
+          "transmitted": 58,
+          "recognized_min": 54,
+          "recognized_max": 64
+        },
+        {
+          "value": 6,
+          "label": "ALGO 7",
+          "transmitted": 69,
+          "recognized_min": 65,
+          "recognized_max": 74
+        },
+        {
+          "value": 7,
+          "label": "ALGO 8",
+          "transmitted": 81,
+          "recognized_min": 75,
+          "recognized_max": 85
+        },
+        {
+          "value": 8,
+          "label": "ALGO 9",
+          "transmitted": 92,
+          "recognized_min": 86,
+          "recognized_max": 95
+        },
+        {
+          "value": 9,
+          "label": "ALGO 10",
+          "transmitted": 104,
+          "recognized_min": 96,
+          "recognized_max": 106
+        },
+        {
+          "value": 10,
+          "label": "ALGO 11",
+          "transmitted": 115,
+          "recognized_min": 107,
+          "recognized_max": 116
+        },
+        {
+          "value": 11,
+          "label": "ALGO 12",
+          "transmitted": 127,
+          "recognized_min": 117,
+          "recognized_max": 127
+        }
+      ]
+    },
+    {
+      "cc": 85,
+      "name": "OP1 LEVEL (output level)",
+      "block": "operator",
+      "operator": 0,
+      "address": [
+        49,
+        0,
+        18
+      ],
+      "offset_in_block": 18,
+      "min": 0,
+      "max": 127
+    },
+    {
+      "cc": 86,
+      "name": "OP1 FB (feedback level)",
+      "block": "operator",
+      "operator": 0,
+      "address": [
+        49,
+        0,
+        19
+      ],
+      "offset_in_block": 19,
+      "min": 0,
+      "max": 127
+    },
+    {
+      "cc": 87,
+      "name": "OP1 FB (feedback type)",
+      "block": "operator",
+      "operator": 0,
+      "address": [
+        49,
+        0,
+        20
+      ],
+      "offset_in_block": 20,
+      "cc_ranges": [
+        {
+          "value": 0,
+          "label": "sawtooth",
+          "transmitted": 0,
+          "recognized_min": 0,
+          "recognized_max": 63
+        },
+        {
+          "value": 1,
+          "label": "square",
+          "transmitted": 127,
+          "recognized_min": 64,
+          "recognized_max": 127
+        }
+      ]
+    },
+    {
+      "cc": 88,
+      "name": "OP1 FREQ MODE",
+      "block": "operator",
+      "operator": 0,
+      "address": [
+        49,
+        0,
+        21
+      ],
+      "offset_in_block": 21,
+      "cc_ranges": [
+        {
+          "value": 0,
+          "label": "frequency/ratio (Ratio)",
+          "transmitted": 0,
+          "recognized_min": 0,
+          "recognized_max": 63
+        },
+        {
+          "value": 1,
+          "label": "fixed freq/Hz (Fixed)",
+          "transmitted": 127,
+          "recognized_min": 64,
+          "recognized_max": 127
+        }
+      ]
+    },
+    {
+      "cc": 89,
+      "name": "OP1 FREQ RATIO/FREQ (coarse)",
+      "block": "operator",
+      "operator": 0,
+      "address": [
+        49,
+        0,
+        22
+      ],
+      "offset_in_block": 22,
+      "min": 0,
+      "max": 31
+    },
+    {
+      "cc": 90,
+      "name": "OP1 FREQ RATIO/FREQ (fine)",
+      "block": "operator",
+      "operator": 0,
+      "address": [
+        49,
+        0,
+        23
+      ],
+      "offset_in_block": 23,
+      "min": 0,
+      "max": 99
+    },
+    {
+      "cc": 102,
+      "name": "OP2 LEVEL (output level)",
+      "block": "operator",
+      "operator": 1,
+      "address": [
+        49,
+        1,
+        18
+      ],
+      "offset_in_block": 18,
+      "min": 0,
+      "max": 127
+    },
+    {
+      "cc": 103,
+      "name": "OP2 FB (feedback level)",
+      "block": "operator",
+      "operator": 1,
+      "address": [
+        49,
+        1,
+        19
+      ],
+      "offset_in_block": 19,
+      "min": 0,
+      "max": 127
+    },
+    {
+      "cc": 104,
+      "name": "OP2 FB (feedback type)",
+      "block": "operator",
+      "operator": 1,
+      "address": [
+        49,
+        1,
+        20
+      ],
+      "offset_in_block": 20,
+      "cc_ranges": [
+        {
+          "value": 0,
+          "label": "sawtooth",
+          "transmitted": 0,
+          "recognized_min": 0,
+          "recognized_max": 63
+        },
+        {
+          "value": 1,
+          "label": "square",
+          "transmitted": 127,
+          "recognized_min": 64,
+          "recognized_max": 127
+        }
+      ]
+    },
+    {
+      "cc": 105,
+      "name": "OP2 FREQ MODE",
+      "block": "operator",
+      "operator": 1,
+      "address": [
+        49,
+        1,
+        21
+      ],
+      "offset_in_block": 21,
+      "cc_ranges": [
+        {
+          "value": 0,
+          "label": "frequency/ratio (Ratio)",
+          "transmitted": 0,
+          "recognized_min": 0,
+          "recognized_max": 63
+        },
+        {
+          "value": 1,
+          "label": "fixed freq/Hz (Fixed)",
+          "transmitted": 127,
+          "recognized_min": 64,
+          "recognized_max": 127
+        }
+      ]
+    },
+    {
+      "cc": 106,
+      "name": "OP2 FREQ RATIO/FREQ (coarse)",
+      "block": "operator",
+      "operator": 1,
+      "address": [
+        49,
+        1,
+        22
+      ],
+      "offset_in_block": 22,
+      "min": 0,
+      "max": 31
+    },
+    {
+      "cc": 107,
+      "name": "OP2 FREQ RATIO/FREQ (fine)",
+      "block": "operator",
+      "operator": 1,
+      "address": [
+        49,
+        1,
+        23
+      ],
+      "offset_in_block": 23,
+      "min": 0,
+      "max": 99
+    },
+    {
+      "cc": 108,
+      "name": "OP3 LEVEL (output level)",
+      "block": "operator",
+      "operator": 2,
+      "address": [
+        49,
+        2,
+        18
+      ],
+      "offset_in_block": 18,
+      "min": 0,
+      "max": 127
+    },
+    {
+      "cc": 109,
+      "name": "OP3 FB (feedback level)",
+      "block": "operator",
+      "operator": 2,
+      "address": [
+        49,
+        2,
+        19
+      ],
+      "offset_in_block": 19,
+      "min": 0,
+      "max": 127
+    },
+    {
+      "cc": 110,
+      "name": "OP3 FB (feedback type)",
+      "block": "operator",
+      "operator": 2,
+      "address": [
+        49,
+        2,
+        20
+      ],
+      "offset_in_block": 20,
+      "cc_ranges": [
+        {
+          "value": 0,
+          "label": "sawtooth",
+          "transmitted": 0,
+          "recognized_min": 0,
+          "recognized_max": 63
+        },
+        {
+          "value": 1,
+          "label": "square",
+          "transmitted": 127,
+          "recognized_min": 64,
+          "recognized_max": 127
+        }
+      ]
+    },
+    {
+      "cc": 111,
+      "name": "OP3 FREQ MODE",
+      "block": "operator",
+      "operator": 2,
+      "address": [
+        49,
+        2,
+        21
+      ],
+      "offset_in_block": 21,
+      "cc_ranges": [
+        {
+          "value": 0,
+          "label": "frequency/ratio (Ratio)",
+          "transmitted": 0,
+          "recognized_min": 0,
+          "recognized_max": 63
+        },
+        {
+          "value": 1,
+          "label": "fixed freq/Hz (Fixed)",
+          "transmitted": 127,
+          "recognized_min": 64,
+          "recognized_max": 127
+        }
+      ]
+    },
+    {
+      "cc": 112,
+      "name": "OP3 FREQ RATIO/FREQ (coarse)",
+      "block": "operator",
+      "operator": 2,
+      "address": [
+        49,
+        2,
+        22
+      ],
+      "offset_in_block": 22,
+      "min": 0,
+      "max": 31
+    },
+    {
+      "cc": 113,
+      "name": "OP3 FREQ RATIO/FREQ (fine)",
+      "block": "operator",
+      "operator": 2,
+      "address": [
+        49,
+        2,
+        23
+      ],
+      "offset_in_block": 23,
+      "min": 0,
+      "max": 99
+    },
+    {
+      "cc": 114,
+      "name": "OP4 LEVEL (output level)",
+      "block": "operator",
+      "operator": 3,
+      "address": [
+        49,
+        3,
+        18
+      ],
+      "offset_in_block": 18,
+      "min": 0,
+      "max": 127
+    },
+    {
+      "cc": 115,
+      "name": "OP4 FB (feedback level)",
+      "block": "operator",
+      "operator": 3,
+      "address": [
+        49,
+        3,
+        19
+      ],
+      "offset_in_block": 19,
+      "min": 0,
+      "max": 127
+    },
+    {
+      "cc": 116,
+      "name": "OP4 FB (feedback type)",
+      "block": "operator",
+      "operator": 3,
+      "address": [
+        49,
+        3,
+        20
+      ],
+      "offset_in_block": 20,
+      "cc_ranges": [
+        {
+          "value": 0,
+          "label": "sawtooth",
+          "transmitted": 0,
+          "recognized_min": 0,
+          "recognized_max": 63
+        },
+        {
+          "value": 1,
+          "label": "square",
+          "transmitted": 127,
+          "recognized_min": 64,
+          "recognized_max": 127
+        }
+      ]
+    },
+    {
+      "cc": 117,
+      "name": "OP4 FREQ MODE",
+      "block": "operator",
+      "operator": 3,
+      "address": [
+        49,
+        3,
+        21
+      ],
+      "offset_in_block": 21,
+      "cc_ranges": [
+        {
+          "value": 0,
+          "label": "frequency/ratio (Ratio)",
+          "transmitted": 0,
+          "recognized_min": 0,
+          "recognized_max": 63
+        },
+        {
+          "value": 1,
+          "label": "fixed freq/Hz (Fixed)",
+          "transmitted": 127,
+          "recognized_min": 64,
+          "recognized_max": 127
+        }
+      ]
+    },
+    {
+      "cc": 118,
+      "name": "OP4 FREQ RATIO/FREQ (coarse)",
+      "block": "operator",
+      "operator": 3,
+      "address": [
+        49,
+        3,
+        22
+      ],
+      "offset_in_block": 22,
+      "min": 0,
+      "max": 31
+    },
+    {
+      "cc": 119,
+      "name": "OP4 FREQ RATIO/FREQ (fine)",
+      "block": "operator",
+      "operator": 3,
+      "address": [
+        49,
+        3,
+        23
+      ],
+      "offset_in_block": 23,
+      "min": 0,
+      "max": 99
+    }
+  ],
+  "effect_types": {
+    "0": {
+      "code": "THRU",
+      "name": "Thru (Off)",
+      "param1": "Param 1",
+      "param2": "Param 2"
+    },
+    "1": {
+      "code": "DIST",
+      "name": "Distortion",
+      "param1": "Drive",
+      "param2": "Tone"
+    },
+    "2": {
+      "code": "T.WAH",
+      "name": "Touch Wah",
+      "param1": "Sensitivity",
+      "param2": "Resonance"
+    },
+    "3": {
+      "code": "CHO",
+      "name": "Chorus",
+      "param1": "Depth",
+      "param2": "Rate"
+    },
+    "4": {
+      "code": "FLA",
+      "name": "Flanger",
+      "param1": "Depth",
+      "param2": "Rate"
+    },
+    "5": {
+      "code": "PHA",
+      "name": "Phaser",
+      "param1": "Depth",
+      "param2": "Rate"
+    },
+    "6": {
+      "code": "DLY",
+      "name": "Delay",
+      "param1": "Depth",
+      "param2": "Time"
+    },
+    "7": {
+      "code": "REV",
+      "name": "Reverb",
+      "param1": "Depth",
+      "param2": "Time"
+    }
+  }
+}

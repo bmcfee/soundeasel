@@ -595,6 +595,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
+name = "dev-reface"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "midi-host-core",
+ "midi-host-ui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dev-sc88pro"
 version = "0.1.0"
 dependencies = [
@@ -2378,6 +2389,48 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
 dependencies = [
  "bitflags 2.13.2",
+]
+
+[[package]]
+name = "reface-cs-clap"
+version = "0.1.0"
+dependencies = [
+ "dev-reface",
+ "midi-host-clap",
+ "midi-host-core",
+ "nice-plug",
+]
+
+[[package]]
+name = "reface-cs-standalone"
+version = "0.1.0"
+dependencies = [
+ "dev-reface",
+ "eframe",
+ "midi-host-core",
+ "midi-host-standalone",
+ "midir",
+]
+
+[[package]]
+name = "reface-dx-clap"
+version = "0.1.0"
+dependencies = [
+ "dev-reface",
+ "midi-host-clap",
+ "midi-host-core",
+ "nice-plug",
+]
+
+[[package]]
+name = "reface-dx-standalone"
+version = "0.1.0"
+dependencies = [
+ "dev-reface",
+ "eframe",
+ "midi-host-core",
+ "midi-host-standalone",
+ "midir",
 ]
 
 [[package]]

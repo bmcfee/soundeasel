@@ -25,6 +25,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate SC-88Pro JSON tables
         run: python3 scripts/validate_sc88pro_data.py
+      - name: Validate Reface CS/DX JSON tables
+        run: python3 scripts/validate_reface_data.py
       - name: Verify exported .reabank and .midnam files are in sync
         run: python3 scripts/export_bank_files.py --check
 
@@ -58,7 +60,8 @@ jobs:
             libgl1-mesa-dev \
             libx11-dev \
             libxcb1-dev \
-            libxkbcommon-dev
+            libxkbcommon-dev \
+            desktop-file-utils
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -69,39 +72,62 @@ jobs:
       - name: Run workspace unit tests
         run: cargo test --workspace --all-targets
 
-      - name: Build release standalone app
-        run: cargo build --release -p sc88pro-standalone --bin soundeasel-sc88pro
+      - name: Build release standalone apps
+        run: |
+          cargo build --release -p sc88pro-standalone --bin soundeasel-sc88pro
+          cargo build --release -p reface-cs-standalone --bin soundeasel-reface-cs
+          cargo build --release -p reface-dx-standalone --bin soundeasel-reface-dx
 
-      - name: Bundle release CLAP plugin
-        run: cargo xtask bundle sc88pro-clap --release
+      - name: Bundle release CLAP plugins
+        run: |
+          cargo xtask bundle sc88pro-clap --release
+          cargo xtask bundle reface-cs-clap --release
+          cargo xtask bundle reface-dx-clap --release
 
-      - name: Verify CLAP-only exported symbol (Linux/macOS)
+      - name: Verify CLAP-only exported symbols (Linux/macOS)
         if: runner.os == 'Linux' || runner.os == 'macOS'
         shell: bash
         run: |
-          if [[ "${RUNNER_OS}" == "Linux" ]]; then
-            BIN="target/bundled/soundeasel-sc88pro.clap"
-            nm -D "$BIN" | grep -E '\bclap_entry\b'
-            if nm -D "$BIN" | grep -q 'GetPluginFactory'; then
-              echo "Unexpected VST3 GetPluginFactory symbol found in CLAP-only bundle" >&2
-              exit 1
+          for NAME in soundeasel-sc88pro soundeasel-reface-cs soundeasel-reface-dx; do
+            if [[ "${RUNNER_OS}" == "Linux" ]]; then
+              BIN="target/bundled/${NAME}.clap"
+              nm -D "$BIN" | grep -E '\bclap_entry\b'
+              if nm -D "$BIN" | grep -q 'GetPluginFactory'; then
+                echo "Unexpected VST3 GetPluginFactory symbol found in ${BIN}" >&2
+                exit 1
+              fi
+            else
+              BIN="target/bundled/${NAME}.clap/Contents/MacOS/${NAME}"
+              nm -gU "$BIN" | grep -E 'clap_entry'
+              if nm -gU "$BIN" | grep -q 'GetPluginFactory'; then
+                echo "Unexpected VST3 GetPluginFactory symbol found in ${BIN}" >&2
+                exit 1
+              fi
             fi
-          else
-            BIN="target/bundled/soundeasel-sc88pro.clap/Contents/MacOS/soundeasel-sc88pro"
-            nm -gU "$BIN" | grep -E 'clap_entry'
-            if nm -gU "$BIN" | grep -q 'GetPluginFactory'; then
-              echo "Unexpected VST3 GetPluginFactory symbol found in CLAP-only bundle" >&2
-              exit 1
-            fi
-          fi
+          done
+
+      - name: Verify Linux .deb desktop packaging
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x scripts/package_deb.sh
+          ./scripts/package_deb.sh --version ci --out-dir dist
+          dpkg-deb --contents dist/soundeasel_*.deb
 
       - name: Upload CI build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: soundeasel-sc88pro-ci-${{ matrix.target }}
+          name: soundeasel-ci-${{ matrix.target }}
           retention-days: 7
           path: |
             target/bundled/soundeasel-sc88pro.clap
+            target/bundled/soundeasel-reface-cs.clap
+            target/bundled/soundeasel-reface-dx.clap
             target/release/soundeasel-sc88pro
             target/release/soundeasel-sc88pro.exe
+            target/release/soundeasel-reface-cs
+            target/release/soundeasel-reface-cs.exe
+            target/release/soundeasel-reface-dx
+            target/release/soundeasel-reface-dx.exe
           if-no-files-found: error

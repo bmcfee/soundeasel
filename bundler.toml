@@ -1,2 +1,8 @@
 [sc88pro-clap]
 name = "soundeasel-sc88pro"
+
+[reface-cs-clap]
+name = "soundeasel-reface-cs"
+
+[reface-dx-clap]
+name = "soundeasel-reface-dx"
