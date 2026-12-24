@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -361,6 +362,7 @@ impl AsyncPathPicker {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn command_exists(bin: &str) -> bool {
     let Some(path_var) = std::env::var_os("PATH") else {
         return false;
