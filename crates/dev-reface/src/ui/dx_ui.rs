@@ -24,6 +24,7 @@ use crate::ui::browser_util::{
 };
 use crate::ui::dx_algo_graph::{render_annotated_algorithm_graph, COLOR_CARRIER, COLOR_MODULATOR};
 use crate::ui::dx_env_plot::{render_overlaid_envelope_plot, DxEnvPlotConfig};
+use crate::ui::dx_sideband_ruler::{render_sideband_ruler, DxSidebandRulerConfig};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct DxStagedBankFile {
@@ -76,6 +77,7 @@ pub struct RefaceDxUi {
     /// Draggable time cursor position (in seconds) for the overlaid 4-Op envelope plot.
     pub scrubber_time_s: f32,
     env_plot_cfg: DxEnvPlotConfig,
+    sideband_ruler_cfg: DxSidebandRulerConfig,
     last_hovered_op: Option<u8>,
 
     #[cfg(test)]
@@ -99,6 +101,9 @@ struct DxLayoutRects {
     env_plot: Rect,
     env_ruler: Rect,
     env_handles: [Rect; 4],
+    ruler_card: Rect,
+    ruler_canvas: Rect,
+    ruler_pins: [Rect; 4],
     op_strip: Rect,
     mode_lfo: Rect,
     pitch_eg: Rect,
@@ -126,6 +131,9 @@ impl Default for DxLayoutRects {
             env_plot: Rect::NOTHING,
             env_ruler: Rect::NOTHING,
             env_handles: [Rect::NOTHING; 4],
+            ruler_card: Rect::NOTHING,
+            ruler_canvas: Rect::NOTHING,
+            ruler_pins: [Rect::NOTHING; 4],
             op_strip: Rect::NOTHING,
             mode_lfo: Rect::NOTHING,
             pitch_eg: Rect::NOTHING,
@@ -173,6 +181,7 @@ impl Default for RefaceDxUi {
             stager_initialized: false,
             scrubber_time_s: 0.25,
             env_plot_cfg: DxEnvPlotConfig::default(),
+            sideband_ruler_cfg: DxSidebandRulerConfig::default(),
             last_hovered_op: None,
             #[cfg(test)]
             last_layout_rects: DxLayoutRects::default(),
@@ -1547,7 +1556,26 @@ impl RefaceDxUi {
             (a_out, e_out)
         };
 
-        self.last_hovered_op = algo_out.hovered_op.or(env_out.hovered_op);
+        ui.add_space(6.0);
+        let ruler_hover = algo_out
+            .hovered_op
+            .or(env_out.hovered_op)
+            .or(prev_hover);
+        let ruler_out = render_sideband_ruler(
+            ui,
+            device,
+            ctx,
+            &mut self.sideband_ruler_cfg,
+            self.env_plot_cfg.note_hold_s,
+            self.scrubber_time_s,
+            ruler_hover,
+            avail_w,
+        );
+
+        self.last_hovered_op = algo_out
+            .hovered_op
+            .or(env_out.hovered_op)
+            .or(ruler_out.hovered_op);
 
         #[cfg(test)]
         {
@@ -1558,6 +1586,9 @@ impl RefaceDxUi {
             self.last_layout_rects.env_plot = env_out.plot_rect;
             self.last_layout_rects.env_ruler = env_out.ruler_rect;
             self.last_layout_rects.env_handles = env_out.handle_rects;
+            self.last_layout_rects.ruler_card = ruler_out.card_rect;
+            self.last_layout_rects.ruler_canvas = ruler_out.canvas_rect;
+            self.last_layout_rects.ruler_pins = ruler_out.pin_rects;
         }
     }
 
@@ -3236,7 +3267,14 @@ mod tests {
                 "4-Op Envelope Plot must stay persistently visible on Tab 1 at {w}x{h}: {:?}",
                 r1.env_card
             );
+            assert!(
+                r1.ruler_card.width() >= 250.0 && r1.ruler_card.height() >= 130.0,
+                "Ratio & Sideband Ruler must stay persistently visible on Tab 1 at {w}x{h}: {:?}",
+                r1.ruler_card
+            );
             assert!(!r1.algo_card.shrink(1.0).intersects(r1.env_card.shrink(1.0)));
+            assert!(!r1.algo_card.shrink(1.0).intersects(r1.ruler_card.shrink(1.0)));
+            assert!(!r1.env_card.shrink(1.0).intersects(r1.ruler_card.shrink(1.0)));
             assert!(r1.op_freq_card.width() >= 250.0);
             assert!(r1.op_out_card.width() >= 250.0);
             assert!(r1.op_eg_card.width() >= 300.0);
@@ -3492,6 +3530,251 @@ mod tests {
             (ui_state.scrubber_time_s - initial_scrub).abs() > 0.1,
             "clicking top ruler bar must move scrubber_time_s (was {initial_scrub}, now {})",
             ui_state.scrubber_time_s
+        );
+
+        // 5. Ratio & Sideband Ruler pin interactions: click select, integer drag, Shift continuous drag, Alt detune drag
+        assert!(!rects.ruler_card.shrink(1.0).intersects(rects.algo_card.shrink(1.0)));
+        assert!(!rects.ruler_card.shrink(1.0).intersects(rects.env_card.shrink(1.0)));
+
+        // 5a. Click OP 3 pin -> emits SelectActiveOp(2) & unlatches context bank
+        persisted.device_state.set_param(RefaceDxParamId::OpFreqCoarse(2), 4);
+        persisted.device_state.set_param(RefaceDxParamId::OpFreqFine(2), 0);
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        let r_pins = ui_state.last_layout_rects;
+        let pin3 = r_pins.ruler_pins[2].center();
+
+        let mut pin_click_cmds = Vec::new();
+        let mut pin_click_unlatch = false;
+        for (t, events) in [
+            (
+                0.60,
+                vec![
+                    egui::Event::PointerMoved(pin3),
+                    egui::Event::PointerButton {
+                        pos: pin3,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            ),
+            (
+                0.65,
+                vec![egui::Event::PointerButton {
+                    pos: pin3,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    pin_click_cmds.extend(hctx.pending_cmds);
+                    pin_click_unlatch |= hctx.unlatched_context_bank;
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(
+            pin_click_cmds.contains(&RefaceDxCmd::SelectActiveOp(2)),
+            "clicking OP 3 ruler pin must emit SelectActiveOp(2), got {pin_click_cmds:?}"
+        );
+        assert!(pin_click_unlatch, "clicking ruler pin must unlatch context bank");
+
+        // 5b. Horizontal drag on OP 3 pin (default integer snap) -> changes OpFreqCoarse(2)
+        let mut pin_drag_cmds = Vec::new();
+        let pin3_dst = Pos2::new(pin3.x + 120.0, pin3.y);
+        for (t, events) in [
+            (
+                0.70,
+                vec![
+                    egui::Event::PointerMoved(pin3),
+                    egui::Event::PointerButton {
+                        pos: pin3,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            ),
+            (0.75, vec![egui::Event::PointerMoved(pin3_dst)]),
+            (
+                0.80,
+                vec![egui::Event::PointerButton {
+                    pos: pin3_dst,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    pin_drag_cmds.extend(hctx.pending_cmds);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(
+            pin_drag_cmds.iter().any(|c| matches!(
+                c,
+                RefaceDxCmd::SetParam {
+                    param: RefaceDxParamId::OpFreqCoarse(2),
+                    value
+                } if *value > 4
+            )),
+            "dragging OP 3 pin right must increase OpFreqCoarse(2), got {pin_drag_cmds:?}"
+        );
+
+        // 5c. Alt + drag on OP 3 pin -> adjusts OpDetune(2)
+        let mut detune_cmds = Vec::new();
+        let alt_mod = egui::Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let pin3_alt_dst = Pos2::new(pin3.x + 40.0, pin3.y);
+        for (t, events) in [
+            (
+                0.90,
+                vec![
+                    egui::Event::ModifiersChanged(alt_mod),
+                    egui::Event::PointerMoved(pin3),
+                    egui::Event::PointerButton {
+                        pos: pin3,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: alt_mod,
+                    },
+                ],
+            ),
+            (0.95, vec![egui::Event::PointerMoved(pin3_alt_dst)]),
+            (
+                1.00,
+                vec![
+                    egui::Event::PointerButton {
+                        pos: pin3_alt_dst,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: alt_mod,
+                    },
+                    egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+                ],
+            ),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    detune_cmds.extend(hctx.pending_cmds);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(
+            detune_cmds.iter().any(|c| matches!(
+                c,
+                RefaceDxCmd::SetParam {
+                    param: RefaceDxParamId::OpDetune(2),
+                    value
+                } if *value > 64
+            )),
+            "Alt+dragging OP 3 pin right must increase OpDetune(2), got {detune_cmds:?}"
+        );
+
+        // 5d. Shift + drag on OP 3 pin -> continuous Ratio (updates OpFreqFine(2) as well)
+        let mut shift_cmds = Vec::new();
+        let shift_mod = egui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let pin3_shift_dst = Pos2::new(pin3.x + 27.0, pin3.y);
+        for (t, events) in [
+            (
+                1.10,
+                vec![
+                    egui::Event::ModifiersChanged(shift_mod),
+                    egui::Event::PointerMoved(pin3),
+                    egui::Event::PointerButton {
+                        pos: pin3,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: shift_mod,
+                    },
+                ],
+            ),
+            (1.15, vec![egui::Event::PointerMoved(pin3_shift_dst)]),
+            (
+                1.20,
+                vec![
+                    egui::Event::PointerButton {
+                        pos: pin3_shift_dst,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: shift_mod,
+                    },
+                    egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+                ],
+            ),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    shift_cmds.extend(hctx.pending_cmds);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(
+            shift_cmds.iter().any(|c| matches!(
+                c,
+                RefaceDxCmd::SetParam {
+                    param: RefaceDxParamId::OpFreqFine(2),
+                    value
+                } if *value > 0
+            )),
+            "Shift+dragging OP 3 pin must continuously adjust OpFreqFine(2), got {shift_cmds:?}"
         );
     }
 }
