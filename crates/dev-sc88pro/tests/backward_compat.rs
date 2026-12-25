@@ -1,11 +1,15 @@
 use dev_sc88pro::{
     DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, Sc88Pro, Sc88ProParamId,
-    ToneMap,
+    TemperamentPreset, ToneMap,
 };
-use midi_host_core::{HostPersistedState, MidiBindingKey, OutboundQueue, SynthDevice};
+use midi_host_core::{
+    HostPersistedState, LfoWave, MidiBindingKey, ModLaneConfig, ModMode, ModRate, NoteSubdivision,
+    OutboundQueue, SynthDevice,
+};
 
 const STATE_V1_JSON: &str = include_str!("fixtures/state_v1.json");
 const STATE_S2_JSON: &str = include_str!("fixtures/state_s2.json");
+const STATE_S3_JSON: &str = include_str!("fixtures/state_s3.json");
 
 #[test]
 fn loads_v1_fixture_preserving_all_fields_and_defaulting_new_ones() {
@@ -135,6 +139,13 @@ fn loads_v1_fixture_preserving_all_fields_and_defaulting_new_ones() {
     assert!(persisted.device_state.drum_maps[1].is_empty());
     assert_eq!(persisted.device_state.parts[9].rhythm_mode, RhythmMode::DrumMap1);
     assert_eq!(persisted.device_state.parts[0].rhythm_mode, RhythmMode::Normal);
+    for p in &persisted.device_state.parts {
+        assert_eq!(p.scale_tuning, [0; 12]);
+    }
+    assert_eq!(
+        persisted.modulators,
+        std::array::from_fn(ModLaneConfig::default_for_lane)
+    );
 }
 
 #[test]
@@ -227,4 +238,74 @@ fn loads_s2_fixture_preserving_mod_matrix_and_sparse_drum_maps() {
             [0x41, 0x13, 39],
         ]
     );
+    for p in &persisted.device_state.parts {
+        assert_eq!(p.scale_tuning, [0; 12]);
+    }
+    assert_eq!(
+        persisted.modulators,
+        std::array::from_fn(ModLaneConfig::default_for_lane)
+    );
+}
+
+#[test]
+fn loads_s3_fixture_preserving_scale_tuning_and_modulators() {
+    let mut persisted: HostPersistedState<Sc88Pro> =
+        serde_json::from_str(STATE_S3_JSON).expect("state_s3.json must deserialize cleanly");
+    let dev = Sc88Pro::new();
+    persisted.sanitize_for_device(&dev);
+
+    let s = &persisted.device_state;
+    assert_eq!(
+        s.parts[0].scale_tuning,
+        TemperamentPreset::JustMajor.offsets_for_root(2)
+    );
+    assert_eq!(
+        s.parts[1].scale_tuning,
+        [-6, 45, -2, -12, -51, -8, 43, -4, 47, 0, -10, -49]
+    );
+    for p in &s.parts[2..] {
+        assert_eq!(p.scale_tuning, [0; 12]);
+    }
+
+    assert!(persisted.modulators[0].enabled);
+    assert_eq!(persisted.modulators[0].channel, 0);
+    assert_eq!(persisted.modulators[0].cc, 74);
+    assert_eq!(persisted.modulators[0].mode, ModMode::Lfo(LfoWave::Sine));
+    assert_eq!(
+        persisted.modulators[0].sync_rate,
+        ModRate::Synced(NoteSubdivision::Whole)
+    );
+
+    assert!(persisted.modulators[1].enabled);
+    assert_eq!(persisted.modulators[1].channel, 0);
+    assert_eq!(persisted.modulators[1].cc, 16);
+    assert!(matches!(
+        persisted.modulators[1].mode,
+        ModMode::StepSeq { length: 8, .. }
+    ));
+    assert_eq!(
+        persisted.modulators[1].sync_rate,
+        ModRate::Synced(NoteSubdivision::Sixteenth)
+    );
+    assert!(!persisted.modulators[2].enabled);
+    assert!(!persisted.modulators[3].enabled);
+
+    // Verify full hardware sync emits single 22-byte 40 1x 40 packet for Part 1 & Part 2
+    let mut q = OutboundQueue::default();
+    dev.sync_hardware(s, &mut q);
+    let mut scale_pkts = Vec::new();
+    while !q.is_empty() {
+        q.drain_ready(|p| {
+            if p.is_sysex && p.as_slice().len() >= 8 && p.as_slice()[5] == 0x40 && p.as_slice()[7] == 0x40 {
+                let mid = p.as_slice()[6];
+                if (0x10..=0x1F).contains(&mid) {
+                    scale_pkts.push((mid, p.as_slice().len()));
+                }
+            }
+        });
+        if !q.is_empty() {
+            q.advance_ms(30);
+        }
+    }
+    assert_eq!(scale_pkts, vec![(0x11, 22), (0x12, 22)]);
 }

@@ -11,6 +11,7 @@ use crate::protocol::{
     drum_setup_addr, encode_cc, encode_gs_dt1, gs_block_to_part, part_ctrl_addr_mid,
     part_ext_addr_mid, part_patch_addr_mid,
 };
+use crate::scale_tuning::{scale_cent_to_wire, wire_to_scale_cent, NOTE_NAMES};
 use crate::state::{
     DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, Sc88ProState,
 };
@@ -195,7 +196,8 @@ fn id_part_index(id: &Sc88ProParamId) -> Option<u8> {
         | PartEfxEnabled(p)
         | PartCc1Controller(p)
         | PartCc2Controller(p)
-        | PartModDepth { part: p, .. } => Some(p),
+        | PartModDepth { part: p, .. }
+        | PartScaleTuning { part: p, .. } => Some(p),
         _ => None,
     }
 }
@@ -233,6 +235,7 @@ impl Sc88Pro {
             PartModDepth { part, source, dest } if part < 16 => {
                 Some(PartModMatrix::bounds(source, dest))
             }
+            PartScaleTuning { part, note } if part < 16 && note < 12 => Some((0, 127)),
             DrumNote { map, note, field } if map < 2 && note < 128 => Some(field.bounds()),
             EfxParam(slot) if (1..=20).contains(&slot) => {
                 let algo = catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)?;
@@ -265,6 +268,9 @@ impl Sc88Pro {
                 part_ctrl_addr_mid(part),
                 PartModMatrix::addr_lsb(source, dest),
             ]),
+            PartScaleTuning { part, note } if part < 16 && note < 12 => {
+                Some([0x40, part_patch_addr_mid(part), 0x40 + note])
+            }
             DrumNote { map, note, field } if map < 2 && note < 128 => {
                 Some(drum_setup_addr(map, field.addr_nibble(), note))
             }
@@ -289,6 +295,10 @@ impl Sc88Pro {
                         Sc88ProParamId::PartPan(part)
                     }),
                     0x2A => Some(Sc88ProParamId::PartFineTune(part)),
+                    0x40..=0x4B => Some(Sc88ProParamId::PartScaleTuning {
+                        part,
+                        note: cc - 0x40,
+                    }),
                     _ => part_spec_by_addr(PartGsSection::Patch, cc).map(|s| (s.make_id)(part)),
                 }
             }
@@ -334,6 +344,11 @@ impl Sc88Pro {
                 part + 1,
                 source.short_label(),
                 dest.full_label()
+            )),
+            PartScaleTuning { part, note } if part < 16 && note < 12 => Some(format!(
+                "Part {} Scale Tuning {}",
+                part + 1,
+                NOTE_NAMES[usize::from(note)]
             )),
             DrumNote { map, note, field } if map < 2 && note < 128 => {
                 let inst = catalog()
@@ -395,6 +410,11 @@ impl Sc88Pro {
                     p.mod_matrix.get(source, dest)
                 }
             }
+            PartScaleTuning { part, note } if note < 12 => {
+                let cent = state.parts.get(usize::from(part))?.scale_tuning[usize::from(note)];
+                scale_cent_to_wire(cent)
+            }
+            PartScaleTuning { .. } => return None,
             DrumNote { map, note, field } if map < 2 && note < 128 => state
                 .drum_maps
                 .get(usize::from(map))?
@@ -485,6 +505,10 @@ impl Sc88Pro {
                 if source == ModSource::Bend && dest == ModDest::Pitch {
                     p_state.pitch_bend_range = clamped;
                 }
+            }
+            PartScaleTuning { part, note } => {
+                state.parts[usize::from(part)].scale_tuning[usize::from(note)] =
+                    wire_to_scale_cent(clamped);
             }
             PartFineTune(p) => state.parts[usize::from(p)].fine_tune = clamped,
             PartPortamentoOn(p) => state.parts[usize::from(p)].portamento_on = clamped != 0,

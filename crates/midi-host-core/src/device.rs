@@ -6,7 +6,7 @@ use std::hash::Hash;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{OutboundQueue, DEFAULT_SYSEX_COOLDOWN_MS};
+use crate::{ModQuickBind, OutboundQueue, DEFAULT_SYSEX_COOLDOWN_MS};
 
 /// Granular scope for on-demand hardware synchronization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -180,6 +180,12 @@ pub trait SynthDevice: Send + Sync + 'static {
     /// to drive [`crate::StemGate`] for clean stem bouncing.
     fn stem_gate_masks(&self, _state: &Self::State) -> ([bool; 16], [bool; 16]) {
         ([false; 16], [false; 16])
+    }
+
+    /// Optional device-specific CC quick-bind presets surfaced in the host's
+    /// Software Modulator drawer (e.g., active part CC1/CC2 or EFX control CCs).
+    fn modulator_quick_binds(&self, _state: &Self::State) -> Vec<ModQuickBind> {
+        Vec::new()
     }
 
     /// Enqueues hardware reset message(s) (e.g. GS Reset) without coalescing.

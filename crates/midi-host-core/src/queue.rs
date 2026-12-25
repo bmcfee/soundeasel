@@ -163,6 +163,14 @@ impl OutboundQueue {
                     wait_sysex_seq: self.sysex_pushed_seq,
                 });
             } else {
+                if let Some(key) = packet.coalesce_key {
+                    for queued in self.immediate_channel.iter_mut().rev() {
+                        if queued.coalesce_key == Some(key) {
+                            *queued = packet;
+                            return;
+                        }
+                    }
+                }
                 self.immediate_channel.push_back(packet);
             }
             return;
@@ -175,12 +183,16 @@ impl OutboundQueue {
 
         if let Some(key) = packet.coalesce_key {
             // Search backwards from tail and stop at any ordering barrier (`coalesce_key == None`)
-            // so coalescing never jumps backwards across GS Reset, EFX Type, or effect macros.
+            // or larger multi-byte write at the same base address so a single-byte edit never
+            // truncates a queued multi-byte DT1 block (such as 12-byte Scale Tuning `40 1x 40`).
             for queued in self.sysex_queue.iter_mut().rev() {
                 if queued.packet.coalesce_key.is_none() {
                     break;
                 }
                 if queued.packet.coalesce_key == Some(key) {
+                    if packet.len < queued.packet.len {
+                        break;
+                    }
                     let merged_min = queued.min_post_cooldown_ms.max(eff_min_ms);
                     packet.post_delay_us = packet
                         .post_delay_us

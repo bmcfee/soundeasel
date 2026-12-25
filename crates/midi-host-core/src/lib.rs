@@ -6,6 +6,7 @@
 pub mod checksum;
 pub mod device;
 pub mod learn;
+pub mod modulator;
 pub mod packet;
 pub mod persist;
 pub mod queue;
@@ -20,6 +21,12 @@ pub use device::{is_midi_realtime, IngestOutcome, MidiEditOrigin, SyncScope, Syn
 pub use learn::{
     BindingBadge, MidiAction, MidiBindingEntry, MidiBindingKey, MidiLearnEngine, MidiMappingTable,
     TakeoverState, DEFAULT_CONTEXT_BANK_CCS, SOFT_TAKEOVER_TOLERANCE_STEPS,
+};
+pub use modulator::{
+    evaluate_lane_value, LfoWave, ModBackpressure, ModLaneConfig, ModLaneSnapshot, ModMode,
+    ModQuickBind, ModRate, ModulatorSnapshot, SoftwareModulatorEngine, DEFAULT_MOD_MAX_TX_HZ,
+    MAX_MOD_MAX_TX_HZ, MAX_STEP_SEQ_LEN, MIN_MOD_MAX_TX_HZ, NUM_MOD_LANES,
+    WIRE_BACKPRESSURE_HALF_THRESHOLD, WIRE_BACKPRESSURE_PAUSE_THRESHOLD,
 };
 pub use packet::{OutboundPacket, MAX_PACKET_LEN};
 pub use persist::HostPersistedState;

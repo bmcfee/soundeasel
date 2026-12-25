@@ -175,6 +175,7 @@ impl Sc88Pro {
         Self::enqueue_rq1(state, [0x40, mid, 0x21], [0x00, 0x00, 0x02], 15, out);
         Self::enqueue_rq1(state, [0x40, mid, 0x2A], [0x00, 0x00, 0x03], 15, out);
         Self::enqueue_rq1(state, [0x40, mid, 0x30], [0x00, 0x00, 0x08], 15, out);
+        Self::enqueue_rq1(state, [0x40, mid, 0x40], [0x00, 0x00, 0x0C], 15, out);
         for &src in &ModSource::ALL {
             Self::enqueue_rq1(
                 state,

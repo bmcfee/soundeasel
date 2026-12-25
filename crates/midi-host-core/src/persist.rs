@@ -6,8 +6,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    MidiMappingTable, OutboundQueue, SceneSlot, SceneTriggerConfig, SynthDevice,
-    DEFAULT_SYSEX_COOLDOWN_MS, NUM_SCENE_SLOTS,
+    MidiMappingTable, ModLaneConfig, OutboundQueue, SceneSlot, SceneTriggerConfig, SynthDevice,
+    DEFAULT_SYSEX_COOLDOWN_MS, NUM_MOD_LANES, NUM_SCENE_SLOTS,
 };
 
 fn default_sysex_cooldown_ms() -> u32 {
@@ -20,6 +20,10 @@ fn default_true() -> bool {
 
 fn default_scenes<S>() -> Vec<Option<SceneSlot<S>>> {
     (0..NUM_SCENE_SLOTS).map(|_| None).collect()
+}
+
+fn default_modulators() -> [ModLaneConfig; NUM_MOD_LANES] {
+    std::array::from_fn(ModLaneConfig::default_for_lane)
 }
 
 /// Top-level persisted host state combining device state, pacing configuration,
@@ -49,6 +53,9 @@ pub struct HostPersistedState<D: SynthDevice> {
     /// Preferred USB-MIDI input port name for direct hardware monitoring.
     #[serde(default)]
     pub hardware_monitor_port_name: Option<String>,
+    /// 4 reusable tempo-synced software LFO / Step-Sequencer CC modulator lanes.
+    #[serde(default = "default_modulators")]
+    pub modulators: [ModLaneConfig; NUM_MOD_LANES],
 }
 
 impl<D: SynthDevice> Clone for HostPersistedState<D> {
@@ -63,6 +70,7 @@ impl<D: SynthDevice> Clone for HostPersistedState<D> {
             scene_trigger: self.scene_trigger,
             hardware_sync_enabled: self.hardware_sync_enabled,
             hardware_monitor_port_name: self.hardware_monitor_port_name.clone(),
+            modulators: self.modulators,
         }
     }
 }
@@ -82,6 +90,7 @@ where
             .field("scene_trigger", &self.scene_trigger)
             .field("hardware_sync_enabled", &self.hardware_sync_enabled)
             .field("hardware_monitor_port_name", &self.hardware_monitor_port_name)
+            .field("modulators", &self.modulators)
             .finish()
     }
 }
@@ -100,6 +109,7 @@ where
             && self.scene_trigger == other.scene_trigger
             && self.hardware_sync_enabled == other.hardware_sync_enabled
             && self.hardware_monitor_port_name == other.hardware_monitor_port_name
+            && self.modulators == other.modulators
     }
 }
 
@@ -116,6 +126,7 @@ impl<D: SynthDevice> HostPersistedState<D> {
             scene_trigger: SceneTriggerConfig::default(),
             hardware_sync_enabled: false,
             hardware_monitor_port_name: None,
+            modulators: default_modulators(),
         }
     }
 
@@ -136,6 +147,9 @@ impl<D: SynthDevice> HostPersistedState<D> {
             if !valid {
                 self.active_scene = None;
             }
+        }
+        for lane in &mut self.modulators {
+            lane.sanitize();
         }
     }
 

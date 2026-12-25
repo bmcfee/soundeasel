@@ -9,6 +9,7 @@ use crate::protocol::{
     drum_setup_addr, encode_cc, encode_gs_dt1, part_ctrl_addr_mid, part_ext_addr_mid,
     part_patch_addr_mid,
 };
+use crate::scale_tuning::encode_part_scale_tuning;
 use crate::state::{
     DrumNoteField, DrumNoteParams, ModDest, ModSource, PartModMatrix, Sc88ProState,
 };
@@ -211,6 +212,14 @@ fn emit_part_diff(
             emit_dt1_always(to, addr, u8::from(p.efx_enabled), true, out);
         }
     }
+    if p.scale_tuning != fp.scale_tuning {
+        out.push(encode_part_scale_tuning(
+            to.port,
+            to.device_id,
+            part_idx,
+            &p.scale_tuning,
+        ));
+    }
 }
 
 pub(super) fn sanitize_state_impl(state: &mut Sc88ProState) {
@@ -250,6 +259,9 @@ pub(super) fn sanitize_state_impl(state: &mut Sc88ProState) {
         p.mod_matrix.set(ModSource::Bend, ModDest::Pitch, bend_pitch);
         p.fine_tune &= 0x7F;
         p.portamento_time &= 0x7F;
+        for c in &mut p.scale_tuning {
+            *c = (*c).clamp(-64, 63);
+        }
     }
 
     state.reverb.r#macro = state.reverb.r#macro.min(7);

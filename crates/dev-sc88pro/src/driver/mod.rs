@@ -9,11 +9,14 @@ mod tests;
 
 pub use ingest::Sc88ProPullScope;
 
-use midi_host_core::{export_device_sync_syx, IngestOutcome, OutboundQueue, SyncScope, SynthDevice};
+use midi_host_core::{
+    export_device_sync_syx, IngestOutcome, ModQuickBind, OutboundQueue, SyncScope, SynthDevice,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::data::{catalog, ToneMap};
 use crate::protocol::{encode_bank_and_program, encode_gs_dt1, encode_gs_reset, part_ext_addr_mid, part_patch_addr_mid};
+use crate::scale_tuning::encode_part_scale_tuning;
 use crate::state::{DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, Sc88ProState};
 
 /// Typed parameter identifiers for the Roland SC-88Pro.
@@ -50,6 +53,11 @@ pub enum Sc88ProParamId {
         part: u8,
         source: ModSource,
         dest: ModDest,
+    },
+    /// Per-note 12-TET cent deviation (`40 1x 40..4B`, `note: 0..=11`, `-64..=+63` cents).
+    PartScaleTuning {
+        part: u8,
+        note: u8,
     },
     /// Per-note Drum Setup parameter (`41 mX rr`, `map: 0..=1`, `note: 0..=127`).
     DrumNote {
@@ -154,6 +162,15 @@ pub enum Sc88ProCmd {
     /// Reset a part's 6x11 Modulation Matrix and CC1/CC2 controller numbers to GS Reset defaults.
     ResetPartModMatrix {
         part: u8,
+    },
+    /// Set all 12 Scale Tuning pitch-class offsets (`C`..`B`, `-64..=+63` cents) on `part` as a single 12-byte DT1.
+    SetPartScaleTuning {
+        part: u8,
+        offsets: [i8; 12],
+    },
+    /// Apply a 12-note Scale Tuning table to all 16 parts (`40 1x 40`).
+    ApplyScaleTuningToAllParts {
+        offsets: [i8; 12],
     },
     /// Set per-part Rhythm Mode (`40 1x 15`: Normal, Drum Map 1, Drum Map 2).
     SetPartRhythmMode {
@@ -377,6 +394,31 @@ impl SynthDevice for Sc88Pro {
                             );
                         }
                     }
+                }
+            }
+            Sc88ProCmd::SetPartScaleTuning { part, offsets } => {
+                if part >= 16 {
+                    return;
+                }
+                let clamped: [i8; 12] = std::array::from_fn(|i| offsets[i].clamp(-64, 63));
+                state.parts[usize::from(part)].scale_tuning = clamped;
+                out.push(encode_part_scale_tuning(
+                    state.port,
+                    state.device_id,
+                    part,
+                    &clamped,
+                ));
+            }
+            Sc88ProCmd::ApplyScaleTuningToAllParts { offsets } => {
+                let clamped: [i8; 12] = std::array::from_fn(|i| offsets[i].clamp(-64, 63));
+                for p in 0u8..16u8 {
+                    state.parts[usize::from(p)].scale_tuning = clamped;
+                    out.push(encode_part_scale_tuning(
+                        state.port,
+                        state.device_id,
+                        p,
+                        &clamped,
+                    ));
                 }
             }
             Sc88ProCmd::SetPartRhythmMode { part, mode } => {
@@ -683,6 +725,53 @@ impl SynthDevice for Sc88Pro {
         }
         let muted = std::array::from_fn(|ch| has_part[ch] && !any_unmuted[ch]);
         (muted, soloed)
+    }
+
+    fn modulator_quick_binds(&self, state: &Self::State) -> Vec<ModQuickBind> {
+        let part_idx = state.selected_part.min(15);
+        let p = &state.parts[usize::from(part_idx)];
+        let ch = if p.midi_channel < 16 {
+            p.midi_channel
+        } else {
+            part_idx
+        };
+        let mut binds = vec![
+            ModQuickBind {
+                label: format!("Active Part CC1 (CC#{})", p.mod_matrix.cc1_num),
+                channel: ch,
+                cc: p.mod_matrix.cc1_num,
+            },
+            ModQuickBind {
+                label: format!("Active Part CC2 (CC#{})", p.mod_matrix.cc2_num),
+                channel: ch,
+                cc: p.mod_matrix.cc2_num,
+            },
+        ];
+        let (lbl1, cc1) = match state.efx.control_source_1 {
+            1..=95 => (
+                format!("EFX Ctrl Src 1 (CC#{})", state.efx.control_source_1),
+                state.efx.control_source_1,
+            ),
+            _ => ("EFX Ctrl Src 1 (CC#16)".to_string(), 16),
+        };
+        binds.push(ModQuickBind {
+            label: lbl1,
+            channel: ch,
+            cc: cc1,
+        });
+        let (lbl2, cc2) = match state.efx.control_source_2 {
+            1..=95 => (
+                format!("EFX Ctrl Src 2 (CC#{})", state.efx.control_source_2),
+                state.efx.control_source_2,
+            ),
+            _ => ("EFX Ctrl Src 2 (CC#17)".to_string(), 17),
+        };
+        binds.push(ModQuickBind {
+            label: lbl2,
+            channel: ch,
+            cc: cc2,
+        });
+        binds
     }
 
     fn reset_state(&self, state: &mut Self::State) {

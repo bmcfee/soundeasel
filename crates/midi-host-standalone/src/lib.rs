@@ -18,8 +18,9 @@ use std::time::{Duration, Instant};
 
 use midi_host_core::{
     is_midi_realtime, AuditionScheduler, HostPersistedState, IngestOutcome, InputRouter,
-    MidiAction, MidiLearnEngine, OutboundPacket, OutboundQueue, StemGate, SynthDevice,
-    TelemetrySnapshot, VoiceActivityTracker, WireTelemetry, DEFAULT_SMF_BPM, MAX_PACKET_LEN,
+    MidiAction, MidiLearnEngine, ModulatorSnapshot, OutboundPacket, OutboundQueue,
+    SoftwareModulatorEngine, StemGate, SynthDevice, TelemetrySnapshot, VoiceActivityTracker,
+    WireTelemetry, DEFAULT_SMF_BPM, MAX_PACKET_LEN,
 };
 use midi_host_ui::{
     render_host_toolbar, HostSessionState, HostToolbarState, HostUiAction, HostUiContext, SynthUi,
@@ -39,6 +40,7 @@ struct HostEngine<D: SynthDevice> {
     router: InputRouter,
     stem_gate: StemGate,
     audition: AuditionScheduler,
+    modulator: SoftwareModulatorEngine,
     telemetry: WireTelemetry,
     voices: VoiceActivityTracker,
     manual_bpm: f64,
@@ -66,6 +68,7 @@ impl<D: SynthDevice> HostEngine<D> {
         let (muted, soloed) = device.stem_gate_masks(&persisted.device_state);
         let mut stem_gate = StemGate::new();
         stem_gate.set_masks(muted, soloed);
+        let modulator = SoftwareModulatorEngine::new(persisted.modulators);
         Self {
             device,
             persisted,
@@ -76,6 +79,7 @@ impl<D: SynthDevice> HostEngine<D> {
             router: InputRouter::new(),
             stem_gate,
             audition: AuditionScheduler::new(),
+            modulator,
             telemetry: WireTelemetry::new(),
             voices: VoiceActivityTracker::new(),
             manual_bpm: DEFAULT_SMF_BPM,
@@ -116,7 +120,11 @@ impl<D: SynthDevice> HostEngine<D> {
         self.telemetry.snapshot(self.queue.sysex_len(), &self.voices)
     }
 
-    /// Advances pacing, audition, and telemetry timers by elapsed wall-clock time and transmits ready packets.
+    fn modulator_snapshot(&self) -> ModulatorSnapshot {
+        self.modulator.snapshot()
+    }
+
+    /// Advances pacing, audition, modulator, and telemetry timers by elapsed wall-clock time and transmits ready packets.
     /// Returns `true` if any packets were drained/transmitted.
     fn tick_and_drain(&mut self) -> bool {
         let now = Instant::now();
@@ -128,6 +136,12 @@ impl<D: SynthDevice> HostEngine<D> {
             self.audition.step_duration(elapsed, &mut self.queue);
             self.telemetry.advance_us(elapsed_us);
             self.voices.decay_us(elapsed_us);
+            if self.modulator.has_enabled_lanes() {
+                let port = self.device.output_port(&self.persisted.device_state);
+                let util = self.telemetry.utilization();
+                self.modulator
+                    .step_duration(elapsed, self.manual_bpm, port, util, &mut self.queue);
+            }
         }
         if self.pending_pull_deadline.is_some_and(|d| now >= d) {
             self.pending_pull_deadline = None;
@@ -268,8 +282,15 @@ impl<D: SynthDevice> HostEngine<D> {
                     let active_ch = self.device.active_part_channel(&self.persisted.device_state);
                     let stem_gate = self.stem_gate;
                     let queue = &mut self.queue;
+                    let modulator = &mut self.modulator;
                     self.router.route_message(msg, active_ch, |routed| {
                         if stem_gate.allows_message(routed) {
+                            if routed.len() >= 3
+                                && (routed[0] & 0xF0) == 0x90
+                                && (routed[2] & 0x7F) > 0
+                            {
+                                modulator.notify_note_on(routed[0] & 0x0F);
+                            }
                             queue.push(OutboundPacket::channel(port, routed));
                         }
                     });
@@ -350,10 +371,12 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
                                 .as_millis()
                                 .min(u128::from(u32::MAX)) as u32
                         });
+                        let mod_ms = guard.modulator.has_enabled_lanes().then_some(5);
                         let next = [
                             guard.queue.next_ready_in_ms(),
                             guard.audition.next_due_in_ms(),
                             pull_ms,
+                            mod_ms,
                         ]
                         .into_iter()
                         .flatten()
@@ -667,11 +690,15 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
         let mut toggle_virt: Option<bool> = None;
         let mut do_refresh = false;
 
-        let (host_bpm, telemetry) = self
+        let (host_bpm, telemetry, mod_snap) = self
             .engine
             .lock()
-            .map(|g| (g.manual_bpm, g.telemetry_snapshot()))
-            .unwrap_or((DEFAULT_SMF_BPM, TelemetrySnapshot::default()));
+            .map(|g| (g.manual_bpm, g.telemetry_snapshot(), g.modulator_snapshot()))
+            .unwrap_or((
+                DEFAULT_SMF_BPM,
+                TelemetrySnapshot::default(),
+                ModulatorSnapshot::default(),
+            ));
 
         // Top host toolbar
         egui::Panel::top("host_toolbar").show(ui, |ui| {
@@ -702,6 +729,7 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                     HostUiContext::new(persisted, learn, active_tab, &mut self.status_text)
                         .with_session(&mut self.session)
                         .with_telemetry(*manual_bpm, telemetry)
+                        .with_modulator_snapshot(mod_snap)
                         .with_hw_sync_feedback(last_hw_touched.clone(), *last_hw_activity);
                 render_host_toolbar(
                     ui,
@@ -917,8 +945,10 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                 queue,
                 router,
                 audition,
+                modulator,
                 ..
             } = &mut *guard;
+            modulator.set_configs(persisted.modulators);
             queue.set_cooldown_ms(persisted.sysex_cooldown_ms);
             if !pending_cmds.is_empty() {
                 self.session
@@ -957,15 +987,14 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
-            let anim_ms = if guard.telemetry.bytes_per_sec() > 0 || guard.voices.any_led_active() {
+            let anim_ms = if guard.telemetry.bytes_per_sec() > 0 || guard.voices.any_led_active()
+            {
                 Some(50)
             } else {
                 None
             };
-            let wake_ms = match (next_ms, anim_ms) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            let mod_ui_ms = guard.modulator.has_enabled_lanes().then_some(33);
+            let wake_ms = [next_ms, anim_ms, mod_ui_ms].into_iter().flatten().min();
             if let Some(wait_ms) = wake_ms {
                 ui.ctx()
                     .request_repaint_after(Duration::from_millis(u64::from(wait_ms.max(4))));

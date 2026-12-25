@@ -75,6 +75,7 @@ impl Sc88Pro {
             PartModDepth { source, dest, .. } => {
                 PartModMatrix::format_cell_value(source, dest, raw)
             }
+            PartScaleTuning { .. } => format!("{:+} ct", i32::from(raw) - 64),
             DrumNote { field, .. } => match field {
                 DrumNoteField::PitchCoarse => {
                     const NAMES: [&str; 12] = [

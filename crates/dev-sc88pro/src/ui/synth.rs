@@ -80,6 +80,22 @@ impl Sc88ProUi {
                     {
                         self.part_synth_subtab = PartSynthSubTab::ModMatrix;
                     }
+                    let modified_scale_notes =
+                        p.scale_tuning.iter().filter(|&&c| c != 0).count();
+                    let scale_lbl = if modified_scale_notes > 0 {
+                        format!("Scale Tuning ({modified_scale_notes})")
+                    } else {
+                        "Scale Tuning".to_string()
+                    };
+                    if ui
+                        .selectable_label(
+                            self.part_synth_subtab == PartSynthSubTab::ScaleTuning,
+                            scale_lbl,
+                        )
+                        .clicked()
+                    {
+                        self.part_synth_subtab = PartSynthSubTab::ScaleTuning;
+                    }
                     if self.part_synth_subtab == PartSynthSubTab::TonePitch {
                         ui.separator();
                         if ui.button("Reset Part Offsets").clicked() {
@@ -120,6 +136,10 @@ impl Sc88ProUi {
                         viewport_w,
                         ctx,
                     );
+                    return;
+                }
+                if self.part_synth_subtab == PartSynthSubTab::ScaleTuning {
+                    self.render_scale_tuning_panel(ui, device, &state, part_idx, viewport_w, ctx);
                     return;
                 }
 

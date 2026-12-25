@@ -7,6 +7,7 @@ use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId, Sc88ProPullScope};
 use crate::protocol::{
     encode_gs_dt1, encode_gs_rq1, part_ctrl_addr_mid, part_patch_addr_mid,
 };
+use crate::scale_tuning::{encode_part_scale_tuning, TemperamentPreset};
 use crate::state::{
     DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, Sc88ProState,
 };
@@ -1344,5 +1345,86 @@ fn multibyte_drum_dt1_ingest_syx_roundtrip_and_gs_params_parity() {
             "drum_part bounds mismatch for {}",
             entry.address_hex
         );
+    }
+}
+
+#[test]
+fn golden_scale_tuning_40_1x_40_arabian_manual_bytes_and_roundtrip() {
+    let dev = Sc88Pro::new();
+    // SC-88Pro Owner's Manual p.208 Arabian Scale example on Part 1 (`40 11 40`):
+    // C=-6, C#=+45, D=-2, D#=-12, E=-51, F=-8, F#=+43, G=-4, G#=+47, A=0, A#=-10, B=-49
+    let arabian: [i8; 12] = [-6, 45, -2, -12, -51, -8, 43, -4, 47, 0, -10, -49];
+    let pkt = encode_part_scale_tuning(0, 0x10, 0, &arabian);
+    assert_eq!(pkt.coalesce_key, Some([0, 0x40, 0x11, 0x40]));
+    assert_eq!(
+        pkt.as_slice(),
+        &[
+            0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x40, 0x3A, 0x6D, 0x3E, 0x34, 0x0D, 0x38,
+            0x6B, 0x3C, 0x6F, 0x40, 0x36, 0x0F, 0x76, 0xF7
+        ]
+    );
+
+    // Part 10 (index 9 -> 40 10 40) & Part 16 (index 15 -> 40 1F 40)
+    let p10 = encode_part_scale_tuning(0, 0x10, 9, &arabian);
+    assert_eq!(p10.coalesce_key, Some([0, 0x40, 0x10, 0x40]));
+    assert_eq!(&p10.as_slice()[5..8], &[0x40, 0x10, 0x40]);
+
+    let p16 = encode_part_scale_tuning(0, 0x10, 15, &arabian);
+    assert_eq!(p16.coalesce_key, Some([0, 0x40, 0x1F, 0x40]));
+    assert_eq!(&p16.as_slice()[5..8], &[0x40, 0x1F, 0x40]);
+
+    // `diff_states` emits a SINGLE 12-byte multi-byte DT1 at 40 1x 40 for non-default scale_tuning
+    let def = Sc88ProState::default();
+    let mut target = Sc88ProState::default();
+    target.parts[0].scale_tuning = arabian;
+    let mut q = OutboundQueue::default();
+    dev.diff_states(&def, &target, &mut q);
+    let pkts = drain_all_packets(&mut q);
+    assert_eq!(pkts.len(), 1);
+    assert_eq!(pkts[0].as_slice(), pkt.as_slice());
+
+    // Multi-byte DT1 decode into fresh state
+    let mut ing = Sc88ProState::default();
+    assert!(dev
+        .ingest_hardware_midi(&mut ing, 0, pkt.as_slice())
+        .is_state_changed());
+    assert_eq!(ing.parts[0].scale_tuning, arabian);
+
+    // Single-note edit (40 11 44 -> E = -14c = 50 = 0x32)
+    let mut single_q = OutboundQueue::default();
+    dev.apply_edit(
+        &mut ing,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::PartScaleTuning { part: 0, note: 4 },
+            value: 50,
+        },
+        &mut single_q,
+    );
+    let single_pkt = single_q.pop_ready().unwrap();
+    assert_eq!(&single_pkt.as_slice()[5..9], &[0x40, 0x11, 0x44, 0x32]);
+    let mut ing2 = Sc88ProState::default();
+    assert_eq!(
+        dev.ingest_hardware_midi(&mut ing2, 0, single_pkt.as_slice()),
+        IngestOutcome::StateChanged {
+            touched_param: Some(Sc88ProParamId::PartScaleTuning { part: 0, note: 4 }),
+            request_pull: false,
+        }
+    );
+    assert_eq!(ing2.parts[0].scale_tuning[4], -14);
+
+    // ApplyScaleTuningToAllParts emits 16 single-12-byte packets
+    let mut all_state = Sc88ProState::default();
+    let just = TemperamentPreset::JustMajor.offsets_for_root(2);
+    let mut all_q = OutboundQueue::default();
+    dev.apply_edit(
+        &mut all_state,
+        Sc88ProCmd::ApplyScaleTuningToAllParts { offsets: just },
+        &mut all_q,
+    );
+    let all_pkts = drain_all_packets(&mut all_q);
+    assert_eq!(all_pkts.len(), 16);
+    for (p, pkt) in all_pkts.iter().enumerate() {
+        assert_eq!(all_state.parts[p].scale_tuning, just);
+        assert_eq!(pkt.as_slice().len(), 22);
     }
 }

@@ -39,6 +39,7 @@ fn assert_variant_covered(id: Sc88ProParamId) -> &'static str {
         Sc88ProParamId::PartCc1Controller(_) => "PartCc1Controller",
         Sc88ProParamId::PartCc2Controller(_) => "PartCc2Controller",
         Sc88ProParamId::PartModDepth { .. } => "PartModDepth",
+        Sc88ProParamId::PartScaleTuning { .. } => "PartScaleTuning",
         Sc88ProParamId::DrumNote { .. } => "DrumNote",
         Sc88ProParamId::ReverbMacro => "ReverbMacro",
         Sc88ProParamId::ReverbCharacter => "ReverbCharacter",
@@ -343,6 +344,9 @@ fn exhaustive_all_param_variants_metadata_bounds_sysex_and_roundtrip() {
                     true,
                 );
             }
+        }
+        for note in [0u8, 4u8, 11u8] {
+            verify_param_id_case(&default_state, PartScaleTuning { part, note }, true);
         }
     }
 

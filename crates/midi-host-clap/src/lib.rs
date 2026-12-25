@@ -22,10 +22,11 @@ use std::time::{Duration, Instant};
 use egui::RichText;
 use midi_host_core::{
     is_midi_realtime, AuditionScheduler, AuditionTrigger, HostPersistedState, IngestOutcome,
-    InputRouter, MidiAction, MidiBindingKey, MidiLearnEngine, MidiMappingTable, OutboundPacket,
-    OutboundQueue, SceneSlot, SceneTriggerConfig, StemGate, SynthDevice, TelemetrySnapshot,
+    InputRouter, MidiAction, MidiBindingKey, MidiLearnEngine, MidiMappingTable, ModLaneConfig,
+    ModLaneSnapshot, ModulatorSnapshot, OutboundPacket, OutboundQueue, SceneSlot,
+    SceneTriggerConfig, SoftwareModulatorEngine, StemGate, SynthDevice, TelemetrySnapshot,
     VoiceActivityTracker, WireTelemetry, DIN_MIDI_MAX_BYTES_PER_SEC, MAX_PACKET_LEN,
-    NUM_SCENE_SLOTS,
+    NUM_MOD_LANES, NUM_SCENE_SLOTS,
 };
 use midi_host_ui::{
     render_host_toolbar, HostSessionState, HostToolbarState, HostUiAction, HostUiContext, SynthUi,
@@ -491,6 +492,25 @@ enum UiToAudio<D: SynthDevice> {
     Audition(AuditionTrigger),
     /// Clear active audition notes & Follow-Active-Part tracking after Panic (zero RT alloc).
     ResetRoutingAndAudition,
+    /// Update stack-allocated software modulator lane configs on the audio thread (zero RT alloc).
+    SyncModulators([ModLaneConfig; NUM_MOD_LANES]),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TransportInfo {
+    bpm: f64,
+    playing: bool,
+    pos_beats: Option<f64>,
+}
+
+impl Default for TransportInfo {
+    fn default() -> Self {
+        Self {
+            bpm: 120.0,
+            playing: false,
+            pos_beats: None,
+        }
+    }
 }
 
 enum AudioToUi<D: SynthDevice> {
@@ -966,6 +986,8 @@ struct SharedPersistSync {
     telem_held_voices: AtomicU32,
     telem_channel_led: [AtomicU8; 16],
     telem_last_note: AtomicU8,
+    /// Packed lock-free snapshots for the 4 software modulator lanes.
+    mod_lane_packed: [AtomicU64; NUM_MOD_LANES],
 }
 
 impl SharedPersistSync {
@@ -986,6 +1008,23 @@ impl SharedPersistSync {
             telem_held_voices: AtomicU32::new(0),
             telem_channel_led: std::array::from_fn(|_| AtomicU8::new(0)),
             telem_last_note: AtomicU8::new(0xFF),
+            mod_lane_packed: std::array::from_fn(|_| AtomicU64::new(0)),
+        }
+    }
+
+    #[inline]
+    fn publish_modulator_snapshot(&self, snap: &ModulatorSnapshot) {
+        for (dst, &lane) in self.mod_lane_packed.iter().zip(snap.lanes.iter()) {
+            dst.store(lane.pack_u64(), Ordering::Relaxed);
+        }
+    }
+
+    #[inline]
+    fn load_modulator_snapshot(&self) -> ModulatorSnapshot {
+        ModulatorSnapshot {
+            lanes: std::array::from_fn(|i| {
+                ModLaneSnapshot::unpack_u64(self.mod_lane_packed[i].load(Ordering::Relaxed))
+            }),
         }
     }
 
@@ -1122,6 +1161,7 @@ where
     audio_scene_populated: [bool; NUM_SCENE_SLOTS],
     audio_router: InputRouter,
     audio_audition: AuditionScheduler,
+    audio_modulator: SoftwareModulatorEngine,
     audio_telemetry: WireTelemetry,
     audio_voices: VoiceActivityTracker,
     audio_last_active_ch: Option<u8>,
@@ -1198,6 +1238,7 @@ where
         let default_auto_sync = default_persisted.auto_sync_on_load;
         let default_scene_trigger = default_persisted.scene_trigger;
         let default_scene_populated = default_persisted.scene_populated_flags();
+        let default_modulators = default_persisted.modulators;
         let default_active_ch = device.active_part_channel(&default_persisted.device_state);
         let (def_muted, def_soloed) = device.stem_gate_masks(&default_persisted.device_state);
         let mut default_gate = StemGate::new();
@@ -1270,6 +1311,7 @@ where
             last_auto_sync_on_load: default_auto_sync,
             last_scene_trigger: default_scene_trigger,
             last_scene_populated: default_scene_populated,
+            last_modulators: default_modulators,
             hw_in_ports: Vec::new(),
             hw_ports_scanned: false,
             to_audio_tx,
@@ -1296,6 +1338,7 @@ where
             audio_scene_populated: [false; NUM_SCENE_SLOTS],
             audio_router: InputRouter::new(),
             audio_audition: AuditionScheduler::new(),
+            audio_modulator: SoftwareModulatorEngine::new(default_modulators),
             audio_telemetry: WireTelemetry::new(),
             audio_voices: VoiceActivityTracker::new(),
             audio_last_active_ch: default_active_ch,
@@ -1382,6 +1425,7 @@ where
 
         self.audio_scene_trigger = loaded.scene_trigger;
         self.audio_scene_populated = loaded.scene_populated_flags();
+        self.audio_modulator.set_configs(loaded.modulators);
         let hw_sync_enabled = loaded.hardware_sync_enabled;
         let hw_port_name = loaded.hardware_monitor_port_name.clone();
         self.persist_sync
@@ -1437,9 +1481,19 @@ where
     /// - Zero heap allocations and zero heap deallocations (`Box` returns wait
     ///   when `to_gui_tx` is full instead of dropping on the audio thread).
     /// - Strictly monotonic sample timestamps across all emitted `NoteEvent`s.
+    #[cfg(test)]
     fn process_rt_step<Io: EventIo>(
         &mut self,
         num_samples: u32,
+        inner_io: &mut Io,
+    ) -> ProcessStatus {
+        self.process_rt_step_with_transport(num_samples, TransportInfo::default(), inner_io)
+    }
+
+    fn process_rt_step_with_transport<Io: EventIo>(
+        &mut self,
+        num_samples: u32,
+        transport: TransportInfo,
         inner_io: &mut Io,
     ) -> ProcessStatus {
         let mut need_repaint = false;
@@ -1586,6 +1640,9 @@ where
                     UiToAudio::ResetRoutingAndAudition => {
                         self.audio_audition.clear();
                         self.audio_router.reset_active_tracking();
+                    }
+                    UiToAudio::SyncModulators(cfgs) => {
+                        self.audio_modulator.set_configs(cfgs);
                     }
                 }
             }
@@ -1924,9 +1981,16 @@ where
                     if let Some((raw, len)) = note_event_to_short_midi(&other) {
                         let raw_slice = &raw[..len];
                         let mut emitted_same = false;
+                        let modulator = &mut self.audio_modulator;
                         self.audio_router
                             .route_message(raw_slice, active_part_ch, |routed| {
                                 if stem_gate.allows_message(routed) {
+                                    if routed.len() >= 3
+                                        && (routed[0] & 0xF0) == 0x90
+                                        && (routed[2] & 0x7F) > 0
+                                    {
+                                        modulator.notify_note_on(routed[0] & 0x0F);
+                                    }
                                     if !emitted_same && routed == raw_slice {
                                         emitted_same = true;
                                         io.send_event(other);
@@ -1944,7 +2008,7 @@ where
             }
         }
 
-        // 4. Advance paced SysEx & sample-counted AuditionScheduler across [cursor_sample, num_samples)
+        // 4. Advance paced SysEx, AuditionScheduler, and SoftwareModulatorEngine across block
         if num_samples > cursor_sample {
             let remaining = num_samples - cursor_sample;
             let base = cursor_sample;
@@ -1965,18 +2029,40 @@ where
                 }
             }
         }
+        let mod_active = self.audio_modulator.has_enabled_lanes();
+        if num_samples > 0 && mod_active {
+            let port = self.device.output_port(&self.audio_state);
+            let wire_util = io.telemetry.utilization();
+            self.audio_modulator.step_audio_block(
+                num_samples,
+                self.sample_rate_hz,
+                transport.bpm,
+                transport.playing,
+                transport.pos_beats,
+                port,
+                wire_util,
+                &mut self.audio_queue,
+            );
+            while let Some(pkt) = self.audio_queue.pop_ready_channel() {
+                if let Some(ev) = packet_to_note_event(max_timing, &pkt) {
+                    io.send_event(ev);
+                }
+            }
+        }
 
         let sent_any_midi = io.sent_any;
         let snap = self
             .audio_telemetry
             .snapshot(self.audio_queue.sysex_len(), &self.audio_voices);
         self.persist_sync.publish_telemetry(&snap);
+        let mod_snap = self.audio_modulator.snapshot();
+        self.persist_sync.publish_modulator_snapshot(&mod_snap);
 
         if need_repaint || sent_any_midi {
             self.repaint_notifier.request_repaint();
         }
 
-        if self.audio_queue.is_empty() && !self.audio_audition.has_active() {
+        if self.audio_queue.is_empty() && !self.audio_audition.has_active() && !mod_active {
             ProcessStatus::Normal
         } else {
             ProcessStatus::KeepAlive
@@ -2026,7 +2112,13 @@ where
     where
         P: Plugin<SysExMessage = FixedSysEx>,
     {
-        let tempo = context.transport().tempo.unwrap_or(120.0);
+        let tr = context.transport();
+        let tempo = tr.tempo.unwrap_or(120.0);
+        let transport = TransportInfo {
+            bpm: tempo,
+            playing: tr.playing,
+            pos_beats: tr.pos_beats,
+        };
         self.persist_sync.store_host_bpm(tempo);
 
         let num_samples = buffer.samples() as u32;
@@ -2034,7 +2126,7 @@ where
             context,
             _marker: PhantomData,
         };
-        self.process_rt_step(num_samples, &mut io)
+        self.process_rt_step_with_transport(num_samples, transport, &mut io)
     }
 }
 
@@ -2192,6 +2284,7 @@ where
     last_auto_sync_on_load: bool,
     last_scene_trigger: SceneTriggerConfig,
     last_scene_populated: [bool; NUM_SCENE_SLOTS],
+    last_modulators: [ModLaneConfig; NUM_MOD_LANES],
     hw_in_ports: Vec<String>,
     hw_ports_scanned: bool,
     to_audio_tx: rtrb::Producer<UiToAudio<D>>,
@@ -2340,6 +2433,7 @@ where
         self.last_auto_sync_on_load = auto_sync;
         self.last_scene_trigger = loaded.scene_trigger;
         self.last_scene_populated = loaded.scene_populated_flags();
+        self.last_modulators = loaded.modulators;
         self.learn.replace_table(loaded.midi_learn.clone());
         self.persisted = loaded;
         self.session.history.clear();
@@ -2384,6 +2478,9 @@ where
                 trigger: self.last_scene_trigger,
                 populated: self.last_scene_populated,
             });
+            let _ = self
+                .to_audio_tx
+                .push(UiToAudio::SyncModulators(self.last_modulators));
             let mut tbl = self.learn.table.clone();
             if tbl.bindings.capacity() < AUDIO_LEARN_PREALLOC_CAP {
                 tbl.bindings
@@ -2528,8 +2625,12 @@ where
 
         let host_bpm = self.persist_sync.load_host_bpm();
         let telemetry = self.persist_sync.load_telemetry();
-        if telemetry.bytes_per_sec > 0 || telemetry.channel_led.iter().any(|&v| v > 0.01) {
-            ui.ctx().request_repaint_after(Duration::from_millis(50));
+        let mod_snap = self.persist_sync.load_modulator_snapshot();
+        if telemetry.bytes_per_sec > 0
+            || telemetry.channel_led.iter().any(|&v| v > 0.01)
+            || self.persisted.modulators.iter().any(|m| m.enabled)
+        {
+            ui.ctx().request_repaint_after(Duration::from_millis(33));
         }
 
         let mut hw_port_selection = self.persisted.hardware_monitor_port_name.clone();
@@ -2546,6 +2647,7 @@ where
             )
             .with_session(&mut self.session)
             .with_telemetry(host_bpm, telemetry)
+            .with_modulator_snapshot(mod_snap)
             .with_hw_sync_feedback(last_hw_touched.clone(), last_hw_activity);
             render_host_toolbar(
                 ui,
@@ -2835,6 +2937,17 @@ where
         {
             self.last_scene_trigger = self.persisted.scene_trigger;
             self.last_scene_populated = scene_populated_now;
+            state_dirty = true;
+        }
+
+        // Sync Software Modulator lanes lock-free to audio thread (zero RT alloc)
+        if self.persisted.modulators != self.last_modulators
+            && self
+                .to_audio_tx
+                .push(UiToAudio::SyncModulators(self.persisted.modulators))
+                .is_ok()
+        {
+            self.last_modulators = self.persisted.modulators;
             state_dirty = true;
         }
 
@@ -3705,5 +3818,54 @@ mod tests {
         plugin.process_rt_step(256, &mut io6);
         assert_eq!(io6.emitted.len(), 1, "debounced Dump Request must be emitted");
         assert!(matches!(io6.emitted[0], NoteEvent::MidiSysEx { .. }));
+    }
+
+    #[test]
+    fn rt_process_sync_modulator_emits_beat_locked_ccs_with_monotonic_timing() {
+        let mut plugin = MidiHostClap::<TestDevice, DummyUi>::default();
+        plugin.sample_rate_hz = 48_000.0;
+        let mut editor = plugin.initial_editor.take().unwrap();
+
+        let mut cfg = ModLaneConfig::default_for_lane(0);
+        cfg.enabled = true;
+        cfg.channel = 2;
+        cfg.cc = 74;
+        cfg.depth = 1.0;
+        cfg.offset = 0.5;
+        cfg.mode = midi_host_core::ModMode::Lfo(midi_host_core::LfoWave::SawUp);
+        cfg.sync_rate = midi_host_core::ModRate::Synced(midi_host_core::NoteSubdivision::Quarter);
+
+        let mut lanes = [ModLaneConfig::default_for_lane(0); NUM_MOD_LANES];
+        lanes[0] = cfg;
+        editor.to_audio_tx.push(UiToAudio::SyncModulators(lanes)).unwrap();
+
+        let mut io1 = TestEventIo::new(vec![NoteEvent::NoteOn {
+            timing: 3,
+            voice_id: VoiceID::Wildcard,
+            channel: Channel::Number(0),
+            key: Key::Number(60),
+            velocity: 0.75,
+        }]);
+        let status = plugin.process_rt_step_with_transport(
+            2400,
+            TransportInfo {
+                bpm: 120.0,
+                playing: true,
+                pos_beats: Some(0.5),
+            },
+            &mut io1,
+        );
+        assert_eq!(status, ProcessStatus::KeepAlive);
+        assert_eq!(io1.emitted.len(), 2);
+        assert!(io1.emitted[0].timing() <= io1.emitted[1].timing());
+        assert!(matches!(
+            io1.emitted[1],
+            NoteEvent::MidiCC {
+                channel: 2,
+                cc: 74,
+                value,
+                ..
+            } if (value - (64.0 / 127.0)).abs() < 0.02
+        ));
     }
 }

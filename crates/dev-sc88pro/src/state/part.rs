@@ -95,6 +95,9 @@ pub struct PartState {
     /// Per-part GS Modulation Matrix (`40 2x 00..5A`) and CC1/CC2 controller numbers (`40 1x 1F..20`).
     #[serde(default)]
     pub mod_matrix: PartModMatrix,
+    /// Per-part 12-note Scale Tuning offsets in cents (`40 1x 40..4B`, `-64..=+63`, `0` = 12-TET).
+    #[serde(default)]
+    pub scale_tuning: [i8; 12],
 }
 
 impl PartState {
@@ -136,6 +139,7 @@ impl PartState {
             muted: false,
             soloed: false,
             mod_matrix: PartModMatrix::default(),
+            scale_tuning: [0; 12],
         }
     }
 

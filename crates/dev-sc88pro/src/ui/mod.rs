@@ -11,6 +11,7 @@ mod mix_stage;
 mod mixer;
 mod mod_matrix;
 mod plots;
+mod scale_tuning_ui;
 mod signal_flow;
 mod synth;
 #[cfg(test)]
@@ -24,6 +25,7 @@ use midi_host_ui::{default_patches_dir, HostUiContext, SynthUi};
 
 use crate::data::{catalog, ToneMap};
 use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProPullScope};
+use crate::scale_tuning::TemperamentPreset;
 use crate::state::{RhythmMode, Sc88ProState};
 use crate::tags::ToneTagStore;
 
@@ -47,6 +49,7 @@ pub(crate) enum PartSynthSubTab {
     #[default]
     TonePitch,
     ModMatrix,
+    ScaleTuning,
 }
 
 /// Pure-`egui` editor UI state for the Roland SC-88Pro.
@@ -81,6 +84,14 @@ pub struct Sc88ProUi {
     pub(crate) show_mix_stage: bool,
     pub(crate) mix_stage_y: viz_ui::MixStageYAxis,
     pub(crate) last_archive_slug: String,
+    // Scale Tuning UI state
+    pub(crate) scale_preset: TemperamentPreset,
+    pub(crate) scale_root: u8,
+    pub(crate) scale_scl_modal_open: bool,
+    pub(crate) scale_scl_path: String,
+    pub(crate) scale_scl_paste: String,
+    pub(crate) scale_discovered_scl: Vec<PathBuf>,
+    pub(crate) scale_loaded_label: Option<String>,
 }
 
 impl Default for Sc88ProUi {
@@ -118,6 +129,13 @@ impl Sc88ProUi {
             show_mix_stage: true,
             mix_stage_y: viz_ui::MixStageYAxis::Reverb,
             last_archive_slug: "all".to_string(),
+            scale_preset: TemperamentPreset::Equal12Tet,
+            scale_root: 0,
+            scale_scl_modal_open: false,
+            scale_scl_path: String::new(),
+            scale_scl_paste: String::new(),
+            scale_discovered_scl: Vec::new(),
+            scale_loaded_label: None,
         }
     }
 }

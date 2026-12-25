@@ -4,6 +4,7 @@
 //! Zero MIDI I/O or host framework dependencies: compiles identically for both
 //! standalone (`eframe`) and CLAP (`nice-plug-egui` / `egui-baseview`) targets.
 
+mod modulator_ui;
 pub mod viz;
 
 use std::f32::consts::PI;
@@ -17,9 +18,9 @@ use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Sh
 use midi_host_core::{
     emit_panic, export_device_setup_smf, export_device_sync_syx, split_syx_frames, AbBuffer,
     AuditionMode, AuditionTrigger, BindingBadge, HostPersistedState, MidiLearnEngine,
-    OutboundQueue, SceneTriggerConfig, SceneTriggerKind, StateHistory, SyncScope, SynthDevice,
-    TelemetrySnapshot, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN, DIN_MIDI_MAX_BYTES_PER_SEC,
-    NUM_SCENE_SLOTS,
+    ModulatorSnapshot, OutboundQueue, SceneTriggerConfig, SceneTriggerKind, StateHistory,
+    SyncScope, SynthDevice, TelemetrySnapshot, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN,
+    DIN_MIDI_MAX_BYTES_PER_SEC, NUM_SCENE_SLOTS,
 };
 
 /// High-level host actions emitted by [`render_host_toolbar`].
@@ -130,6 +131,8 @@ pub struct HostUiContext<'a, D: SynthDevice> {
     pub host_bpm: f64,
     /// Latest real-time DIN MIDI bandwidth & voice-activity telemetry snapshot.
     pub telemetry: TelemetrySnapshot,
+    /// Latest live phase/output/backpressure snapshot from `SoftwareModulatorEngine`.
+    pub modulator_snapshot: ModulatorSnapshot,
     /// Edit commands produced by UI controls during the current frame.
     pub pending_cmds: Vec<D::EditCmd>,
     /// Host-level toolbar actions triggered during the current frame.
@@ -173,6 +176,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             active_tab_id,
             host_bpm: DEFAULT_SMF_BPM,
             telemetry: TelemetrySnapshot::default(),
+            modulator_snapshot: ModulatorSnapshot::default(),
             pending_cmds: Vec::new(),
             pending_actions: Vec::new(),
             session: None,
@@ -236,6 +240,13 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             DEFAULT_SMF_BPM
         };
         self.telemetry = telemetry;
+        self
+    }
+
+    /// Attaches live phase/output/backpressure snapshots for the reusable Modulators drawer.
+    #[inline]
+    pub fn with_modulator_snapshot(mut self, modulator_snapshot: ModulatorSnapshot) -> Self {
+        self.modulator_snapshot = modulator_snapshot;
         self
     }
 
@@ -1463,6 +1474,8 @@ pub struct HostToolbarState {
     smf_bpm: f64,
     smf_ppqn: u16,
     scenes_expanded: bool,
+    modulators_expanded: bool,
+    selected_mod_lane: usize,
     renaming_scene: Option<(u8, String)>,
     show_trigger_popover: bool,
     pub follow_active_part: bool,
@@ -1494,6 +1507,8 @@ impl HostToolbarState {
             smf_bpm: DEFAULT_SMF_BPM,
             smf_ppqn: DEFAULT_SMF_PPQN,
             scenes_expanded: false,
+            modulators_expanded: false,
+            selected_mod_lane: 0,
             renaming_scene: None,
             show_trigger_popover: false,
             follow_active_part: false,
@@ -1656,6 +1671,20 @@ pub fn render_host_toolbar<D: SynthDevice>(
             .clicked()
         {
             toolbar.scenes_expanded = !toolbar.scenes_expanded;
+        }
+
+        let active_mods = ctx.persisted.modulators.iter().filter(|m| m.enabled).count();
+        let mods_label = if active_mods > 0 {
+            format!("Modulators [{active_mods}]")
+        } else {
+            "Modulators".to_string()
+        };
+        if ui
+            .add(egui::Button::new(mods_label).selected(toolbar.modulators_expanded))
+            .on_hover_text("Toggle 4-lane tempo-synced CC LFO / Step Sequencer drawer")
+            .clicked()
+        {
+            toolbar.modulators_expanded = !toolbar.modulators_expanded;
         }
 
         ui.separator();
@@ -2027,6 +2056,10 @@ pub fn render_host_toolbar<D: SynthDevice>(
 
     if toolbar.scenes_expanded {
         render_scene_strip(ui, device, ctx, out, toolbar);
+    }
+
+    if toolbar.modulators_expanded {
+        modulator_ui::render_modulator_drawer(ui, device, ctx, toolbar);
     }
 
     // Active MIDI Learn banner + Esc cancel handling
