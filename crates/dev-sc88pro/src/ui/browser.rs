@@ -7,6 +7,7 @@
 //! columns would otherwise squeeze below readable width.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Sense, Stroke, Vec2};
 use midi_host_core::{AuditionMode, AuditionTrigger};
@@ -14,6 +15,7 @@ use midi_host_ui::HostUiContext;
 
 use crate::data::{catalog, ToneEntry, ToneMap};
 use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId};
+use crate::tags::{ToneKey, ToneTagStore};
 use crate::ui::{
     fuzzy_score, map_accent_color, map_short_label, render_part_strip, Sc88ProUi,
 };
@@ -52,6 +54,10 @@ impl Sc88ProUi {
 
         let compact_viewport = ui.available_width() < 760.0 || ui.available_height() < 340.0;
 
+        let is_filtering = !self.browser_query.trim().is_empty()
+            || self.filter_favorites_only
+            || self.filter_tag.is_some();
+
         if compact_viewport {
             // On narrow or short viewports, wrap the browser header + panes in a single
             // vertical ScrollArea so controls never clip off the bottom of the window.
@@ -70,7 +76,7 @@ impl Sc88ProUi {
                             part.program,
                             ctx,
                         );
-                    } else if !self.browser_query.trim().is_empty() {
+                    } else if is_filtering {
                         self.render_grouped_search_results(
                             ui,
                             part_idx,
@@ -98,7 +104,7 @@ impl Sc88ProUi {
 
         if is_rhythm {
             self.render_drum_browser(ui, part_idx, part.map, part.program, ctx);
-        } else if !self.browser_query.trim().is_empty() {
+        } else if is_filtering {
             self.render_grouped_search_results(
                 ui,
                 part_idx,
@@ -163,6 +169,21 @@ impl Sc88ProUi {
             if !self.filter_sc88pro && !self.filter_sc88 && !self.filter_sc55 {
                 self.filter_sc88pro = true;
             }
+            let fav_on = self.filter_favorites_only;
+            let fav_count = self.tone_tags.favorite_count();
+            let fav_lbl = if fav_count > 0 {
+                format!("★ Favs ({fav_count})")
+            } else {
+                "★ Favs".to_string()
+            };
+            ui.toggle_value(
+                &mut self.filter_favorites_only,
+                RichText::new(fav_lbl).color(if fav_on {
+                    Color32::from_rgb(250, 200, 65)
+                } else {
+                    Color32::from_gray(185)
+                }),
+            );
 
             ui.separator();
             let preview_ch = state.parts[usize::from(part_idx)].midi_channel;
@@ -189,7 +210,7 @@ impl Sc88ProUi {
 
             ui.separator();
             ui.label(RichText::new("Search:").strong());
-            let search_w = (ui.available_width() - 36.0).clamp(120.0, 300.0);
+            let search_w = (ui.available_width() - 36.0).clamp(120.0, 260.0);
             ui.add(
                 egui::TextEdit::singleline(&mut self.browser_query)
                     .hint_text("Search all families (e.g. rhodes, 303, brass)...")
@@ -199,6 +220,143 @@ impl Sc88ProUi {
                 self.browser_query.clear();
             }
         });
+
+        // Row 3 (melodic parts): 55 | 88 | Pro cross-map A/B/C audition strip + active tone favorite & tags
+        if rhythm_map == 0 {
+            let part = &state.parts[usize::from(part_idx)];
+            let cross = catalog().find_tone_across_maps(part.bank_msb, part.program);
+            let active_key = ToneKey::for_part(part);
+
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("A/B/C:").strong().size(11.0));
+                for (slot_idx, (map, short_lbl)) in [
+                    (ToneMap::Sc55, "55"),
+                    (ToneMap::Sc88, "88"),
+                    (ToneMap::Sc88Pro, "Pro"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let entry = cross[slot_idx];
+                    let is_cur = part.map == map;
+                    let text = if is_cur {
+                        RichText::new(short_lbl).strong().color(Color32::WHITE)
+                    } else if entry.is_some() {
+                        RichText::new(short_lbl).strong().color(map_accent_color(map))
+                    } else {
+                        RichText::new(short_lbl).weak()
+                    };
+                    let tip = match entry {
+                        Some(t) => format!(
+                            "{} (CC#32 = {}): {} [PC {:03} / CC00 {:03}]",
+                            map_short_label(map),
+                            map.bank_lsb(),
+                            t.name,
+                            t.program + 1,
+                            t.bank_msb
+                        ),
+                        None => format!(
+                            "No tone in {} at PC {:03} / CC00 {:03}",
+                            map_short_label(map),
+                            part.program + 1,
+                            part.bank_msb
+                        ),
+                    };
+                    if ui
+                        .add_enabled(
+                            entry.is_some(),
+                            egui::Button::new(text)
+                                .min_size(Vec2::new(32.0, 20.0))
+                                .selected(is_cur),
+                        )
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        if let Some(t) = entry {
+                            assign_tone(ctx, part_idx, t);
+                        }
+                    }
+                }
+
+                ui.separator();
+                let is_fav = self.tone_tags.is_favorite(&active_key);
+                let star_lbl = if is_fav { "★" } else { "☆" };
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new(star_lbl).size(13.0).color(if is_fav {
+                            Color32::from_rgb(250, 200, 65)
+                        } else {
+                            Color32::from_gray(165)
+                        }))
+                        .small(),
+                    )
+                    .on_hover_text("Toggle favorite for active tone")
+                    .clicked()
+                {
+                    self.tone_tags.toggle_favorite(&active_key);
+                    let _ = self.tone_tags.save_to_path(&self.tags_path);
+                }
+
+                let existing_tags = self.tone_tags.tags_for(&active_key).to_vec();
+                for tag in existing_tags {
+                    if ui
+                        .add(egui::Button::new(RichText::new(format!("{tag} ×")).size(10.5)).small())
+                        .on_hover_text("Remove tag from active tone")
+                        .clicked()
+                    {
+                        if self.tone_tags.remove_tag(&active_key, &tag) {
+                            if self
+                                .filter_tag
+                                .as_deref()
+                                .is_some_and(|ft| !self.tone_tags.all_tags().iter().any(|t| t == ft))
+                            {
+                                self.filter_tag = None;
+                            }
+                            let _ = self.tone_tags.save_to_path(&self.tags_path);
+                        }
+                    }
+                }
+
+                let tag_edit = ui.add(
+                    egui::TextEdit::singleline(&mut self.new_tag_input)
+                        .hint_text("+ tag")
+                        .desired_width(68.0),
+                );
+                let enter_add =
+                    tag_edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if (ui.small_button("+").clicked() || enter_add)
+                    && !self.new_tag_input.trim().is_empty()
+                {
+                    if self.tone_tags.add_tag(&active_key, &self.new_tag_input) {
+                        let _ = self.tone_tags.save_to_path(&self.tags_path);
+                    }
+                    self.new_tag_input.clear();
+                }
+            });
+        }
+
+        // Row 4: Tag filter chips when any custom tags exist
+        let all_tags = self.tone_tags.all_tags();
+        if !all_tags.is_empty() || self.filter_tag.is_some() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Tags:").size(10.5).weak());
+                if ui
+                    .selectable_label(self.filter_tag.is_none(), "All")
+                    .clicked()
+                {
+                    self.filter_tag = None;
+                }
+                for tag in all_tags {
+                    let selected = self
+                        .filter_tag
+                        .as_deref()
+                        .is_some_and(|ft| ft.eq_ignore_ascii_case(&tag));
+                    if ui.selectable_label(selected, &tag).clicked() {
+                        self.filter_tag = if selected { None } else { Some(tag) };
+                    }
+                }
+            });
+        }
     }
 
     fn render_tone_browser_stacked(
@@ -602,56 +760,61 @@ impl Sc88ProUi {
                 });
             };
 
-            let render_rows = |ui: &mut egui::Ui, ctx: &mut HostUiContext<'_, Sc88Pro>| {
-                for (row_idx, (bank_msb, (t_pro, t_88, t_55))) in
-                    by_bank.iter().enumerate()
-                {
-                    let row_bg = if row_idx % 2 == 0 {
-                        Color32::from_rgb(28, 31, 38)
-                    } else {
-                        Color32::TRANSPARENT
-                    };
-                    Frame::new()
-                        .fill(row_bg)
-                        .corner_radius(CornerRadius::same(3))
-                        .inner_margin(Margin::symmetric(2, 2))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = col_gap;
-                                let bank_tag = if *bank_msb == 0 {
-                                    "000 *".to_string()
-                                } else {
-                                    format!("{bank_msb:03}")
-                                };
-                                ui.add_sized(
-                                    Vec2::new(bank_col_w, 24.0),
-                                    egui::Label::new(
-                                        RichText::new(bank_tag)
-                                            .monospace()
-                                            .size(11.0)
-                                            .color(if *bank_msb == 0 {
-                                                Color32::from_rgb(245, 200, 90)
-                                            } else {
-                                                Color32::from_gray(165)
-                                            }),
-                                    ),
-                                );
-
-                                for &m in &active_maps {
-                                    let tone = match m {
-                                        ToneMap::Sc88Pro => *t_pro,
-                                        ToneMap::Sc88 => *t_88,
-                                        ToneMap::Sc55 => *t_55,
+            let tone_tags = &mut self.tone_tags;
+            let tags_path = &self.tags_path;
+            let render_rows =
+                |ui: &mut egui::Ui,
+                 ctx: &mut HostUiContext<'_, Sc88Pro>,
+                 tone_tags: &mut ToneTagStore| {
+                    for (row_idx, (bank_msb, (t_pro, t_88, t_55))) in
+                        by_bank.iter().enumerate()
+                    {
+                        let row_bg = if row_idx % 2 == 0 {
+                            Color32::from_rgb(28, 31, 38)
+                        } else {
+                            Color32::TRANSPARENT
+                        };
+                        Frame::new()
+                            .fill(row_bg)
+                            .corner_radius(CornerRadius::same(3))
+                            .inner_margin(Margin::symmetric(2, 2))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = col_gap;
+                                    let bank_tag = if *bank_msb == 0 {
+                                        "000 *".to_string()
+                                    } else {
+                                        format!("{bank_msb:03}")
                                     };
-                                    render_tone_cell(
-                                        ui, tone, map_col_w, part_idx, cur_map, cur_bank,
-                                        cur_prog, ctx,
+                                    ui.add_sized(
+                                        Vec2::new(bank_col_w, 24.0),
+                                        egui::Label::new(
+                                            RichText::new(bank_tag)
+                                                .monospace()
+                                                .size(11.0)
+                                                .color(if *bank_msb == 0 {
+                                                    Color32::from_rgb(245, 200, 90)
+                                                } else {
+                                                    Color32::from_gray(165)
+                                                }),
+                                        ),
                                     );
-                                }
+
+                                    for &m in &active_maps {
+                                        let tone = match m {
+                                            ToneMap::Sc88Pro => *t_pro,
+                                            ToneMap::Sc88 => *t_88,
+                                            ToneMap::Sc55 => *t_55,
+                                        };
+                                        render_tone_cell(
+                                            ui, tone, map_col_w, part_idx, cur_map, cur_bank,
+                                            cur_prog, tone_tags, tags_path, ctx,
+                                        );
+                                    }
+                                });
                             });
-                        });
-                }
-            };
+                    }
+                };
 
             if needs_hscroll {
                 // Keep header and cells synchronized inside a single both-axis ScrollArea
@@ -661,7 +824,7 @@ impl Sc88ProUi {
                     .show(ui, |ui| {
                         render_header_row(ui);
                         ui.add_space(2.0);
-                        render_rows(ui, ctx);
+                        render_rows(ui, ctx, tone_tags);
                     });
             } else {
                 // Pin header above vertical scroll area when columns fit comfortably
@@ -671,7 +834,7 @@ impl Sc88ProUi {
                     .id_salt("browser_variations_scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        render_rows(ui, ctx);
+                        render_rows(ui, ctx, tone_tags);
                     });
             }
         });
@@ -691,7 +854,7 @@ impl Sc88ProUi {
         let mut total = 0usize;
 
         for t in &cat.tones.tones {
-            if !self.map_enabled(t.map) {
+            if !self.tone_matches_filters(t) {
                 continue;
             }
             let hay = format!(
@@ -746,6 +909,25 @@ impl Sc88ProUi {
                                     let is_cur = cur_map == t.map
                                         && cur_bank == t.bank_msb
                                         && cur_prog == t.program;
+                                    let key = ToneKey::from_tone(t);
+                                    let is_fav = self.tone_tags.is_favorite(&key);
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new(if is_fav { "★" } else { "☆" })
+                                                    .color(if is_fav {
+                                                        Color32::from_rgb(250, 200, 65)
+                                                    } else {
+                                                        Color32::from_gray(140)
+                                                    }),
+                                            )
+                                            .small(),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.tone_tags.toggle_favorite(&key);
+                                        let _ = self.tone_tags.save_to_path(&self.tags_path);
+                                    }
                                     ui.label(
                                         RichText::new(map_short_label(t.map))
                                             .monospace()
@@ -771,6 +953,10 @@ impl Sc88ProUi {
                                     }
                                     if t.percussive {
                                         info.push_str(" PERC");
+                                    }
+                                    let tags = self.tone_tags.tags_for(&key);
+                                    if !tags.is_empty() {
+                                        info.push_str(&format!(" [{}]", tags.join(", ")));
                                     }
                                     ui.monospace(RichText::new(info).weak());
                                     ui.end_row();
@@ -1004,6 +1190,22 @@ impl Sc88ProUi {
             ToneMap::Sc55 => self.filter_sc55,
         }
     }
+
+    fn tone_matches_filters(&self, t: &ToneEntry) -> bool {
+        if !self.map_enabled(t.map) {
+            return false;
+        }
+        let key = ToneKey::from_tone(t);
+        if self.filter_favorites_only && !self.tone_tags.is_favorite(&key) {
+            return false;
+        }
+        if let Some(tag) = &self.filter_tag {
+            if !self.tone_tags.has_tag(&key, tag) {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 fn browser_pane_frame(
@@ -1118,6 +1320,8 @@ fn render_tone_cell(
     cur_map: ToneMap,
     cur_bank: u8,
     cur_prog: u8,
+    tone_tags: &mut ToneTagStore,
+    tags_path: &Path,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     let Some(t) = tone else {
@@ -1141,53 +1345,89 @@ fn render_tone_cell(
         lbl.push_str(" [P]");
     }
 
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 24.0), Sense::click());
-    let painter = ui.painter_at(rect);
+    let key = ToneKey::from_tone(t);
+    let is_fav = tone_tags.is_favorite(&key);
+    let star_w = 18.0f32;
+    let inner_gap = 2.0f32;
+    let btn_w = (width - star_w - inner_gap).max(40.0);
 
-    let fill = if is_cur {
-        accent.gamma_multiply(0.32)
-    } else if resp.hovered() {
-        Color32::from_rgb(42, 48, 60)
-    } else {
-        Color32::from_rgb(31, 35, 43)
-    };
-    let stroke = if is_cur {
-        Stroke::new(1.3, accent)
-    } else if resp.hovered() {
-        Stroke::new(1.0, accent.gamma_multiply(0.65))
-    } else {
-        Stroke::new(1.0, Color32::from_rgb(50, 56, 68))
-    };
-    painter.rect_filled(rect, CornerRadius::same(4), fill);
-    painter.rect_stroke(rect, CornerRadius::same(4), stroke, egui::StrokeKind::Inside);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = inner_gap;
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(btn_w, 24.0), Sense::click());
+        let painter = ui.painter_at(rect);
 
-    painter.text(
-        egui::Pos2::new(rect.left() + 7.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        lbl,
-        egui::FontId::proportional(11.5),
-        if is_cur {
-            Color32::WHITE
+        let fill = if is_cur {
+            accent.gamma_multiply(0.32)
+        } else if resp.hovered() {
+            Color32::from_rgb(42, 48, 60)
         } else {
-            Color32::from_gray(225)
-        },
-    );
+            Color32::from_rgb(31, 35, 43)
+        };
+        let stroke = if is_cur {
+            Stroke::new(1.3, accent)
+        } else if resp.hovered() {
+            Stroke::new(1.0, accent.gamma_multiply(0.65))
+        } else {
+            Stroke::new(1.0, Color32::from_rgb(50, 56, 68))
+        };
+        painter.rect_filled(rect, CornerRadius::same(4), fill);
+        painter.rect_stroke(rect, CornerRadius::same(4), stroke, egui::StrokeKind::Inside);
 
-    let resp = resp.on_hover_text(format!(
-        "{} ({})\nPC {:03} / CC#0 {:03} / CC#32 {} • {} voice(s){}{}",
-        t.name,
-        map_short_label(t.map),
-        t.program + 1,
-        t.bank_msb,
-        t.bank_lsb,
-        t.voices,
-        if t.legato { " • Legato" } else { "" },
-        if t.percussive { " • Percussive" } else { "" }
-    ));
+        painter.text(
+            egui::Pos2::new(rect.left() + 6.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            lbl,
+            egui::FontId::proportional(11.5),
+            if is_cur {
+                Color32::WHITE
+            } else {
+                Color32::from_gray(225)
+            },
+        );
 
-    if resp.clicked() {
-        assign_tone(ctx, part_idx, t);
-    }
+        let tags = tone_tags.tags_for(&key);
+        let tags_line = if tags.is_empty() {
+            String::new()
+        } else {
+            format!("\nTags: {}", tags.join(", "))
+        };
+        let resp = resp.on_hover_text(format!(
+            "{} ({})\nPC {:03} / CC#0 {:03} / CC#32 {} • {} voice(s){}{}{}",
+            t.name,
+            map_short_label(t.map),
+            t.program + 1,
+            t.bank_msb,
+            t.bank_lsb,
+            t.voices,
+            if t.legato { " • Legato" } else { "" },
+            if t.percussive { " • Percussive" } else { "" },
+            tags_line,
+        ));
+
+        if resp.clicked() {
+            assign_tone(ctx, part_idx, t);
+        }
+
+        let (star_rect, star_resp) =
+            ui.allocate_exact_size(Vec2::new(star_w, 24.0), Sense::click());
+        ui.painter_at(star_rect).text(
+            star_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            if is_fav { "★" } else { "☆" },
+            egui::FontId::proportional(12.0),
+            if is_fav {
+                Color32::from_rgb(250, 200, 65)
+            } else if star_resp.hovered() {
+                Color32::from_gray(215)
+            } else {
+                Color32::from_gray(115)
+            },
+        );
+        if star_resp.on_hover_text("Toggle favorite").clicked() {
+            tone_tags.toggle_favorite(&key);
+            let _ = tone_tags.save_to_path(tags_path);
+        }
+    });
 }
 
 fn assign_tone(ctx: &mut HostUiContext<'_, Sc88Pro>, part_idx: u8, t: &ToneEntry) {

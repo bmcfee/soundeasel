@@ -317,6 +317,20 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
     }
 
     /// Attaches the Vital-style MIDI Learn right-click context menu (`Learn MIDI`,
+    /// `Clear MIDI Mapping`, `Reset to Default`) to a custom interactive widget response.
+    ///
+    /// Returns `true` if `Reset to Default` was clicked so the caller can emit the
+    /// corresponding `EditCmd`.
+    pub fn attach_learn_chrome(
+        &mut self,
+        device: &D,
+        resp: &egui::Response,
+        param_id: &D::ParamId,
+    ) -> bool {
+        self.attach_learn_context_menu(device, resp, param_id, None, |_| {})
+    }
+
+    /// Attaches the Vital-style MIDI Learn right-click context menu (`Learn MIDI`,
     /// `Clear MIDI Mapping`, `Reset to Default`) plus an optional section header and
     /// custom items to a custom interactive widget response.
     ///

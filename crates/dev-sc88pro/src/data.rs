@@ -11,7 +11,7 @@ const EFX_JSON: &str = include_str!("../../../data/sc88pro/efx.json");
 const GS_PARAMS_JSON: &str = include_str!("../../../data/sc88pro/gs_params.json");
 
 /// Roland SC-88Pro tone / drum sound map (selected via Bank Select LSB CC#32).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ToneMap {
     #[default]
     #[serde(rename = "sc88pro")]
@@ -298,12 +298,30 @@ impl Sc88ProCatalog {
             .find(|t| t.map == map && t.bank_msb == bank_msb && t.program == program)
     }
 
+    /// Looks up `(bank_msb, program)` across all three sound maps in `[SC-55, SC-88, SC-88Pro]` order.
+    pub fn find_tone_across_maps(&self, bank_msb: u8, program: u8) -> [Option<&ToneEntry>; 3] {
+        [
+            self.find_tone(ToneMap::Sc55, bank_msb, program),
+            self.find_tone(ToneMap::Sc88, bank_msb, program),
+            self.find_tone(ToneMap::Sc88Pro, bank_msb, program),
+        ]
+    }
+
     /// Finds a preset drum set by `(map, program)`.
     pub fn find_drum_set(&self, map: ToneMap, program: u8) -> Option<&DrumSetEntry> {
         self.drums
             .drum_sets
             .iter()
             .find(|d| d.map == map && d.program == program)
+    }
+
+    /// Looks up a drum set `program` across all three sound maps in `[SC-55, SC-88, SC-88Pro]` order.
+    pub fn find_drum_set_across_maps(&self, program: u8) -> [Option<&DrumSetEntry>; 3] {
+        [
+            self.find_drum_set(ToneMap::Sc55, program),
+            self.find_drum_set(ToneMap::Sc88, program),
+            self.find_drum_set(ToneMap::Sc88Pro, program),
+        ]
     }
 
     /// Finds an EFX algorithm by `(type_msb, type_lsb)`.
@@ -349,5 +367,34 @@ mod tests {
         let phaser = cat.find_efx_by_type(0x01, 0x20).unwrap();
         assert_eq!(phaser.name, "Phaser");
         assert_eq!(phaser.index, 7);
+    }
+
+    #[test]
+    fn cross_map_lookup_finds_matching_tones_across_sc55_sc88_sc88pro() {
+        let cat = catalog();
+
+        // (0, 0): present in all 3 maps
+        let [t55, t88, tpro] = cat.find_tone_across_maps(0, 0);
+        assert_eq!(t55.unwrap().name, "Piano 1");
+        assert_eq!(t88.unwrap().name, "Piano 1");
+        assert_eq!(tpro.unwrap().name, "Piano 1");
+
+        // (16, 0): present in all 3 maps with distinct SC-88Pro variation name
+        let [t55, t88, tpro] = cat.find_tone_across_maps(16, 0);
+        assert_eq!(t55.unwrap().name, "Piano 1d");
+        assert_eq!(t88.unwrap().name, "Piano 1d");
+        assert_eq!(tpro.unwrap().name, "European Pf");
+
+        // (24, 0): SC-88Pro only
+        let [t55, t88, tpro] = cat.find_tone_across_maps(24, 0);
+        assert!(t55.is_none());
+        assert!(t88.is_none());
+        assert_eq!(tpro.unwrap().name, "Piano + Str.");
+
+        // (127, 0): SC-55 only (CM-64 bank)
+        let [t55, t88, tpro] = cat.find_tone_across_maps(127, 0);
+        assert_eq!(t55.unwrap().name, "Acou Piano1");
+        assert!(t88.is_none());
+        assert!(tpro.is_none());
     }
 }

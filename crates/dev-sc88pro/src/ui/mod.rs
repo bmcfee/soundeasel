@@ -7,6 +7,8 @@ mod browser;
 mod efx;
 mod viz_ui;
 
+use std::path::PathBuf;
+
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Sense, Stroke, Vec2};
 use midi_host_core::{subdivision_ms, NoteSubdivision};
 use midi_host_ui::{default_patches_dir, HostUiContext, SynthUi};
@@ -14,7 +16,8 @@ use midi_host_ui::{default_patches_dir, HostUiContext, SynthUi};
 use crate::data::{catalog, ToneMap};
 use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId, Sc88ProPullScope};
 use crate::sc88pro_viz::global_delay_ratio_multiplier;
-use crate::state::Sc88ProState;
+use crate::state::{ModDest, ModSource, PartModMatrix, Sc88ProState};
+use crate::tags::ToneTagStore;
 
 pub use crate::sc88pro_viz::{global_delay_center_ms, nearest_global_delay_center_byte};
 pub use efx::format_efx_value;
@@ -30,15 +33,28 @@ pub(crate) enum Sc88ProTab {
     GlobalDelayEq = 5,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PartSynthSubTab {
+    #[default]
+    TonePitch,
+    ModMatrix,
+}
+
 /// Pure-`egui` editor UI state for the Roland SC-88Pro.
 #[derive(Clone, Debug)]
 pub struct Sc88ProUi {
     pub(crate) active_tab: Sc88ProTab,
+    pub(crate) part_synth_subtab: PartSynthSubTab,
     // Tone & Drum Browser state (3-pane family -> program -> variation browser)
     pub(crate) browser_query: String,
     pub(crate) filter_sc88pro: bool,
     pub(crate) filter_sc88: bool,
     pub(crate) filter_sc55: bool,
+    pub(crate) filter_favorites_only: bool,
+    pub(crate) filter_tag: Option<String>,
+    pub(crate) new_tag_input: String,
+    pub(crate) tags_path: PathBuf,
+    pub(crate) tone_tags: ToneTagStore,
     pub(crate) selected_family: String,
     pub(crate) selected_program: u8,
     pub(crate) cm64_bank_filter: Option<u8>,
@@ -56,12 +72,26 @@ pub struct Sc88ProUi {
 
 impl Default for Sc88ProUi {
     fn default() -> Self {
+        Self::with_tags_path(ToneTagStore::default_config_path())
+    }
+}
+
+impl Sc88ProUi {
+    /// Creates an [`Sc88ProUi`] configured with an explicit favorites/tags sidecar path.
+    pub fn with_tags_path(tags_path: PathBuf) -> Self {
+        let tone_tags = ToneTagStore::load_from_path(&tags_path);
         Self {
             active_tab: Sc88ProTab::Mixer,
+            part_synth_subtab: PartSynthSubTab::TonePitch,
             browser_query: String::new(),
             filter_sc88pro: true,
             filter_sc88: true,
             filter_sc55: true,
+            filter_favorites_only: false,
+            filter_tag: None,
+            new_tag_input: String::new(),
+            tags_path,
+            tone_tags,
             selected_family: "Piano".to_string(),
             selected_program: 0,
             cm64_bank_filter: None,
@@ -409,8 +439,8 @@ impl Sc88ProUi {
                     .spacing([8.0, 4.0])
                     .show(ui, |ui| {
                         for h in [
-                            "Part", "Ch", "Tone / Drum Set", "Level", "Pan", "Rev", "Cho", "Dly",
-                            "EFX", "M", "S",
+                            "Part", "Ch", "Tone / Drum Set", "Level", "Pan", "Rnd", "Rev", "Cho",
+                            "Dly", "EQ", "EFX", "M", "S",
                         ] {
                             ui.label(RichText::new(h).strong().size(11.5).color(Color32::from_gray(205)));
                         }
@@ -521,7 +551,7 @@ impl Sc88ProUi {
                                 }
                             });
 
-                            let mut pan = p.pan;
+                            let mut pan = p.pan.clamp(1, 127);
                             ui.scope(|ui| {
                                 ui.spacing_mut().slider_width = 82.0;
                                 if ctx.learnable_slider(
@@ -529,7 +559,7 @@ impl Sc88ProUi {
                                     device,
                                     Sc88ProParamId::PartPan(part_idx),
                                     &mut pan,
-                                    0..=127,
+                                    1..=127,
                                     64,
                                     Some(format_pan_gs),
                                 ) {
@@ -539,6 +569,21 @@ impl Sc88ProUi {
                                     });
                                 }
                             });
+
+                            let mut rnd_pan = p.random_pan;
+                            if ctx.learnable_toggle_button(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartRandomPan(part_idx),
+                                &mut rnd_pan,
+                                "Rnd",
+                                false,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetPartRandomPan {
+                                    part: part_idx,
+                                    enabled: rnd_pan,
+                                });
+                            }
 
                             let mut rev = p.reverb_send;
                             if ctx.learnable_drag(
@@ -585,6 +630,21 @@ impl Sc88ProUi {
                                 ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                     id: Sc88ProParamId::PartDelaySend(part_idx),
                                     value: dly,
+                                });
+                            }
+
+                            let mut eq_on = p.eq_enabled;
+                            if ctx.learnable_toggle_button(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartEqEnabled(part_idx),
+                                &mut eq_on,
+                                "EQ",
+                                true,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetPartEqEnabled {
+                                    part: part_idx,
+                                    enabled: eq_on,
                                 });
                             }
 
@@ -667,41 +727,92 @@ impl Sc88ProUi {
             .show(ui, |ui| {
                 ui.set_max_width(viewport_w);
 
-                // Shared 16-Part selector strip + Reset button inside scroll area so short
-                // viewports never squeeze the modules below off-screen.
+                // Shared 16-Part selector strip + sub-tab switcher + Reset button inside scroll area
+                // so short viewports never squeeze the modules below off-screen.
+                let mut modified_mod_cells = 0usize;
+                for &src in &ModSource::ALL {
+                    for &dst in &ModDest::ALL {
+                        let cur = if src == ModSource::Bend && dst == ModDest::Pitch {
+                            p.effective_bend_pitch()
+                        } else {
+                            p.mod_matrix.get(src, dst)
+                        };
+                        if cur != PartModMatrix::default_raw(src, dst) {
+                            modified_mod_cells += 1;
+                        }
+                    }
+                }
                 ui.horizontal_wrapped(|ui| {
                     render_part_strip(ui, &state, |new_p| {
                         ctx.push_cmd(Sc88ProCmd::SelectPart { part: new_p });
                         ctx.unlatch_context_bank();
                     });
                     ui.separator();
-                    if ui.button("Reset Part Offsets").clicked() {
-                        for (id, val) in [
-                            (Sc88ProParamId::PartCutoff(part_idx), 64),
-                            (Sc88ProParamId::PartResonance(part_idx), 64),
-                            (Sc88ProParamId::PartAttack(part_idx), 64),
-                            (Sc88ProParamId::PartDecay(part_idx), 64),
-                            (Sc88ProParamId::PartRelease(part_idx), 64),
-                            (Sc88ProParamId::PartVibratoRate(part_idx), 64),
-                            (Sc88ProParamId::PartVibratoDepth(part_idx), 64),
-                            (Sc88ProParamId::PartVibratoDelay(part_idx), 64),
-                            (Sc88ProParamId::PartKeyShift(part_idx), 64),
-                            (Sc88ProParamId::PartFineTune(part_idx), 64),
-                            (Sc88ProParamId::PartPitchBendRange(part_idx), 0x42),
-                            (Sc88ProParamId::PartPortamentoOn(part_idx), 0),
-                            (Sc88ProParamId::PartPortamentoTime(part_idx), 0),
-                        ] {
-                            ctx.push_cmd(Sc88ProCmd::SetParamRaw { id, value: val });
+                    if ui
+                        .selectable_label(
+                            self.part_synth_subtab == PartSynthSubTab::TonePitch,
+                            "Tone & Pitch",
+                        )
+                        .clicked()
+                    {
+                        self.part_synth_subtab = PartSynthSubTab::TonePitch;
+                    }
+                    let mod_lbl = if modified_mod_cells > 0 {
+                        format!("Mod Matrix ({modified_mod_cells})")
+                    } else {
+                        "Mod Matrix".to_string()
+                    };
+                    if ui
+                        .selectable_label(
+                            self.part_synth_subtab == PartSynthSubTab::ModMatrix,
+                            mod_lbl,
+                        )
+                        .clicked()
+                    {
+                        self.part_synth_subtab = PartSynthSubTab::ModMatrix;
+                    }
+                    if self.part_synth_subtab == PartSynthSubTab::TonePitch {
+                        ui.separator();
+                        if ui.button("Reset Part Offsets").clicked() {
+                            for (id, val) in [
+                                (Sc88ProParamId::PartCutoff(part_idx), 64),
+                                (Sc88ProParamId::PartResonance(part_idx), 64),
+                                (Sc88ProParamId::PartAttack(part_idx), 64),
+                                (Sc88ProParamId::PartDecay(part_idx), 64),
+                                (Sc88ProParamId::PartRelease(part_idx), 64),
+                                (Sc88ProParamId::PartVibratoRate(part_idx), 64),
+                                (Sc88ProParamId::PartVibratoDepth(part_idx), 64),
+                                (Sc88ProParamId::PartVibratoDelay(part_idx), 64),
+                                (Sc88ProParamId::PartKeyShift(part_idx), 64),
+                                (Sc88ProParamId::PartFineTune(part_idx), 64),
+                                (Sc88ProParamId::PartPitchBendRange(part_idx), 0x42),
+                                (Sc88ProParamId::PartPortamentoOn(part_idx), 0),
+                                (Sc88ProParamId::PartPortamentoTime(part_idx), 0),
+                            ] {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw { id, value: val });
+                            }
+                            ctx.unlatch_context_bank();
+                            ctx.set_status(format!(
+                                "Reset Part {} synth parameters to neutral",
+                                part_idx + 1
+                            ));
                         }
-                        ctx.unlatch_context_bank();
-                        ctx.set_status(format!(
-                            "Reset Part {} synth parameters to neutral",
-                            part_idx + 1
-                        ));
                     }
                 });
 
                 ui.add_space(6.0);
+
+                if self.part_synth_subtab == PartSynthSubTab::ModMatrix {
+                    viz_ui::render_mod_matrix_heatmap(
+                        ui,
+                        device,
+                        &state,
+                        part_idx,
+                        viewport_w,
+                        ctx,
+                    );
+                    return;
+                }
 
                 let render_left_col =
                     |ui: &mut egui::Ui, max_w: f32, ctx: &mut HostUiContext<'_, Sc88Pro>| {
@@ -2074,9 +2185,14 @@ mod tests {
             assert_fits_viewport("Browser-Drum", vp, &mut ui, &mut persisted);
             persisted.device_state.selected_part = 0;
 
-            // 3. Part Synth
+            // 3. Part Synth (Tone & Pitch + Mod Matrix)
             ui.active_tab = Sc88ProTab::PartSynth;
+            ui.part_synth_subtab = PartSynthSubTab::TonePitch;
             assert_fits_viewport("PartSynth", vp, &mut ui, &mut persisted);
+
+            ui.part_synth_subtab = PartSynthSubTab::ModMatrix;
+            assert_fits_viewport("PartSynth-ModMatrix", vp, &mut ui, &mut persisted);
+            ui.part_synth_subtab = PartSynthSubTab::TonePitch;
 
             // 3b. Global Reverb & Chorus
             ui.active_tab = Sc88ProTab::GlobalRevCho;

@@ -11,7 +11,8 @@ use crate::protocol::{
     encode_gs_rq1_on_port, gs_block_to_part, parse_gs_dt1, part_ctrl_addr_mid, part_ext_addr_mid,
     part_patch_addr_mid,
 };
-use crate::state::Sc88ProState;
+use crate::sc88pro_viz::{global_delay_center_ms, global_delay_ratio_multiplier};
+use crate::state::{ModDest, ModSource, PartModMatrix, Sc88ProState};
 
 /// Typed parameter identifiers for the Roland SC-88Pro.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -20,6 +21,7 @@ pub enum Sc88ProParamId {
     PartRxChannel(u8),
     PartLevel(u8),
     PartPan(u8),
+    PartRandomPan(u8),
     PartReverbSend(u8),
     PartChorusSend(u8),
     PartDelaySend(u8),
@@ -40,6 +42,13 @@ pub enum Sc88ProParamId {
     PartEqEnabled(u8),
     PartOutputAssign(u8),
     PartEfxEnabled(u8),
+    PartCc1Controller(u8),
+    PartCc2Controller(u8),
+    PartModDepth {
+        part: u8,
+        source: ModSource,
+        dest: ModDest,
+    },
 
     // Global Reverb (40 01 30..37)
     ReverbMacro,
@@ -247,6 +256,20 @@ pub enum Sc88ProCmd {
         part: u8,
         enabled: bool,
     },
+    /// Toggle per-part EQ On/Off for `part` (`40 4x 20`).
+    SetPartEqEnabled {
+        part: u8,
+        enabled: bool,
+    },
+    /// Toggle explicit Random Pan for `part` (`40 1x 1C = 0x00` vs stored `pan`).
+    SetPartRandomPan {
+        part: u8,
+        enabled: bool,
+    },
+    /// Reset a part's 6x11 Modulation Matrix and CC1/CC2 controller numbers to GS Reset defaults.
+    ResetPartModMatrix {
+        part: u8,
+    },
     /// Select the active Insertion Effect type (`40 03 00 [msb, lsb]`) and
     /// initialize `state.efx.params` to that algorithm's manual defaults.
     SetEfxType {
@@ -338,10 +361,19 @@ impl Sc88Pro {
         Self::enqueue_rq1(state, [0x40, mid, 0x15], [0x00, 0x00, 0x02], 15, out);
         Self::enqueue_rq1(state, [0x40, mid, 0x19], [0x00, 0x00, 0x01], 15, out);
         Self::enqueue_rq1(state, [0x40, mid, 0x1C], [0x00, 0x00, 0x01], 15, out);
+        Self::enqueue_rq1(state, [0x40, mid, 0x1F], [0x00, 0x00, 0x02], 15, out);
         Self::enqueue_rq1(state, [0x40, mid, 0x21], [0x00, 0x00, 0x02], 15, out);
         Self::enqueue_rq1(state, [0x40, mid, 0x2A], [0x00, 0x00, 0x03], 15, out);
         Self::enqueue_rq1(state, [0x40, mid, 0x30], [0x00, 0x00, 0x08], 15, out);
-        Self::enqueue_rq1(state, [0x40, ctrl, 0x10], [0x00, 0x00, 0x01], 15, out);
+        for &src in &ModSource::ALL {
+            Self::enqueue_rq1(
+                state,
+                [0x40, ctrl, src.addr_base()],
+                [0x00, 0x00, 0x0B],
+                15,
+                out,
+            );
+        }
         Self::enqueue_rq1(state, [0x40, ext, 0x00], [0x00, 0x00, 0x01], 15, out);
         Self::enqueue_rq1(state, [0x40, ext, 0x20], [0x00, 0x00, 0x03], 15, out);
     }
@@ -416,7 +448,8 @@ impl Sc88Pro {
         use Sc88ProParamId::*;
         let bounds = match *id {
             PartRxChannel(p) if p < 16 => (0, 16),
-            PartLevel(p) | PartPan(p) | PartReverbSend(p) | PartChorusSend(p)
+            PartPan(p) if p < 16 => (1, 127),
+            PartLevel(p) | PartReverbSend(p) | PartChorusSend(p)
             | PartDelaySend(p) | PartFineTune(p) | PartPortamentoTime(p)
             | PartVibratoRate(p) | PartVibratoDepth(p) | PartCutoff(p) | PartResonance(p)
             | PartAttack(p) | PartDecay(p) | PartRelease(p) | PartVibratoDelay(p)
@@ -426,9 +459,17 @@ impl Sc88Pro {
             }
             PartKeyShift(p) if p < 16 => (0x28, 0x58),
             PartPitchBendRange(p) if p < 16 => (0x40, 0x58),
-            PartPortamentoOn(p) | PartEqEnabled(p) | PartEfxEnabled(p) if p < 16 => (0, 1),
+            PartRandomPan(p) | PartPortamentoOn(p) | PartEqEnabled(p) | PartEfxEnabled(p)
+                if p < 16 =>
+            {
+                (0, 1)
+            }
             PartRhythmMap(p) if p < 16 => (0, 2),
             PartOutputAssign(p) if p < 16 => (0, 3),
+            PartCc1Controller(p) | PartCc2Controller(p) if p < 16 => (0, 95),
+            PartModDepth { part, source, dest } if part < 16 => {
+                PartModMatrix::bounds(source, dest)
+            }
 
             ReverbMacro | ReverbCharacter | ReverbPreLpf => (0, 7),
             ReverbLevel | ReverbTime | ReverbDelayFeedback | ReverbPredelayTime => (0, 127),
@@ -468,12 +509,13 @@ impl Sc88Pro {
         let val = match *id {
             PartRxChannel(p) => state.parts.get(usize::from(p))?.midi_channel,
             PartLevel(p) => state.parts.get(usize::from(p))?.level,
-            PartPan(p) => state.parts.get(usize::from(p))?.pan,
+            PartPan(p) => state.parts.get(usize::from(p))?.pan.clamp(1, 127),
+            PartRandomPan(p) => u8::from(state.parts.get(usize::from(p))?.random_pan),
             PartReverbSend(p) => state.parts.get(usize::from(p))?.reverb_send,
             PartChorusSend(p) => state.parts.get(usize::from(p))?.chorus_send,
             PartDelaySend(p) => state.parts.get(usize::from(p))?.delay_send,
             PartKeyShift(p) => state.parts.get(usize::from(p))?.key_shift,
-            PartPitchBendRange(p) => state.parts.get(usize::from(p))?.pitch_bend_range,
+            PartPitchBendRange(p) => state.parts.get(usize::from(p))?.effective_bend_pitch(),
             PartFineTune(p) => state.parts.get(usize::from(p))?.fine_tune,
             PartPortamentoOn(p) => u8::from(state.parts.get(usize::from(p))?.portamento_on),
             PartPortamentoTime(p) => state.parts.get(usize::from(p))?.portamento_time,
@@ -489,6 +531,16 @@ impl Sc88Pro {
             PartEqEnabled(p) => u8::from(state.parts.get(usize::from(p))?.eq_enabled),
             PartOutputAssign(p) => state.parts.get(usize::from(p))?.output_assign,
             PartEfxEnabled(p) => u8::from(state.parts.get(usize::from(p))?.efx_enabled),
+            PartCc1Controller(p) => state.parts.get(usize::from(p))?.mod_matrix.cc1_num,
+            PartCc2Controller(p) => state.parts.get(usize::from(p))?.mod_matrix.cc2_num,
+            PartModDepth { part, source, dest } => {
+                let p = state.parts.get(usize::from(part))?;
+                if source == ModSource::Bend && dest == ModDest::Pitch {
+                    p.effective_bend_pitch()
+                } else {
+                    p.mod_matrix.get(source, dest)
+                }
+            }
 
             ReverbMacro => state.reverb.r#macro,
             ReverbCharacter => state.reverb.character,
@@ -545,12 +597,19 @@ impl Sc88Pro {
         let addr = match *id {
             PartRxChannel(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x02],
             PartLevel(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x19],
-            PartPan(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x1C],
+            PartPan(p) | PartRandomPan(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x1C],
+            PartCc1Controller(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x1F],
+            PartCc2Controller(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x20],
             PartReverbSend(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x22],
             PartChorusSend(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x21],
             PartDelaySend(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x2C],
             PartKeyShift(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x16],
             PartPitchBendRange(p) if p < 16 => [0x40, part_ctrl_addr_mid(p), 0x10],
+            PartModDepth { part, source, dest } if part < 16 => [
+                0x40,
+                part_ctrl_addr_mid(part),
+                PartModMatrix::addr_lsb(source, dest),
+            ],
             PartFineTune(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x2A],
             PartVibratoRate(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x30],
             PartVibratoDepth(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x31],
@@ -644,12 +703,43 @@ impl Sc88Pro {
                 }
                 return;
             }
-            PartPan(p) => state.parts[usize::from(p)].pan = clamped,
+            PartPan(p) => {
+                let part = &mut state.parts[usize::from(p)];
+                part.pan = clamped;
+                part.random_pan = false;
+            }
+            PartRandomPan(p) => {
+                let part = &mut state.parts[usize::from(p)];
+                part.random_pan = clamped != 0;
+                part.pan = part.pan.clamp(1, 127);
+                let eff = part.effective_pan_byte();
+                out.push(encode_gs_dt1(
+                    state.port,
+                    state.device_id,
+                    [0x40, part_patch_addr_mid(p), 0x1C],
+                    &[eff],
+                    true,
+                ));
+                return;
+            }
             PartReverbSend(p) => state.parts[usize::from(p)].reverb_send = clamped,
             PartChorusSend(p) => state.parts[usize::from(p)].chorus_send = clamped,
             PartDelaySend(p) => state.parts[usize::from(p)].delay_send = clamped,
             PartKeyShift(p) => state.parts[usize::from(p)].key_shift = clamped,
-            PartPitchBendRange(p) => state.parts[usize::from(p)].pitch_bend_range = clamped,
+            PartPitchBendRange(p) => {
+                let part = &mut state.parts[usize::from(p)];
+                part.pitch_bend_range = clamped;
+                part.mod_matrix.set(ModSource::Bend, ModDest::Pitch, clamped);
+            }
+            PartCc1Controller(p) => state.parts[usize::from(p)].mod_matrix.cc1_num = clamped,
+            PartCc2Controller(p) => state.parts[usize::from(p)].mod_matrix.cc2_num = clamped,
+            PartModDepth { part, source, dest } => {
+                let p_state = &mut state.parts[usize::from(part)];
+                p_state.mod_matrix.set(source, dest, clamped);
+                if source == ModSource::Bend && dest == ModDest::Pitch {
+                    p_state.pitch_bend_range = clamped;
+                }
+            }
             PartFineTune(p) => {
                 state.parts[usize::from(p)].fine_tune = clamped;
                 out.push(encode_gs_dt1(
@@ -824,13 +914,6 @@ impl Sc88Pro {
         }
 
         Self::emit_dt1_if_diff(to, [0x40, mid, 0x16], p.key_shift, fp.key_shift, out);
-        Self::emit_dt1_if_diff(
-            to,
-            [0x40, ctrl, 0x10],
-            p.pitch_bend_range,
-            fp.pitch_bend_range,
-            out,
-        );
         if p.fine_tune != fp.fine_tune {
             out.push(encode_gs_dt1(
                 to.port,
@@ -857,7 +940,27 @@ impl Sc88Pro {
         let to_eff_level = Self::effective_part_level(to, part_idx);
         let from_eff_level = Self::effective_part_level(from, part_idx);
         Self::emit_dt1_if_diff(to, [0x40, mid, 0x19], to_eff_level, from_eff_level, out);
-        Self::emit_dt1_if_diff(to, [0x40, mid, 0x1C], p.pan, fp.pan, out);
+        Self::emit_dt1_if_diff(
+            to,
+            [0x40, mid, 0x1C],
+            p.effective_pan_byte(),
+            fp.effective_pan_byte(),
+            out,
+        );
+        Self::emit_dt1_if_diff(
+            to,
+            [0x40, mid, 0x1F],
+            p.mod_matrix.cc1_num,
+            fp.mod_matrix.cc1_num,
+            out,
+        );
+        Self::emit_dt1_if_diff(
+            to,
+            [0x40, mid, 0x20],
+            p.mod_matrix.cc2_num,
+            fp.mod_matrix.cc2_num,
+            out,
+        );
         Self::emit_dt1_if_diff(to, [0x40, mid, 0x21], p.chorus_send, fp.chorus_send, out);
         Self::emit_dt1_if_diff(to, [0x40, mid, 0x22], p.reverb_send, fp.reverb_send, out);
         Self::emit_dt1_if_diff(to, [0x40, mid, 0x2C], p.delay_send, fp.delay_send, out);
@@ -869,6 +972,27 @@ impl Sc88Pro {
         Self::emit_dt1_if_diff(to, [0x40, mid, 0x35], p.decay, fp.decay, out);
         Self::emit_dt1_if_diff(to, [0x40, mid, 0x36], p.release, fp.release, out);
         Self::emit_dt1_if_diff(to, [0x40, mid, 0x37], p.vibrato_delay, fp.vibrato_delay, out);
+        for src in ModSource::ALL {
+            for dst in ModDest::ALL {
+                let to_v = if src == ModSource::Bend && dst == ModDest::Pitch {
+                    p.effective_bend_pitch()
+                } else {
+                    p.mod_matrix.get(src, dst)
+                };
+                let from_v = if src == ModSource::Bend && dst == ModDest::Pitch {
+                    fp.effective_bend_pitch()
+                } else {
+                    fp.mod_matrix.get(src, dst)
+                };
+                Self::emit_dt1_if_diff(
+                    to,
+                    [0x40, ctrl, PartModMatrix::addr_lsb(src, dst)],
+                    to_v,
+                    from_v,
+                    out,
+                );
+            }
+        }
         Self::emit_dt1_if_diff(
             to,
             [0x40, ext, 0x20],
@@ -880,6 +1004,155 @@ impl Sc88Pro {
         if force_efx_toggle || p.efx_enabled != fp.efx_enabled {
             Self::emit_dt1_always(to, [0x40, ext, 0x22], u8::from(p.efx_enabled), true, out);
         }
+    }
+
+    /// Formats a human-readable value string for `id` in `state`.
+    pub fn format_param_value(&self, state: &Sc88ProState, id: &Sc88ProParamId) -> Option<String> {
+        let raw = Self::get_param_raw(state, id)?;
+        use Sc88ProParamId::*;
+        let formatted = match *id {
+            PartRxChannel(_) => {
+                if raw < 16 {
+                    format!("Ch {}", raw + 1)
+                } else {
+                    "OFF".to_string()
+                }
+            }
+            PartLevel(_) | PartReverbSend(_) | PartChorusSend(_) | PartDelaySend(_)
+            | PartPortamentoTime(_) | ReverbLevel | ReverbTime | ReverbDelayFeedback
+            | ChorusLevel | ChorusFeedback | ChorusDelay | ChorusRate | ChorusDepth
+            | ChorusSendToReverb | ChorusSendToDelay | DelayLevelCenter | DelayLevelLeft
+            | DelayLevelRight | DelayLevel | DelaySendToReverb | EfxSendToReverb
+            | EfxSendToChorus | EfxSendToDelay => format!("{raw}"),
+            PartPan(_) => match raw {
+                1..=63 => format!("L{}", 64 - raw),
+                64 => "C".to_string(),
+                65..=127 => format!("R{}", raw - 64),
+                _ => "RND".to_string(),
+            },
+            PartRandomPan(_) => {
+                if raw != 0 {
+                    "RND".to_string()
+                } else {
+                    "Normal".to_string()
+                }
+            }
+            PartKeyShift(_) => format!("{:+} st", i32::from(raw) - 64),
+            PartPitchBendRange(_) => format!("{} st", i32::from(raw) - 64),
+            PartFineTune(_) => {
+                let cents = ((f32::from(raw) - 64.0) * (100.0 / 64.0)).round() as i32;
+                format!("{cents:+} ct")
+            }
+            PartPortamentoOn(_) | PartEqEnabled(_) | PartEfxEnabled(_) | EfxSendEqSwitch => {
+                if raw != 0 {
+                    "ON".to_string()
+                } else {
+                    "OFF".to_string()
+                }
+            }
+            PartVibratoRate(_)
+            | PartVibratoDepth(_)
+            | PartCutoff(_)
+            | PartResonance(_)
+            | PartAttack(_)
+            | PartDecay(_)
+            | PartRelease(_)
+            | PartVibratoDelay(_)
+            | DelayFeedback => format!("{:+}", i32::from(raw) - 64),
+            PartRhythmMap(_) => match raw {
+                0 => "OFF".to_string(),
+                1 => "Map 1".to_string(),
+                _ => "Map 2".to_string(),
+            },
+            PartOutputAssign(_) => match raw {
+                0 => "OUT-1".to_string(),
+                1 => "OUT-2".to_string(),
+                2 => "OUT-2L".to_string(),
+                _ => "OUT-2R".to_string(),
+            },
+            PartCc1Controller(_) | PartCc2Controller(_) => format!("CC#{raw:02}"),
+            PartModDepth { source, dest, .. } => {
+                PartModMatrix::format_cell_value(source, dest, raw)
+            }
+            ReverbMacro | ReverbCharacter => match raw {
+                0 => "Room 1",
+                1 => "Room 2",
+                2 => "Room 3",
+                3 => "Hall 1",
+                4 => "Hall 2",
+                5 => "Plate",
+                6 => "Delay",
+                _ => "Panning Delay",
+            }
+            .to_string(),
+            ReverbPreLpf | ChorusPreLpf | DelayPreLpf => format!("{raw}"),
+            ReverbPredelayTime => format!("{raw} ms"),
+            ChorusMacro => match raw {
+                0 => "Chorus 1",
+                1 => "Chorus 2",
+                2 => "Chorus 3",
+                3 => "Chorus 4",
+                4 => "Feedback Chorus",
+                5 => "Flanger",
+                6 => "Short Delay",
+                _ => "Short Delay (FB)",
+            }
+            .to_string(),
+            DelayMacro => match raw {
+                0 => "Delay 1",
+                1 => "Delay 2",
+                2 => "Delay 3",
+                3 => "Delay 4",
+                4 => "Pan Delay 1",
+                5 => "Pan Delay 2",
+                6 => "Pan Delay 3",
+                7 => "Pan Delay 4",
+                8 => "Delay to Reverb",
+                _ => "Pan Repeat",
+            }
+            .to_string(),
+            DelayTimeCenter => format!("{:.1} ms", global_delay_center_ms(raw)),
+            DelayTimeRatioLeft | DelayTimeRatioRight => {
+                format!("{:.0}%", global_delay_ratio_multiplier(raw) * 100.0)
+            }
+            EqLowFreq => {
+                if raw == 0 {
+                    "200 Hz".to_string()
+                } else {
+                    "400 Hz".to_string()
+                }
+            }
+            EqHighFreq => {
+                if raw == 0 {
+                    "3 kHz".to_string()
+                } else {
+                    "6 kHz".to_string()
+                }
+            }
+            EqLowGain | EqHighGain => format!("{:+} dB", i32::from(raw) - 64),
+            EfxParam(slot) => {
+                if let Some(algo) =
+                    catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)
+                {
+                    if let Some(param) = algo.parameters.iter().find(|p| p.param_index == slot) {
+                        return Some(crate::ui::format_efx_value(param, raw));
+                    }
+                }
+                format!("{raw}")
+            }
+            EfxControlSource1 | EfxControlSource2 => match raw {
+                0 => "Off".to_string(),
+                1..=95 => format!("CC#{raw:02}"),
+                96 => "CAf".to_string(),
+                97 => "Bend".to_string(),
+                _ => format!("{raw}"),
+            },
+            EfxControlDepth1 | EfxControlDepth2 => {
+                let pct = (((f32::from(raw) - 64.0) / 64.0) * 100.0).round() as i32;
+                format!("{pct:+}%")
+            }
+        };
+        Some(formatted)
     }
 }
 
@@ -1219,8 +1492,22 @@ impl SynthDevice for Sc88Pro {
                                     Some(Sc88ProParamId::PartLevel(part_idx))
                                 }
                                 0x1C => {
-                                    p.pan = val;
-                                    Some(Sc88ProParamId::PartPan(part_idx))
+                                    if val == 0 {
+                                        p.random_pan = true;
+                                        Some(Sc88ProParamId::PartRandomPan(part_idx))
+                                    } else {
+                                        p.random_pan = false;
+                                        p.pan = val;
+                                        Some(Sc88ProParamId::PartPan(part_idx))
+                                    }
+                                }
+                                0x1F => {
+                                    p.mod_matrix.cc1_num = val.min(95);
+                                    Some(Sc88ProParamId::PartCc1Controller(part_idx))
+                                }
+                                0x20 => {
+                                    p.mod_matrix.cc2_num = val.min(95);
+                                    Some(Sc88ProParamId::PartCc2Controller(part_idx))
                                 }
                                 0x21 => {
                                     p.chorus_send = val;
@@ -1280,11 +1567,24 @@ impl SynthDevice for Sc88Pro {
                             }
                         }
                     }
-                    // Patch Part Controllers (40 2x 10 = Pitch Bend Range)
-                    [0x40, bb @ 0x20..=0x2F, 0x10] => {
-                        if let Some(part_idx) = gs_block_to_part(bb & 0x0F) {
-                            state.parts[usize::from(part_idx)].pitch_bend_range = val;
-                            single_touched = Some(Sc88ProParamId::PartPitchBendRange(part_idx));
+                    // Patch Part Controllers / Modulation Matrix (40 2x 00..5A)
+                    [0x40, bb @ 0x20..=0x2F, cc] => {
+                        if let (Some(part_idx), Some((source, dest))) = (
+                            gs_block_to_part(bb & 0x0F),
+                            PartModMatrix::decode_addr_lsb(cc),
+                        ) {
+                            let (min_v, max_v) = PartModMatrix::bounds(source, dest);
+                            let clamped = val.clamp(min_v, max_v);
+                            let p = &mut state.parts[usize::from(part_idx)];
+                            p.mod_matrix.set(source, dest, clamped);
+                            if source == ModSource::Bend && dest == ModDest::Pitch {
+                                p.pitch_bend_range = clamped;
+                            }
+                            single_touched = Some(Sc88ProParamId::PartModDepth {
+                                part: part_idx,
+                                source,
+                                dest,
+                            });
                             mutated = true;
                         }
                     }
@@ -1376,7 +1676,9 @@ impl SynthDevice for Sc88Pro {
                             mutated = true;
                         }
                         10 => {
-                            p.pan = val;
+                            // Channel CC#10 Pan does not trigger GS Random Pan (00H is GS SysEx only).
+                            p.random_pan = false;
+                            p.pan = val.clamp(1, 127);
                             touched = Some(Sc88ProParamId::PartPan(part_idx));
                             mutated = true;
                         }
@@ -1543,6 +1845,61 @@ impl SynthDevice for Sc88Pro {
                     u8::from(enabled),
                     out,
                 );
+            }
+            Sc88ProCmd::SetPartEqEnabled { part, enabled } => {
+                Self::set_param_raw_internal(
+                    state,
+                    Sc88ProParamId::PartEqEnabled(part),
+                    u8::from(enabled),
+                    out,
+                );
+            }
+            Sc88ProCmd::SetPartRandomPan { part, enabled } => {
+                Self::set_param_raw_internal(
+                    state,
+                    Sc88ProParamId::PartRandomPan(part),
+                    u8::from(enabled),
+                    out,
+                );
+            }
+            Sc88ProCmd::ResetPartModMatrix { part } => {
+                if part >= 16 {
+                    return;
+                }
+                if state.parts[usize::from(part)].mod_matrix.cc1_num != 16 {
+                    Self::set_param_raw_internal(
+                        state,
+                        Sc88ProParamId::PartCc1Controller(part),
+                        16,
+                        out,
+                    );
+                }
+                if state.parts[usize::from(part)].mod_matrix.cc2_num != 17 {
+                    Self::set_param_raw_internal(
+                        state,
+                        Sc88ProParamId::PartCc2Controller(part),
+                        17,
+                        out,
+                    );
+                }
+                for src in ModSource::ALL {
+                    for dst in ModDest::ALL {
+                        let def = PartModMatrix::default_raw(src, dst);
+                        let cur = state.parts[usize::from(part)].mod_matrix.get(src, dst);
+                        if cur != def {
+                            Self::set_param_raw_internal(
+                                state,
+                                Sc88ProParamId::PartModDepth {
+                                    part,
+                                    source: src,
+                                    dest: dst,
+                                },
+                                def,
+                                out,
+                            );
+                        }
+                    }
+                }
             }
             Sc88ProCmd::SetEfxType { type_msb, type_lsb } => {
                 let msb = type_msb & 0x7F;
@@ -1832,7 +2189,12 @@ impl SynthDevice for Sc88Pro {
             p.bank_msb &= 0x7F;
             p.program &= 0x7F;
             p.level &= 0x7F;
-            p.pan &= 0x7F;
+            if p.pan == 0 {
+                p.random_pan = true;
+                p.pan = 64;
+            } else {
+                p.pan = p.pan.clamp(1, 127);
+            }
             p.reverb_send &= 0x7F;
             p.chorus_send &= 0x7F;
             p.delay_send &= 0x7F;
@@ -1847,7 +2209,10 @@ impl SynthDevice for Sc88Pro {
             p.vibrato_delay &= 0x7F;
             p.rhythm_map = p.rhythm_map.min(2);
             p.output_assign = p.output_assign.min(3);
-            p.pitch_bend_range = p.pitch_bend_range.clamp(0x40, 0x58);
+            p.mod_matrix.sanitize();
+            let bend_pitch = p.effective_bend_pitch().clamp(0x40, 0x58);
+            p.pitch_bend_range = bend_pitch;
+            p.mod_matrix.set(ModSource::Bend, ModDest::Pitch, bend_pitch);
             p.fine_tune &= 0x7F;
             p.portamento_time &= 0x7F;
         }
@@ -2955,5 +3320,332 @@ mod tests {
         expected_archive.extend_from_slice(bulk1.as_slice());
         expected_archive.extend_from_slice(bulk2.as_slice());
         assert_eq!(archive_state.syx_capture.bytes(), expected_archive);
+    }
+
+    #[test]
+    fn golden_mod_matrix_cc1_cc2_eq_and_random_pan_across_parts_1_10_16() {
+        let dev = Sc88Pro::new();
+        let mut state = Sc88ProState::default();
+        let mut q = OutboundQueue::default();
+
+        // 1. 40 2x mod matrix across Part 1 (mid=0x21), Part 10 (mid=0x20), Part 16 (mid=0x2F)
+        for (part, exp_mid, src, dst, val) in [
+            (0u8, 0x21u8, ModSource::Mod, ModDest::TvfCutoff, 0x60u8),
+            (9u8, 0x20u8, ModSource::Cc1, ModDest::Lfo1TvaDepth, 0x55u8),
+            (15u8, 0x2Fu8, ModSource::Cc2, ModDest::Pitch, 0x4Cu8),
+        ] {
+            q.clear();
+            let lsb = PartModMatrix::addr_lsb(src, dst);
+            dev.apply_edit(
+                &mut state,
+                Sc88ProCmd::SetParamRaw {
+                    id: Sc88ProParamId::PartModDepth {
+                        part,
+                        source: src,
+                        dest: dst,
+                    },
+                    value: val,
+                },
+                &mut q,
+            );
+            let pkt = q.pop_ready().unwrap();
+            let sum = (0x40u32 + u32::from(exp_mid) + u32::from(lsb) + u32::from(val)) % 128;
+            let csum = ((128 - sum) % 128) as u8;
+            assert_eq!(
+                pkt.as_slice(),
+                &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, exp_mid, lsb, val, csum, 0xF7]
+            );
+        }
+
+        // 2. 40 1x 1F (CC1) & 40 1x 20 (CC2) across Part 1 (0x11), Part 10 (0x10), Part 16 (0x1F)
+        for (part, exp_mid) in [(0u8, 0x11u8), (9u8, 0x10u8), (15u8, 0x1Fu8)] {
+            q.clear();
+            dev.apply_edit(
+                &mut state,
+                Sc88ProCmd::SetParamRaw {
+                    id: Sc88ProParamId::PartCc1Controller(part),
+                    value: 74,
+                },
+                &mut q,
+            );
+            let p1 = q.pop_ready().unwrap();
+            let sum1 = (0x40u32 + u32::from(exp_mid) + 0x1F + 74) % 128;
+            let cs1 = ((128 - sum1) % 128) as u8;
+            assert_eq!(
+                p1.as_slice(),
+                &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, exp_mid, 0x1F, 74, cs1, 0xF7]
+            );
+
+            q.advance_ms(30);
+            dev.apply_edit(
+                &mut state,
+                Sc88ProCmd::SetParamRaw {
+                    id: Sc88ProParamId::PartCc2Controller(part),
+                    value: 71,
+                },
+                &mut q,
+            );
+            let p2 = q.pop_ready().unwrap();
+            let sum2 = (0x40u32 + u32::from(exp_mid) + 0x20 + 71) % 128;
+            let cs2 = ((128 - sum2) % 128) as u8;
+            assert_eq!(
+                p2.as_slice(),
+                &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, exp_mid, 0x20, 71, cs2, 0xF7]
+            );
+        }
+
+        // 3. 40 4x 20 (EQ On/Off: 00 = OFF, 01 = ON) across Part 1 (0x41), Part 10 (0x40), Part 16 (0x4F)
+        for (part, exp_mid) in [(0u8, 0x41u8), (9u8, 0x40u8), (15u8, 0x4Fu8)] {
+            q.clear();
+            dev.apply_edit(
+                &mut state,
+                Sc88ProCmd::SetPartEqEnabled {
+                    part,
+                    enabled: false,
+                },
+                &mut q,
+            );
+            let pkt = q.pop_ready().unwrap();
+            let sum = (0x40u32 + u32::from(exp_mid) + 0x20 + 0x00) % 128;
+            let cs = ((128 - sum) % 128) as u8;
+            assert_eq!(
+                pkt.as_slice(),
+                &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, exp_mid, 0x20, 0x00, cs, 0xF7]
+            );
+        }
+
+        // 4. Random Pan (00) vs Hard-Left (01) and normalized PartPan clamping
+        q.clear();
+        dev.set_param_norm(&mut state, &Sc88ProParamId::PartPan(0), 0.0, &mut q);
+        assert_eq!(state.parts[0].pan, 1);
+        assert!(!state.parts[0].random_pan);
+        let p_left = q.pop_ready().unwrap();
+        assert_eq!(
+            p_left.as_slice(),
+            &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x1C, 0x01, 0x12, 0xF7]
+        );
+
+        q.advance_ms(30);
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetPartRandomPan {
+                part: 0,
+                enabled: true,
+            },
+            &mut q,
+        );
+        assert!(state.parts[0].random_pan);
+        assert_eq!(state.parts[0].pan, 1); // preserved while Random Pan is active
+        let p_rnd = q.pop_ready().unwrap();
+        assert_eq!(
+            p_rnd.as_slice(),
+            &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x1C, 0x00, 0x13, 0xF7]
+        );
+
+        q.advance_ms(30);
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetPartRandomPan {
+                part: 0,
+                enabled: false,
+            },
+            &mut q,
+        );
+        assert!(!state.parts[0].random_pan);
+        let p_restored = q.pop_ready().unwrap();
+        assert_eq!(
+            p_restored.as_slice(),
+            &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x1C, 0x01, 0x12, 0xF7]
+        );
+    }
+
+    #[test]
+    fn multibyte_dt1_roundtrip_all_mod_matrix_slots_cc1_cc2_eq_and_random_pan() {
+        let dev = Sc88Pro::new();
+
+        // Test Part 1 (idx 0 -> 0x21), Part 10 (idx 9 -> 0x20), Part 16 (idx 15 -> 0x2F)
+        for part_idx in [0u8, 9u8, 15u8] {
+            let mut src = Sc88ProState::default();
+            let p = &mut src.parts[usize::from(part_idx)];
+            p.mod_matrix.cc1_num = 74;
+            p.mod_matrix.cc2_num = 71;
+            p.eq_enabled = false;
+            p.pan = 1;
+            p.random_pan = true;
+
+            // Populate every single one of the 66 modulation matrix cells with distinct in-bounds values
+            for (r, &src_kind) in ModSource::ALL.iter().enumerate() {
+                for (c, &dst_kind) in ModDest::ALL.iter().enumerate() {
+                    let (min_v, max_v) = PartModMatrix::bounds(src_kind, dst_kind);
+                    let mut val = min_v + (((r * 13 + c * 7 + 5) as u8) % (max_v - min_v + 1));
+                    if val == PartModMatrix::default_raw(src_kind, dst_kind) {
+                        val = if val < max_v { val + 1 } else { val - 1 };
+                    }
+                    p.mod_matrix.set(src_kind, dst_kind, val);
+                    if src_kind == ModSource::Bend && dst_kind == ModDest::Pitch {
+                        p.pitch_bend_range = val;
+                    }
+                }
+            }
+
+            // Encode via sync_hardware -> ingest into fresh state via split_syx_frames
+            let mut q = OutboundQueue::default();
+            dev.sync_hardware(&src, &mut q);
+            let syx = midi_host_core::drain_syx_bytes(&mut q);
+            let mut dst = Sc88ProState::default();
+            for frame in midi_host_core::split_syx_frames(&syx) {
+                let out = dev.ingest_hardware_midi(&mut dst, 0, frame);
+                assert!(out.is_state_changed());
+            }
+
+            let dp = &dst.parts[usize::from(part_idx)];
+            assert_eq!(dp.mod_matrix, src.parts[usize::from(part_idx)].mod_matrix);
+            assert_eq!(
+                dp.pitch_bend_range,
+                src.parts[usize::from(part_idx)].pitch_bend_range
+            );
+            assert_eq!(dp.mod_matrix.cc1_num, 74);
+            assert_eq!(dp.mod_matrix.cc2_num, 71);
+            assert!(!dp.eq_enabled);
+            assert!(dp.random_pan);
+
+            // Also verify a single contiguous 91-byte multi-byte DT1 at 40 2x 00..=5A
+            // (spanning unused gap bytes 0B..0F, 1B..1F, 2B..2F, 3B..3F, 4B..4F)
+            let mut block_bytes = [0u8; 0x5B];
+            for src_kind in ModSource::ALL {
+                for dst_kind in ModDest::ALL {
+                    let lsb = PartModMatrix::addr_lsb(src_kind, dst_kind);
+                    block_bytes[usize::from(lsb)] =
+                        src.parts[usize::from(part_idx)].mod_matrix.get(src_kind, dst_kind);
+                }
+            }
+            let bulk_mod = encode_gs_dt1(
+                0,
+                0x10,
+                [0x40, part_ctrl_addr_mid(part_idx), 0x00],
+                &block_bytes,
+                false,
+            );
+            let mut dst_bulk = Sc88ProState::default();
+            let out_bulk = dev.ingest_hardware_midi(&mut dst_bulk, 0, bulk_mod.as_slice());
+            assert!(out_bulk.is_state_changed());
+            assert_eq!(
+                dst_bulk.parts[usize::from(part_idx)].mod_matrix.cells,
+                src.parts[usize::from(part_idx)].mod_matrix.cells
+            );
+            assert_eq!(
+                dst_bulk.parts[usize::from(part_idx)].pitch_bend_range,
+                src.parts[usize::from(part_idx)].pitch_bend_range
+            );
+        }
+
+        // Verify multi-byte DT1 for 40 1x 1F..20 and 40 4x 20..22 and 40 1x 1C == 00 vs 01
+        let mut s = Sc88ProState::default();
+        let cc_pkt = encode_gs_dt1(0, 0x10, [0x40, 0x11, 0x1F], &[80, 81], false);
+        assert!(dev.ingest_hardware_midi(&mut s, 0, cc_pkt.as_slice()).is_state_changed());
+        assert_eq!(s.parts[0].mod_matrix.cc1_num, 80);
+        assert_eq!(s.parts[0].mod_matrix.cc2_num, 81);
+
+        let ext_pkt = encode_gs_dt1(0, 0x10, [0x40, 0x41, 0x20], &[0x00, 0x02, 0x01], false);
+        assert!(dev.ingest_hardware_midi(&mut s, 0, ext_pkt.as_slice()).is_state_changed());
+        assert!(!s.parts[0].eq_enabled);
+        assert_eq!(s.parts[0].output_assign, 2);
+        assert!(s.parts[0].efx_enabled);
+
+        let rnd_pkt = encode_gs_dt1(0, 0x10, [0x40, 0x11, 0x1C], &[0x00], false);
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut s, 0, rnd_pkt.as_slice()),
+            IngestOutcome::StateChanged {
+                touched_param: Some(Sc88ProParamId::PartRandomPan(0)),
+                request_pull: false,
+            }
+        );
+        assert!(s.parts[0].random_pan);
+        assert_eq!(s.parts[0].pan, 64);
+
+        // Channel CC#10 = 0 must clamp to 1 and NOT enable Random Pan
+        assert!(dev.ingest_hardware_midi(&mut s, 0, &[0xB0, 10, 0]).is_state_changed());
+        assert!(!s.parts[0].random_pan);
+        assert_eq!(s.parts[0].pan, 1);
+    }
+
+    #[test]
+    fn gs_params_schema_parity_and_param_formatters() {
+        use crate::data::GsDefaultValue;
+
+        let cat = catalog();
+        let dev = Sc88Pro::new();
+        let state = Sc88ProState::default();
+
+        // Every entry in gs_params.json patch_part_controllers matches PartModMatrix
+        assert_eq!(cat.gs_params.sections.patch_part_controllers.len(), 66);
+        for entry in &cat.gs_params.sections.patch_part_controllers {
+            let lsb = entry.address_bytes[2];
+            let (src, dst) = PartModMatrix::decode_addr_lsb(lsb)
+                .expect("every gs_params controller entry must map to (ModSource, ModDest)");
+            assert_eq!(
+                PartModMatrix::bounds(src, dst),
+                (entry.min, entry.max),
+                "bounds mismatch for {}",
+                entry.address_hex
+            );
+            let Some(GsDefaultValue::Single(exp_def)) = entry.default else {
+                panic!("expected single default for {}", entry.address_hex);
+            };
+            assert_eq!(
+                PartModMatrix::default_raw(src, dst),
+                exp_def,
+                "default mismatch for {}",
+                entry.address_hex
+            );
+            assert_eq!(
+                PartModMatrix::bipolar_center(src, dst),
+                entry.bipolar_center,
+                "bipolar_center mismatch for {}",
+                entry.address_hex
+            );
+        }
+
+        // Verify defaults & formatters for ModMatrix, CC1/CC2, EQ, Pan/RandomPan
+        assert_eq!(
+            dev.default_param_norm(&Sc88ProParamId::PartModDepth {
+                part: 0,
+                source: ModSource::Mod,
+                dest: ModDest::Lfo1PitchDepth,
+            })
+            .map(|n| (n * 127.0).round() as u8),
+            Some(10)
+        );
+        assert_eq!(
+            dev.format_param_value(
+                &state,
+                &Sc88ProParamId::PartModDepth {
+                    part: 0,
+                    source: ModSource::Bend,
+                    dest: ModDest::Pitch,
+                }
+            ),
+            Some("2 st".to_string())
+        );
+        assert_eq!(
+            dev.format_param_value(&state, &Sc88ProParamId::PartCc1Controller(0)),
+            Some("CC#16".to_string())
+        );
+        assert_eq!(
+            dev.format_param_value(&state, &Sc88ProParamId::PartCc2Controller(0)),
+            Some("CC#17".to_string())
+        );
+        assert_eq!(
+            dev.format_param_value(&state, &Sc88ProParamId::PartEqEnabled(0)),
+            Some("ON".to_string())
+        );
+        assert_eq!(
+            dev.format_param_value(&state, &Sc88ProParamId::PartPan(0)),
+            Some("C".to_string())
+        );
+        assert_eq!(
+            dev.format_param_value(&state, &Sc88ProParamId::PartRandomPan(0)),
+            Some("Normal".to_string())
+        );
     }
 }

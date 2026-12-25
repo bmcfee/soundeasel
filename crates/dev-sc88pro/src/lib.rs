@@ -8,6 +8,7 @@ pub mod driver;
 pub mod protocol;
 pub mod sc88pro_viz;
 pub mod state;
+pub mod tags;
 pub mod ui;
 
 pub use data::{
@@ -28,7 +29,8 @@ pub use sc88pro_viz::{
     EfxDef, EfxTopology,
 };
 pub use state::{
-    ChorusState, DelayState, EfxState, EqState, PartState, ReverbState, Sc88ProState,
-    SyxCaptureHandle, SyxCaptureSnapshot,
+    ChorusState, DelayState, EfxState, EqState, ModDest, ModSource, PartModMatrix, PartState,
+    ReverbState, Sc88ProState, SyxCaptureHandle, SyxCaptureSnapshot,
 };
+pub use tags::{ToneKey, ToneTagEntry, ToneTagStore};
 pub use ui::Sc88ProUi;
