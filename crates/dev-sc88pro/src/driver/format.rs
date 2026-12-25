@@ -12,6 +12,17 @@ impl Sc88Pro {
         let raw = Self::get_param_raw(state, id)?;
         use Sc88ProParamId::*;
         let formatted = match *id {
+            MasterTune => {
+                let cents = f32::from(state.system.master_tune_tenths) / 10.0;
+                format!("{cents:+.1} ct")
+            }
+            MasterVolume => format!("{raw}"),
+            MasterKeyShift => format!("{:+} st", i32::from(raw) - 64),
+            MasterPan => match raw {
+                1..=63 => format!("L{}", 64 - raw),
+                64 => "C".to_string(),
+                _ => format!("R{}", raw - 64),
+            },
             PartRxChannel(_) => {
                 if raw < 16 {
                     format!("Ch {}", raw + 1)

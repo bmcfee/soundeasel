@@ -41,6 +41,10 @@ fn assert_variant_covered(id: Sc88ProParamId) -> &'static str {
         Sc88ProParamId::PartModDepth { .. } => "PartModDepth",
         Sc88ProParamId::PartScaleTuning { .. } => "PartScaleTuning",
         Sc88ProParamId::DrumNote { .. } => "DrumNote",
+        Sc88ProParamId::MasterTune => "MasterTune",
+        Sc88ProParamId::MasterVolume => "MasterVolume",
+        Sc88ProParamId::MasterKeyShift => "MasterKeyShift",
+        Sc88ProParamId::MasterPan => "MasterPan",
         Sc88ProParamId::ReverbMacro => "ReverbMacro",
         Sc88ProParamId::ReverbCharacter => "ReverbCharacter",
         Sc88ProParamId::ReverbPreLpf => "ReverbPreLpf",
@@ -225,6 +229,10 @@ fn exhaustive_all_param_variants_metadata_bounds_sysex_and_roundtrip() {
 
     // 1. All Global system FX & EFX fixed parameters
     let global_ids = [
+        MasterTune,
+        MasterVolume,
+        MasterKeyShift,
+        MasterPan,
         ReverbMacro,
         ReverbCharacter,
         ReverbPreLpf,

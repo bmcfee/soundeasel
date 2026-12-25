@@ -234,9 +234,12 @@ impl<D: SynthDevice> HostPersistedState<D> {
         out: &mut OutboundQueue,
     ) -> Option<D::State> {
         let idx = usize::from(slot);
-        let next_state = self.scenes.get(idx)?.as_ref()?.state.clone();
+        let slot_entry = self.scenes.get(idx)?.as_ref()?;
+        let next_state = slot_entry.state.clone();
+        let scene_name = slot_entry.name.clone();
         let prev_state = std::mem::replace(&mut self.device_state, next_state);
         device.diff_states(&prev_state, &self.device_state, out);
+        device.on_scene_recalled(&prev_state, &mut self.device_state, &scene_name, out);
         self.active_scene = Some(slot);
         Some(prev_state)
     }

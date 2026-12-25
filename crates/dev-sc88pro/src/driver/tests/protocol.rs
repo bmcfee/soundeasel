@@ -5,7 +5,9 @@ use midi_host_core::{drain_syx_bytes, IngestOutcome, OutboundQueue, SyncScope, S
 use crate::data::{catalog, GsDefaultValue, ToneMap};
 use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId, Sc88ProPullScope};
 use crate::protocol::{
-    encode_gs_dt1, encode_gs_rq1, part_ctrl_addr_mid, part_patch_addr_mid,
+    encode_gs_dt1, encode_gs_rq1, encode_master_tune, encode_patch_name,
+    master_tune_nibbles_to_tenths, master_tune_tenths_to_nibbles, part_ctrl_addr_mid,
+    part_patch_addr_mid, sanitize_patch_name_bytes,
 };
 use crate::scale_tuning::{encode_part_scale_tuning, TemperamentPreset};
 use crate::state::{
@@ -1427,4 +1429,171 @@ fn golden_scale_tuning_40_1x_40_arabian_manual_bytes_and_roundtrip() {
         assert_eq!(all_state.parts[p].scale_tuning, just);
         assert_eq!(pkt.as_slice().len(), 22);
     }
+}
+
+#[test]
+fn golden_system_controls_patch_name_and_scene_lcd_roundtrip() {
+    let dev = Sc88Pro::new();
+
+    // 1. 4-byte nibblized Master Tune (40 00 00..03): -100.0c, 0.0c, +100.0c + manual p.208 points
+    assert_eq!(master_tune_tenths_to_nibbles(-1000), [0x00, 0x00, 0x01, 0x08]);
+    assert_eq!(master_tune_tenths_to_nibbles(0), [0x00, 0x04, 0x00, 0x00]);
+    assert_eq!(master_tune_tenths_to_nibbles(1000), [0x00, 0x07, 0x0E, 0x08]);
+    assert_eq!(master_tune_tenths_to_nibbles(196), [0x00, 0x04, 0x0C, 0x04]);
+    assert_eq!(master_tune_tenths_to_nibbles(-39), [0x00, 0x03, 0x0D, 0x09]);
+    for &t in &[-1000i16, -39, 0, 196, 1000] {
+        assert_eq!(
+            master_tune_nibbles_to_tenths(master_tune_tenths_to_nibbles(t)),
+            t
+        );
+    }
+    let mt_max = encode_master_tune(0, 0x10, 1000);
+    assert_eq!(
+        mt_max.as_slice(),
+        &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x00, 0x00, 0x07, 0x0E, 0x08, 0x23, 0xF7]
+    );
+    let mut ing = Sc88ProState::default();
+    assert!(dev
+        .ingest_hardware_midi(&mut ing, 0, mt_max.as_slice())
+        .is_state_changed());
+    assert_eq!(ing.system.master_tune_tenths, 1000);
+
+    // 2. Master Volume (40 00 04), Master Key-Shift (40 00 05: -24/0/+24), Master Pan (40 00 06)
+    let mut s = Sc88ProState::default();
+    let mut q = OutboundQueue::default();
+    dev.apply_edit(
+        &mut s,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::MasterVolume,
+            value: 96,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut s,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::MasterKeyShift,
+            value: 0x28,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut s,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::MasterKeyShift,
+            value: 0x58,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut s,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::MasterPan,
+            value: 1,
+        },
+        &mut q,
+    );
+    let pkts = drain_all_packets(&mut q);
+    assert_eq!(pkts[0].as_slice()[5..9], [0x40, 0x00, 0x04, 96]);
+    assert_eq!(pkts[1].as_slice()[5..9], [0x40, 0x00, 0x05, 0x58]); // Coalesced Key-Shift (+24 st)
+    assert_eq!(pkts[2].as_slice()[5..9], [0x40, 0x00, 0x06, 0x01]);
+
+    let mut ing_sys = Sc88ProState::default();
+    for pkt in &pkts {
+        assert!(dev
+            .ingest_hardware_midi(&mut ing_sys, 0, pkt.as_slice())
+            .is_state_changed());
+    }
+    assert_eq!(ing_sys.system.master_volume, 96);
+    assert_eq!(ing_sys.system.master_key_shift, 0x58);
+    assert_eq!(ing_sys.system.master_pan, 1);
+
+    // 3. 16-byte ASCII GS Patch Name (40 01 00, Model ID 0x42): padding, truncation, sanitization
+    assert_eq!(&sanitize_patch_name_bytes("Hi"), b"Hi              ");
+    assert_eq!(
+        &sanitize_patch_name_bytes("LongerThanSixteenChars"),
+        b"LongerThanSixtee"
+    );
+    assert_eq!(
+        &sanitize_patch_name_bytes("Café\tMix"),
+        b"Caf  Mix        "
+    );
+    let pn_pkt = encode_patch_name(0, 0x10, "Verse 1");
+    assert_eq!(pn_pkt.as_slice()[1..8], [0x41, 0x10, 0x42, 0x12, 0x40, 0x01, 0x00]);
+    assert_eq!(pn_pkt.as_slice().len(), 26); // 8 hdr/addr + 16 ASCII + checksum + F7
+    let mut ing_pn = Sc88ProState::default();
+    assert!(dev
+        .ingest_hardware_midi(&mut ing_pn, 0, pn_pkt.as_slice())
+        .is_state_changed());
+    assert_eq!(ing_pn.system.patch_name, "Verse 1");
+
+    // 4. "Sync Scene Name to Hardware LCD" writes 40 01 00 on HostPersistedState::recall_scene
+    let mut persisted = midi_host_core::HostPersistedState::for_device(&dev, Sc88ProState::default());
+    persisted.device_state.system.sync_scene_name_to_lcd = true;
+    persisted.capture_scene(0, Some("Chorus Café Pad!!".to_string()));
+    persisted.device_state.system.patch_name.clear();
+    let mut rq = OutboundQueue::default();
+    assert!(persisted.recall_scene(&dev, 0, &mut rq).is_some());
+    assert_eq!(persisted.device_state.system.patch_name, "Chorus Caf  Pad!");
+    let r_pkts = drain_all_packets(&mut rq);
+    assert!(r_pkts
+        .iter()
+        .any(|p| p.as_slice().len() == 26 && p.as_slice()[5..8] == [0x40, 0x01, 0x00]));
+}
+
+#[test]
+fn golden_reverb_chorus_deep_params_and_dual_output_assign_roundtrip() {
+    let dev = Sc88Pro::new();
+    let mut state = Sc88ProState::default();
+    let mut q = OutboundQueue::default();
+
+    // Reverb Predelay (40 01 37) + Chorus Send to Reverb (40 01 3F) & Delay (40 01 40)
+    for (id, val) in [
+        (Sc88ProParamId::ReverbPredelayTime, 42u8),
+        (Sc88ProParamId::ChorusSendToReverb, 64u8),
+        (Sc88ProParamId::ChorusSendToDelay, 48u8),
+    ] {
+        dev.apply_edit(&mut state, Sc88ProCmd::SetParamRaw { id, value: val }, &mut q);
+    }
+    let fx_pkts = drain_all_packets(&mut q);
+    assert_eq!(fx_pkts[0].as_slice()[5..9], [0x40, 0x01, 0x37, 42]);
+    assert_eq!(fx_pkts[1].as_slice()[5..9], [0x40, 0x01, 0x3F, 64]);
+    assert_eq!(fx_pkts[2].as_slice()[5..9], [0x40, 0x01, 0x40, 48]);
+
+    let mut ing_fx = Sc88ProState::default();
+    for pkt in &fx_pkts {
+        assert!(dev
+            .ingest_hardware_midi(&mut ing_fx, 0, pkt.as_slice())
+            .is_state_changed());
+    }
+    assert_eq!(ing_fx.reverb.predelay_time, 42);
+    assert_eq!(ing_fx.chorus.send_to_reverb, 64);
+    assert_eq!(ing_fx.chorus.send_to_delay, 48);
+
+    // Output Assign (40 4x 21): Part 1 (41), Part 10 (40), Part 16 (4F)
+    q.clear();
+    for (part, val) in [(0u8, 1u8), (9u8, 2u8), (15u8, 3u8)] {
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::PartOutputAssign(part),
+                value: val,
+            },
+            &mut q,
+        );
+    }
+    let out_pkts = drain_all_packets(&mut q);
+    assert_eq!(out_pkts[0].as_slice()[5..9], [0x40, 0x41, 0x21, 0x01]);
+    assert_eq!(out_pkts[1].as_slice()[5..9], [0x40, 0x40, 0x21, 0x02]);
+    assert_eq!(out_pkts[2].as_slice()[5..9], [0x40, 0x4F, 0x21, 0x03]);
+
+    let mut ing_out = Sc88ProState::default();
+    for pkt in &out_pkts {
+        assert!(dev
+            .ingest_hardware_midi(&mut ing_out, 0, pkt.as_slice())
+            .is_state_changed());
+    }
+    assert_eq!(ing_out.parts[0].output_assign, 1);
+    assert_eq!(ing_out.parts[9].output_assign, 2);
+    assert_eq!(ing_out.parts[15].output_assign, 3);
 }

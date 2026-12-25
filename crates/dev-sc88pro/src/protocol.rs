@@ -233,6 +233,73 @@ pub fn encode_gs_reset(port: u8, device_id: u8) -> OutboundPacket {
     encode_gs_dt1(port, device_id, [0x40, 0x00, 0x7F], &[0x00], false)
 }
 
+/// Encodes Master Tune offset in tenths of a cent (`-1000..=+1000`, i.e. `-100.0..=+100.0` cents)
+/// into 4 Roland 4-bit nibbles (`00 00 01 08` = `0x0018` to `00 07 0E 08` = `0x07E8`, center `00 04 00 00`).
+#[inline]
+pub const fn master_tune_tenths_to_nibbles(tenths: i16) -> [u8; 4] {
+    let clamped = if tenths < -1000 {
+        -1000
+    } else if tenths > 1000 {
+        1000
+    } else {
+        tenths
+    };
+    let raw = (1024 + clamped) as u16;
+    [
+        ((raw >> 12) & 0x0F) as u8,
+        ((raw >> 8) & 0x0F) as u8,
+        ((raw >> 4) & 0x0F) as u8,
+        (raw & 0x0F) as u8,
+    ]
+}
+
+/// Decodes 4 Roland 4-bit nibbles (`40 00 00..03`) into Master Tune tenths of a cent (`-1000..=+1000`).
+#[inline]
+pub const fn master_tune_nibbles_to_tenths(nibbles: [u8; 4]) -> i16 {
+    let raw = (((nibbles[0] & 0x0F) as u16) << 12)
+        | (((nibbles[1] & 0x0F) as u16) << 8)
+        | (((nibbles[2] & 0x0F) as u16) << 4)
+        | ((nibbles[3] & 0x0F) as u16);
+    let tenths = raw as i16 - 1024;
+    if tenths < -1000 {
+        -1000
+    } else if tenths > 1000 {
+        1000
+    } else {
+        tenths
+    }
+}
+
+/// Encodes Master Tune (`40 00 00`) as a 4-byte nibblized GS `DT1` packet (`coalesce = true`).
+pub fn encode_master_tune(port: u8, device_id: u8, tenths: i16) -> OutboundPacket {
+    let nibbles = master_tune_tenths_to_nibbles(tenths);
+    encode_gs_dt1(port, device_id, [0x40, 0x00, 0x00], &nibbles, true)
+}
+
+/// Converts `name` into a 16-byte space-padded printable ASCII (`0x20..=0x7F`) GS Patch Name buffer.
+/// Non-ASCII or control characters are replaced with ASCII space (`0x20`), and names > 16 bytes are truncated.
+pub fn sanitize_patch_name_bytes(name: &str) -> [u8; 16] {
+    let mut buf = [b' '; 16];
+    for (dst, ch) in buf.iter_mut().zip(name.chars()) {
+        let b = if ch.is_ascii() { ch as u8 } else { b' ' };
+        *dst = if (0x20..=0x7F).contains(&b) { b } else { b' ' };
+    }
+    buf
+}
+
+/// Sanitizes `name` to printable ASCII up to 16 characters with trailing spaces trimmed.
+pub fn sanitize_patch_name(name: &str) -> String {
+    let bytes = sanitize_patch_name_bytes(name);
+    let s = String::from_utf8_lossy(&bytes);
+    s.trim_end_matches(' ').to_string()
+}
+
+/// Encodes GS Patch Name (`40 01 00..0F`, Model ID `0x42`) as a 16-byte `DT1` packet (`coalesce = true`).
+pub fn encode_patch_name(port: u8, device_id: u8, name: &str) -> OutboundPacket {
+    let bytes = sanitize_patch_name_bytes(name);
+    encode_gs_dt1(port, device_id, [0x40, 0x01, 0x00], &bytes, true)
+}
+
 /// Encodes a 3-byte MIDI Control Change message on `channel` (`0..=15`).
 #[inline]
 pub fn encode_cc(port: u8, channel: u8, cc: u8, value: u8) -> OutboundPacket {

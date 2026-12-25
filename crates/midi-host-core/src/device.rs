@@ -229,6 +229,19 @@ pub trait SynthDevice: Send + Sync + 'static {
             self.sync_hardware(state, out);
         }
     }
+
+    /// Hook invoked right after recalling a host Scene slot via `diff_states`.
+    ///
+    /// Devices can override this to perform opt-in scene post-actions (e.g. writing
+    /// the recalled scene name to the SC-88Pro hardware LCD via `40 01 00`).
+    fn on_scene_recalled(
+        &self,
+        _prev: &Self::State,
+        _state: &mut Self::State,
+        _scene_name: &str,
+        _out: &mut OutboundQueue,
+    ) {
+    }
 }
 
 #[cfg(test)]

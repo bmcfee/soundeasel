@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::data::{catalog, ToneMap};
 use crate::protocol::{
-    advance_gs_address, encode_gs_rq1_on_port, gs_block_to_part, parse_gs_dt1,
-    part_ctrl_addr_mid, part_ext_addr_mid, part_patch_addr_mid,
+    advance_gs_address, encode_gs_rq1_on_port, gs_block_to_part, master_tune_nibbles_to_tenths,
+    master_tune_tenths_to_nibbles, parse_gs_dt1, part_ctrl_addr_mid, part_ext_addr_mid,
+    part_patch_addr_mid, sanitize_patch_name_bytes,
 };
 use crate::state::{ModSource, Sc88ProState};
 
@@ -150,6 +151,8 @@ impl Sc88Pro {
     }
 
     fn enqueue_system_and_efx_rq1(state: &Sc88ProState, out: &mut OutboundQueue) {
+        Self::enqueue_rq1(state, [0x40, 0x00, 0x00], [0x00, 0x00, 0x07], 15, out);
+        Self::enqueue_rq1(state, [0x40, 0x01, 0x00], [0x00, 0x00, 0x10], 15, out);
         Self::enqueue_rq1(state, [0x40, 0x01, 0x30], [0x00, 0x00, 0x06], 15, out);
         Self::enqueue_rq1(state, [0x40, 0x01, 0x37], [0x00, 0x00, 0x01], 15, out);
         Self::enqueue_rq1(state, [0x40, 0x01, 0x38], [0x00, 0x00, 0x09], 15, out);
@@ -280,6 +283,10 @@ fn ingest_gs_sysex(
     let mut mutated = false;
     let mut single_touched: Option<Sc88ProParamId> = None;
     let mut multi_param = dt1.data.len() > 1;
+    let mut tune_nibbles = master_tune_tenths_to_nibbles(state.system.master_tune_tenths);
+    let mut tune_touched = false;
+    let mut patch_buf = sanitize_patch_name_bytes(&state.system.patch_name);
+    let mut patch_touched = false;
 
     for (offset, &raw_val) in dt1.data.iter().take(128).enumerate() {
         let Some(addr) = advance_gs_address(dt1.addr, offset) else {
@@ -294,6 +301,18 @@ fn ingest_gs_sysex(
             }
             [0x40, 0x00, 0x7F] if val == 0 => {
                 device.reset_state(state);
+                mutated = true;
+                multi_param = true;
+            }
+            [0x40, 0x00, sub @ 0x00..=0x03] => {
+                tune_nibbles[usize::from(sub)] = val & 0x0F;
+                tune_touched = true;
+                mutated = true;
+            }
+            [0x40, 0x01, sub @ 0x00..=0x0F] => {
+                patch_buf[usize::from(sub)] =
+                    if (0x20..=0x7F).contains(&val) { val } else { b' ' };
+                patch_touched = true;
                 mutated = true;
                 multi_param = true;
             }
@@ -358,6 +377,15 @@ fn ingest_gs_sysex(
                 }
             }
         }
+    }
+
+    if tune_touched {
+        state.system.master_tune_tenths = master_tune_nibbles_to_tenths(tune_nibbles);
+    }
+    if patch_touched {
+        state.system.patch_name = String::from_utf8_lossy(&patch_buf)
+            .trim_end_matches(' ')
+            .to_string();
     }
 
     if mutated {

@@ -67,10 +67,13 @@ pub(crate) fn render_signal_flow_strip(
             Pos2::new(rev_rect.right() + 16.0, rect.top() + 19.0),
             Vec2::new(eq_col_w, 46.0),
         );
-        let has_out2 = state
+        let out2_parts: Vec<u8> = state
             .parts
             .iter()
-            .any(|p| p.midi_channel < 16 && p.output_assign != 0);
+            .enumerate()
+            .filter_map(|(i, p)| (p.midi_channel < 16 && p.output_assign != 0).then_some(i as u8))
+            .collect();
+        let has_out2 = !out2_parts.is_empty();
         let out1_rect = Rect::from_min_size(
             Pos2::new(
                 eq_rect.right() + 8.0,
@@ -207,6 +210,13 @@ pub(crate) fn render_signal_flow_strip(
                     color_with_alpha(COLOR_PRIMARY_BLUE, if is_sel { 0.88 } else { 0.48 })
                 };
                 painter.rect_filled(r, CornerRadius::same(3), fill);
+                if p.output_assign != 0 {
+                    painter.circle_filled(
+                        Pos2::new(r.right() - 2.5, r.top() + 2.5),
+                        2.0,
+                        Color32::from_rgb(80, 215, 195),
+                    );
+                }
                 if is_sel || is_hov {
                     painter.rect_stroke(
                         r,
@@ -362,23 +372,38 @@ pub(crate) fn render_signal_flow_strip(
             *on_switch_tab = Some(Sc88ProTab::GlobalDelayEq);
         }
 
+        let cho_to_rev = state.chorus.send_to_reverb > 0;
+        let cho_to_dly = state.chorus.send_to_delay > 0 && !state.double_module_mode;
+        let cho_resp = cho_resp.on_hover_text(format!(
+            "Click to open Global Reverb & Chorus tab\nChorus Level: {} • To Rev (40 01 3F): {} • To Delay (40 01 40): {}",
+            state.chorus.level,
+            state.chorus.send_to_reverb,
+            if state.double_module_mode {
+                "BYP (Mode-2)".to_string()
+            } else {
+                state.chorus.send_to_delay.to_string()
+            }
+        ));
+        let _ = (rev_resp, cho_resp, dly_resp);
+
         draw_fx_box(
             rev_rect,
             "REV",
             state.reverb.level,
-            focus_p.reverb_send > 0 || state.efx.send_to_reverb > 0,
+            focus_p.reverb_send > 0 || state.efx.send_to_reverb > 0 || cho_to_rev,
             Color32::from_rgb(135, 165, 250),
         );
-        let cho_lbl = if state.chorus.send_to_reverb > 0 || state.chorus.send_to_delay > 0 {
-            "CHO ->"
-        } else {
-            "CHO"
+        let cho_lbl = match (cho_to_rev, cho_to_dly) {
+            (true, true) => "CHO→R/D",
+            (true, false) => "CHO→R",
+            (false, true) => "CHO→D",
+            (false, false) => "CHO",
         };
         draw_fx_box(
             cho_rect,
             cho_lbl,
             state.chorus.level,
-            focus_p.chorus_send > 0 || state.efx.send_to_chorus > 0,
+            focus_p.chorus_send > 0 || state.efx.send_to_chorus > 0 || cho_to_rev || cho_to_dly,
             Color32::from_rgb(95, 215, 225),
         );
         let dly_lbl = if state.double_module_mode {
@@ -453,20 +478,43 @@ pub(crate) fn render_signal_flow_strip(
             Color32::WHITE,
         );
         if has_out2 {
-            painter.rect_filled(out2_rect, CornerRadius::same(3), Color32::from_rgb(30, 30, 36));
+            let out2_accent = Color32::from_rgb(80, 215, 195);
+            painter.rect_filled(out2_rect, CornerRadius::same(3), Color32::from_rgb(20, 36, 38));
             painter.rect_stroke(
                 out2_rect,
                 CornerRadius::same(3),
-                Stroke::new(0.9, COLOR_MUTED_SLATE),
+                Stroke::new(1.1, out2_accent),
                 egui::StrokeKind::Inside,
             );
             painter.text(
                 out2_rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "OUT2",
-                egui::FontId::monospace(8.0),
-                Color32::from_gray(195),
+                "OUT2 DRY",
+                egui::FontId::monospace(7.8),
+                out2_accent,
             );
+            let routed_desc: Vec<String> = out2_parts
+                .iter()
+                .map(|&pi| {
+                    let lbl = match state.parts[usize::from(pi)].output_assign {
+                        1 => "OUT-2",
+                        2 => "OUT-2L",
+                        3 => "OUT-2R",
+                        _ => "OUT-1",
+                    };
+                    format!("P{:02} ({lbl})", pi + 1)
+                })
+                .collect();
+            let _ = ui
+                .interact(
+                    out2_rect,
+                    ui.make_persistent_id("sf_out2_box"),
+                    Sense::hover(),
+                )
+                .on_hover_text(format!(
+                    "Direct dry OUTPUT-2 bypass (no Reverb/Chorus/Delay/EQ):\n{}",
+                    routed_desc.join(", ")
+                ));
         }
 
         let wire = |a: Pos2, b: Pos2, col: Color32, w: f32| {
@@ -528,10 +576,15 @@ pub(crate) fn render_signal_flow_strip(
             );
         }
 
-        if state.chorus.send_to_reverb > 0 {
+        if cho_to_rev {
             let c0 = Pos2::new(cho_rect.center().x, cho_rect.top());
             let c1 = Pos2::new(rev_rect.center().x, rev_rect.bottom());
-            painter.line_segment([c0, c1], Stroke::new(1.1, Color32::from_rgb(95, 215, 225)));
+            wire(c0, c1, Color32::from_rgb(95, 215, 225), 1.2);
+        }
+        if cho_to_dly {
+            let d0 = Pos2::new(cho_rect.center().x, cho_rect.bottom());
+            let d1 = Pos2::new(dly_rect.center().x, dly_rect.top());
+            wire(d0, d1, Color32::from_rgb(95, 215, 225), 1.2);
         }
         if state.delay.send_to_reverb > 0 && !state.double_module_mode {
             let bus_x = rev_rect.right() + 5.0;
@@ -574,15 +627,16 @@ pub(crate) fn render_signal_flow_strip(
             1.5,
         );
         if has_out2 {
+            let out2_accent = Color32::from_rgb(80, 215, 195);
             let out2_start = Pos2::new(left_rect.right(), rect.bottom() - 2.5);
             let out2_elbow = Pos2::new(eq_rect.right() + 2.0, rect.bottom() - 2.5);
             let out2_mid = Pos2::new(eq_rect.right() + 2.0, out2_rect.center().y);
             let out2_end = Pos2::new(out2_rect.left(), out2_rect.center().y);
             painter.add(Shape::line(
                 vec![out2_start, out2_elbow, out2_mid, out2_end],
-                Stroke::new(1.1, COLOR_MUTED_SLATE),
+                Stroke::new(1.3, out2_accent),
             ));
-            draw_arrowhead(&painter, out2_end, out2_end - out2_mid, 5.0, COLOR_MUTED_SLATE);
+            draw_arrowhead(&painter, out2_end, out2_end - out2_mid, 5.0, out2_accent);
         }
     });
 }

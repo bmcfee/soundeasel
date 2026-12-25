@@ -92,6 +92,9 @@ pub struct Sc88ProUi {
     pub(crate) scale_scl_paste: String,
     pub(crate) scale_discovered_scl: Vec<PathBuf>,
     pub(crate) scale_loaded_label: Option<String>,
+    // Global System Patch Name text draft + external sync tracker
+    pub(crate) patch_name_draft: String,
+    pub(crate) last_synced_patch_name: String,
 }
 
 impl Default for Sc88ProUi {
@@ -136,6 +139,8 @@ impl Sc88ProUi {
             scale_scl_paste: String::new(),
             scale_discovered_scl: Vec::new(),
             scale_loaded_label: None,
+            patch_name_draft: String::new(),
+            last_synced_patch_name: String::new(),
         }
     }
 }

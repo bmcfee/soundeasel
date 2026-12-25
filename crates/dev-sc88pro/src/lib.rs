@@ -20,9 +20,11 @@ pub use data::{
 pub use driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId, Sc88ProPullScope};
 pub use protocol::{
     advance_gs_address, drum_setup_addr, encode_bank_and_program, encode_cc, encode_gs_dt1,
-    encode_gs_reset, encode_gs_rq1, encode_gs_rq1_on_port, gs_block_to_part, parse_gs_dt1,
-    part_ctrl_addr_mid, part_ext_addr_mid, part_patch_addr_mid, part_to_gs_block, ParsedGsDt1,
-    DEFAULT_DEVICE_ID, DT1_COMMAND_ID, GS_MODEL_ID, ROLAND_MANUFACTURER_ID, RQ1_COMMAND_ID,
+    encode_gs_reset, encode_gs_rq1, encode_gs_rq1_on_port, encode_master_tune, encode_patch_name,
+    gs_block_to_part, master_tune_nibbles_to_tenths, master_tune_tenths_to_nibbles, parse_gs_dt1,
+    part_ctrl_addr_mid, part_ext_addr_mid, part_patch_addr_mid, part_to_gs_block,
+    sanitize_patch_name, sanitize_patch_name_bytes, ParsedGsDt1, DEFAULT_DEVICE_ID,
+    DT1_COMMAND_ID, GS_MODEL_ID, ROLAND_MANUFACTURER_ID, RQ1_COMMAND_ID,
 };
 pub use scale_tuning::{
     encode_part_scale_tuning, parse_scl, scale_cent_to_wire, transpose_scale_tuning,
@@ -36,7 +38,7 @@ pub use sc88pro_viz::{
 pub use state::{
     ChorusState, DelayState, DrumNoteField, DrumNoteParams, EfxState, EqState, ModDest, ModSource,
     PartModMatrix, PartState, ReverbState, RhythmMode, Sc88ProState, SyxCaptureHandle,
-    SyxCaptureSnapshot,
+    SyxCaptureSnapshot, SystemState,
 };
 pub use tags::{ToneKey, ToneTagEntry, ToneTagStore};
 pub use ui::Sc88ProUi;

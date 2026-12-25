@@ -70,7 +70,7 @@ impl Sc88ProUi {
                     .show(ui, |ui| {
                         for h in [
                             "Part", "Ch", "Mode", "Tone / Drum Set", "Level", "Pan", "Rnd", "Rev",
-                            "Cho", "Dly", "EQ", "EFX", "M", "S",
+                            "Cho", "Dly", "EQ", "Out", "EFX", "M", "S",
                         ] {
                             ui.label(
                                 RichText::new(h)
@@ -300,6 +300,23 @@ impl Sc88ProUi {
                                 ctx.push_cmd(Sc88ProCmd::SetPartEqEnabled {
                                     part: part_idx,
                                     enabled: eq_on,
+                                });
+                            }
+
+                            let mut out_assign = p.output_assign;
+                            if ctx.learnable_combo(
+                                ui,
+                                device,
+                                ("mixer_output_assign", part_idx),
+                                Sc88ProParamId::PartOutputAssign(part_idx),
+                                &mut out_assign,
+                                &[(0, "1"), (1, "2"), (2, "2L"), (3, "2R")],
+                                0,
+                                46.0,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::PartOutputAssign(part_idx),
+                                    value: out_assign,
                                 });
                             }
 

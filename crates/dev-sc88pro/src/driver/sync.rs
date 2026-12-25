@@ -6,8 +6,9 @@ use midi_host_core::{OutboundQueue, SyncScope, SynthDevice};
 
 use crate::data::catalog;
 use crate::protocol::{
-    drum_setup_addr, encode_cc, encode_gs_dt1, part_ctrl_addr_mid, part_ext_addr_mid,
-    part_patch_addr_mid,
+    drum_setup_addr, encode_cc, encode_gs_dt1, encode_master_tune, encode_patch_name,
+    part_ctrl_addr_mid, part_ext_addr_mid, part_patch_addr_mid, sanitize_patch_name,
+    sanitize_patch_name_bytes,
 };
 use crate::scale_tuning::encode_part_scale_tuning;
 use crate::state::{
@@ -16,7 +17,7 @@ use crate::state::{
 
 use super::params::{
     GlobalParamSpec, CHORUS_SPECS, DELAY_SPECS, EFX_FIXED_SPECS, EQ_SPECS, PART_PARAM_SPECS,
-    REVERB_SPECS,
+    REVERB_SPECS, SYSTEM_SPECS,
 };
 use super::{Sc88Pro, Sc88ProParamId};
 
@@ -264,6 +265,12 @@ pub(super) fn sanitize_state_impl(state: &mut Sc88ProState) {
         }
     }
 
+    state.system.master_tune_tenths = state.system.master_tune_tenths.clamp(-1000, 1000);
+    state.system.master_volume &= 0x7F;
+    state.system.master_key_shift = state.system.master_key_shift.clamp(0x28, 0x58);
+    state.system.master_pan = state.system.master_pan.clamp(1, 127);
+    state.system.patch_name = sanitize_patch_name(&state.system.patch_name);
+
     state.reverb.r#macro = state.reverb.r#macro.min(7);
     state.reverb.character = state.reverb.character.min(7);
     state.reverb.pre_lpf = state.reverb.pre_lpf.min(7);
@@ -347,6 +354,28 @@ pub(super) fn diff_states_impl(
             ),
             50,
         );
+    }
+
+    if to.system.master_tune_tenths != from.system.master_tune_tenths {
+        out.push(encode_master_tune(
+            to.port,
+            to.device_id,
+            to.system.master_tune_tenths,
+        ));
+    }
+    for spec in SYSTEM_SPECS {
+        let tv = Sc88Pro::get_param_raw(to, &spec.id).unwrap_or(0);
+        let fv = Sc88Pro::get_param_raw(from, &spec.id).unwrap_or(0);
+        emit_dt1_if_diff(to, spec.addr, tv, fv, out);
+    }
+    if sanitize_patch_name_bytes(&to.system.patch_name)
+        != sanitize_patch_name_bytes(&from.system.patch_name)
+    {
+        out.push(encode_patch_name(
+            to.port,
+            to.device_id,
+            &to.system.patch_name,
+        ));
     }
 
     emit_macro_group_diff(from, to, &REVERB_SPECS[0], &REVERB_SPECS[1..], out);

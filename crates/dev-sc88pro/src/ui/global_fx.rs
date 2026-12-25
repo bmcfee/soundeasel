@@ -28,6 +28,165 @@ impl Sc88ProUi {
             .show(ui, |ui| {
                 ui.set_max_width(viewport_w);
 
+                if state.system.patch_name != self.last_synced_patch_name {
+                    self.patch_name_draft = state.system.patch_name.clone();
+                    self.last_synced_patch_name = state.system.patch_name.clone();
+                }
+
+                hardware_module_frame(
+                    ui,
+                    "GLOBAL SYSTEM & HARDWARE LCD (40 00 00..06 • 40 01 00)",
+                    Color32::from_rgb(240, 175, 80),
+                    |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            let mut cents = f32::from(state.system.master_tune_tenths) / 10.0;
+                            let hz = 440.0 * 2.0f64.powf(f64::from(cents) / 1200.0);
+                            ui.label("Master Tune:");
+                            let tune_resp = ui
+                                .add(
+                                    egui::DragValue::new(&mut cents)
+                                        .range(-100.0..=100.0)
+                                        .speed(0.1)
+                                        .max_decimals(1)
+                                        .suffix(" ct"),
+                                )
+                                .on_hover_text(format!(
+                                    "40 00 00..03 nibblized ({:.2} Hz at A4) • Right-click for MIDI Learn",
+                                    hz
+                                ));
+                            if tune_resp.changed() {
+                                let next_tenths = (cents * 10.0).round() as i16;
+                                ctx.push_cmd(Sc88ProCmd::SetMasterTuneTenths(next_tenths));
+                                ctx.unlatch_param(device, &Sc88ProParamId::MasterTune);
+                            }
+                            if ctx.attach_learn_chrome(
+                                device,
+                                &tune_resp,
+                                &Sc88ProParamId::MasterTune,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetMasterTuneTenths(0));
+                            }
+                            if ui
+                                .small_button("440 Hz")
+                                .on_hover_text("Reset Master Tune to 0.0 cents (A4 = 440.0 Hz)")
+                                .clicked()
+                                && state.system.master_tune_tenths != 0
+                            {
+                                ctx.push_cmd(Sc88ProCmd::SetMasterTuneTenths(0));
+                                ctx.unlatch_param(device, &Sc88ProParamId::MasterTune);
+                            }
+                            ui.label(
+                                RichText::new(format!("A4={hz:.1} Hz"))
+                                    .monospace()
+                                    .size(10.5)
+                                    .weak(),
+                            );
+
+                            ui.separator();
+
+                            let sys_accent = Color32::from_rgb(240, 175, 80);
+                            let mut mvol = state.system.master_volume;
+                            let mvol_d = format!("{mvol}");
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::MasterVolume,
+                                "Master Vol",
+                                &mut mvol,
+                                0..=127,
+                                127,
+                                false,
+                                sys_accent,
+                                40.0,
+                                &mvol_d,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::MasterVolume,
+                                    value: mvol,
+                                });
+                            }
+
+                            let mut mkey = state.system.master_key_shift;
+                            let mkey_d = format!("{:+} st", i32::from(mkey) - 64);
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::MasterKeyShift,
+                                "Key-Shift",
+                                &mut mkey,
+                                0x28..=0x58,
+                                64,
+                                true,
+                                sys_accent,
+                                40.0,
+                                &mkey_d,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::MasterKeyShift,
+                                    value: mkey,
+                                });
+                            }
+
+                            let mut mpan = state.system.master_pan;
+                            let mpan_d = super::format_pan_gs(mpan);
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::MasterPan,
+                                "Master Pan",
+                                &mut mpan,
+                                1..=127,
+                                64,
+                                true,
+                                sys_accent,
+                                40.0,
+                                &mpan_d,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::MasterPan,
+                                    value: mpan,
+                                });
+                            }
+                        });
+
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("GS Patch Name (LCD 40 01 00):");
+                            let name_resp = ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut self.patch_name_draft)
+                                        .char_limit(16)
+                                        .desired_width(145.0)
+                                        .hint_text("16 ASCII chars"),
+                                )
+                                .on_hover_text("16 printable ASCII bytes sent under Model ID 42H to address 40 01 00");
+                            let enter_pressed = name_resp.lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            if enter_pressed || ui.button("Send LCD").clicked() {
+                                let sanitized = crate::protocol::sanitize_patch_name(&self.patch_name_draft);
+                                self.patch_name_draft = sanitized.clone();
+                                self.last_synced_patch_name = sanitized.clone();
+                                ctx.push_cmd(Sc88ProCmd::SetPatchName(sanitized));
+                                ctx.set_status("Queued 16-byte GS Patch Name (40 01 00)");
+                            }
+
+                            let mut sync_lcd = state.system.sync_scene_name_to_lcd;
+                            if ui
+                                .checkbox(&mut sync_lcd, "Sync Scene Name to Hardware LCD")
+                                .on_hover_text("Automatically transmit recalled Scene name to SC-88Pro Patch Name (40 01 00)")
+                                .changed()
+                            {
+                                ctx.push_cmd(Sc88ProCmd::SetSyncSceneNameToLcd(sync_lcd));
+                            }
+                        });
+                    },
+                );
+
+                ui.add_space(6.0);
+
                 hardware_module_frame(
                     ui,
                     "GLOBAL REVERB (40 01 30..37)",
@@ -174,25 +333,29 @@ impl Sc88ProUi {
 
                             let mut pre = state.reverb.predelay_time;
                             let pre_d = format!("{pre} ms");
-                            if ctx.learnable_knob(
-                                ui,
-                                device,
-                                Sc88ProParamId::ReverbPredelayTime,
-                                "Pre-Dly",
-                                &mut pre,
-                                0..=127,
-                                0,
-                                false,
-                                Color32::from_rgb(135, 165, 250),
-                                42.0,
-                                &pre_d,
-                                None,
-                            ) {
-                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
-                                    id: Sc88ProParamId::ReverbPredelayTime,
-                                    value: pre,
-                                });
-                            }
+                            ui.scope(|ui| {
+                                if ctx.learnable_knob(
+                                    ui,
+                                    device,
+                                    Sc88ProParamId::ReverbPredelayTime,
+                                    "Pre-Dly",
+                                    &mut pre,
+                                    0..=127,
+                                    0,
+                                    false,
+                                    Color32::from_rgb(135, 165, 250),
+                                    42.0,
+                                    &pre_d,
+                                    None,
+                                ) {
+                                    ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                        id: Sc88ProParamId::ReverbPredelayTime,
+                                        value: pre,
+                                    });
+                                }
+                            })
+                            .response
+                            .on_hover_text("40 01 37 Reverb Pre-Delay Time (0..127 ms; bypassed in Mode-2 Double Module mode)");
                         });
                     },
                 );
@@ -248,21 +411,33 @@ impl Sc88ProUi {
                                 (Sc88ProParamId::ChorusSendToDelay, "To Dly", state.chorus.send_to_delay, 127, 0),
                             ] {
                                 let d = format!("{val}");
-                                if ctx.learnable_knob(
-                                    ui,
-                                    device,
-                                    id,
-                                    label,
-                                    &mut val,
-                                    0..=max_v,
-                                    def_v,
-                                    false,
-                                    accent,
-                                    40.0,
-                                    &d,
-                                    None,
-                                ) {
-                                    ctx.push_cmd(Sc88ProCmd::SetParamRaw { id, value: val });
+                                let tip = if matches!(id, Sc88ProParamId::ChorusSendToDelay) {
+                                    Some("40 01 40 Chorus Send Level to Delay (bypassed in Mode-2 Double Module mode)")
+                                } else {
+                                    None
+                                };
+                                let scope_resp = ui
+                                    .scope(|ui| {
+                                        if ctx.learnable_knob(
+                                            ui,
+                                            device,
+                                            id,
+                                            label,
+                                            &mut val,
+                                            0..=max_v,
+                                            def_v,
+                                            false,
+                                            accent,
+                                            40.0,
+                                            &d,
+                                            None,
+                                        ) {
+                                            ctx.push_cmd(Sc88ProCmd::SetParamRaw { id, value: val });
+                                        }
+                                    })
+                                    .response;
+                                if let Some(msg) = tip {
+                                    scope_resp.on_hover_text(msg);
                                 }
                             }
                         });

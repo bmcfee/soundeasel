@@ -1,6 +1,50 @@
-//! Global Roland SC-88Pro system effect states (Reverb, Chorus, Delay, 2-Band EQ, EFX).
+//! Global Roland SC-88Pro system & effect states (Master Tune/Vol/Key/Pan, Patch Name, Reverb, Chorus, Delay, 2-Band EQ, EFX).
 
 use serde::{Deserialize, Serialize};
+
+fn default_master_volume() -> u8 {
+    127
+}
+
+fn default_center_64() -> u8 {
+    64
+}
+
+/// Global GS Patch Common parameters (`40 00 00..06`) & LCD Patch Name (`40 01 00`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemState {
+    /// Master Tune in 0.1-cent tenths (`-1000..=+1000`, default `0` = `440.0 Hz`, `40 00 00..03`).
+    #[serde(default)]
+    pub master_tune_tenths: i16,
+    /// Master Volume (`40 00 04`, `0..=127`, default `127`).
+    #[serde(default = "default_master_volume")]
+    pub master_volume: u8,
+    /// Master Key-Shift (`40 00 05`, `0x28..=0x58` -> `-24..=+24` st, default `64`).
+    #[serde(default = "default_center_64")]
+    pub master_key_shift: u8,
+    /// Master Pan (`40 00 06`, `1..=127`, center `64`).
+    #[serde(default = "default_center_64")]
+    pub master_pan: u8,
+    /// GS Patch Name (`40 01 00..0F`, up to 16 printable ASCII chars).
+    #[serde(default)]
+    pub patch_name: String,
+    /// Opt-in preference: automatically write recalled Scene name to `40 01 00`.
+    #[serde(default)]
+    pub sync_scene_name_to_lcd: bool,
+}
+
+impl Default for SystemState {
+    fn default() -> Self {
+        Self {
+            master_tune_tenths: 0,
+            master_volume: 127,
+            master_key_shift: 64,
+            master_pan: 64,
+            patch_name: String::new(),
+            sync_scene_name_to_lcd: false,
+        }
+    }
+}
 
 /// Global GS Reverb parameters (`40 01 30..37`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

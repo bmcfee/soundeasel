@@ -893,13 +893,18 @@ impl<D: SynthDevice> SceneWorkerParts<D> {
                 let scenes_snapshot = guard.scenes.clone();
                 let old_state = std::mem::replace(&mut guard.live_state, next_state.clone());
                 guard.active_scene = Some(slot);
-                guard.last_recalled_name = scene_name;
-                Some((old_state, next_state, scenes_snapshot))
+                guard.last_recalled_name = scene_name.clone();
+                Some((old_state, next_state, scene_name, scenes_snapshot))
             };
 
-            if let Some((old_state, next_state, scenes_snapshot)) = recalled {
+            if let Some((old_state, mut next_state, scene_name, scenes_snapshot)) = recalled {
                 let mut diff_q = OutboundQueue::new(0);
                 self.device.diff_states(&old_state, &next_state, &mut diff_q);
+                self.device
+                    .on_scene_recalled(&old_state, &mut next_state, &scene_name, &mut diff_q);
+                if let Ok(mut guard) = self.shared_scenes.lock() {
+                    guard.live_state = next_state.clone();
+                }
                 let ordered_pkts = diff_q.drain_all_ordered();
                 let pkt_count = ordered_pkts.len();
                 if let Ok(mut guard) = self.shared_scenes.lock() {

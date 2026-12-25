@@ -15,7 +15,10 @@ use midi_host_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::data::{catalog, ToneMap};
-use crate::protocol::{encode_bank_and_program, encode_gs_dt1, encode_gs_reset, part_ext_addr_mid, part_patch_addr_mid};
+use crate::protocol::{
+    encode_bank_and_program, encode_gs_dt1, encode_gs_reset, encode_master_tune,
+    encode_patch_name, part_ext_addr_mid, part_patch_addr_mid, sanitize_patch_name,
+};
 use crate::scale_tuning::encode_part_scale_tuning;
 use crate::state::{DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, Sc88ProState};
 
@@ -65,6 +68,12 @@ pub enum Sc88ProParamId {
         note: u8,
         field: DrumNoteField,
     },
+
+    // Global System Patch Common (40 00 00..06)
+    MasterTune,
+    MasterVolume,
+    MasterKeyShift,
+    MasterPan,
 
     // Global Reverb (40 01 30..37)
     ReverbMacro,
@@ -205,6 +214,12 @@ pub enum Sc88ProCmd {
         id: Sc88ProParamId,
         value: u8,
     },
+    /// Set Master Tune (`40 00 00..03`) in 0.1-cent tenths (`-1000..=+1000`, `0` = `440.0 Hz`).
+    SetMasterTuneTenths(i16),
+    /// Set GS Patch Name (`40 01 00..0F`, Model ID `0x42`, 16 sanitized ASCII bytes).
+    SetPatchName(String),
+    /// Toggle whether recalling a Scene automatically writes its name to `40 01 00`.
+    SetSyncSceneNameToLcd(bool),
     /// Change the focused part (`0..=15`) for UI context encoder banks.
     SelectPart {
         part: u8,
@@ -476,6 +491,19 @@ impl SynthDevice for Sc88Pro {
             Sc88ProCmd::SetParamRaw { id, value } => {
                 Self::set_param_raw_internal(state, id, value, out);
             }
+            Sc88ProCmd::SetMasterTuneTenths(tenths) => {
+                let clamped = tenths.clamp(-1000, 1000);
+                state.system.master_tune_tenths = clamped;
+                out.push(encode_master_tune(state.port, state.device_id, clamped));
+            }
+            Sc88ProCmd::SetPatchName(name) => {
+                let sanitized = sanitize_patch_name(&name);
+                state.system.patch_name = sanitized.clone();
+                out.push(encode_patch_name(state.port, state.device_id, &sanitized));
+            }
+            Sc88ProCmd::SetSyncSceneNameToLcd(enabled) => {
+                state.system.sync_scene_name_to_lcd = enabled;
+            }
             Sc88ProCmd::SelectPart { part } => {
                 if part < 16 {
                     state.selected_part = part;
@@ -525,6 +553,10 @@ impl SynthDevice for Sc88Pro {
     }
 
     fn get_param_norm(&self, state: &Self::State, id: &Self::ParamId) -> Option<f32> {
+        if *id == Sc88ProParamId::MasterTune {
+            let clamped = state.system.master_tune_tenths.clamp(-1000, 1000);
+            return Some(((f32::from(clamped) + 1000.0) / 2000.0).clamp(0.0, 1.0));
+        }
         let (min_v, max_v) = Self::param_bounds(state, id)?;
         let raw = Self::get_param_raw(state, id)?;
         if max_v <= min_v {
@@ -575,10 +607,16 @@ impl SynthDevice for Sc88Pro {
         if !norm.is_finite() {
             return;
         }
+        let clamped_norm = norm.clamp(0.0, 1.0);
+        if *id == Sc88ProParamId::MasterTune {
+            let tenths = ((clamped_norm * 2000.0).round() as i16 - 1000).clamp(-1000, 1000);
+            state.system.master_tune_tenths = tenths;
+            out.push(encode_master_tune(state.port, state.device_id, tenths));
+            return;
+        }
         let Some((min_v, max_v)) = Self::param_bounds(state, id) else {
             return;
         };
-        let clamped_norm = norm.clamp(0.0, 1.0);
         let mut raw = min_v + (clamped_norm * f32::from(max_v - min_v)).round() as u8;
 
         // Snap sparse discrete EFX toggles/enums (e.g. Rotary Speed 0x00 / 0x7F)
@@ -778,6 +816,7 @@ impl SynthDevice for Sc88Pro {
         let device_id = state.device_id;
         let port = state.port;
         let omni_device_rx = state.omni_device_rx;
+        let sync_scene_lcd = state.system.sync_scene_name_to_lcd;
         let syx_capture = state.syx_capture.clone();
         *state = Sc88ProState {
             device_id,
@@ -786,6 +825,7 @@ impl SynthDevice for Sc88Pro {
             syx_capture,
             ..Sc88ProState::default()
         };
+        state.system.sync_scene_name_to_lcd = sync_scene_lcd;
     }
 
     fn sanitize_state(&self, state: &mut Self::State) {
@@ -802,6 +842,21 @@ impl SynthDevice for Sc88Pro {
 
     fn sync_scope(&self, state: &Self::State, scope: SyncScope, out: &mut OutboundQueue) {
         sync::sync_scope_impl(self, state, scope, out);
+    }
+
+    fn on_scene_recalled(
+        &self,
+        prev: &Self::State,
+        state: &mut Self::State,
+        scene_name: &str,
+        out: &mut OutboundQueue,
+    ) {
+        state.system.sync_scene_name_to_lcd = prev.system.sync_scene_name_to_lcd;
+        if state.system.sync_scene_name_to_lcd {
+            let sanitized = sanitize_patch_name(scene_name);
+            state.system.patch_name = sanitized.clone();
+            out.push(encode_patch_name(state.port, state.device_id, &sanitized));
+        }
     }
 }
 

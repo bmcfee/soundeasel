@@ -1,6 +1,6 @@
 use dev_sc88pro::{
     DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, Sc88Pro, Sc88ProParamId,
-    TemperamentPreset, ToneMap,
+    SystemState, TemperamentPreset, ToneMap,
 };
 use midi_host_core::{
     HostPersistedState, LfoWave, MidiBindingKey, ModLaneConfig, ModMode, ModRate, NoteSubdivision,
@@ -10,6 +10,7 @@ use midi_host_core::{
 const STATE_V1_JSON: &str = include_str!("fixtures/state_v1.json");
 const STATE_S2_JSON: &str = include_str!("fixtures/state_s2.json");
 const STATE_S3_JSON: &str = include_str!("fixtures/state_s3.json");
+const STATE_S4_JSON: &str = include_str!("fixtures/state_s4.json");
 
 #[test]
 fn loads_v1_fixture_preserving_all_fields_and_defaulting_new_ones() {
@@ -142,6 +143,7 @@ fn loads_v1_fixture_preserving_all_fields_and_defaulting_new_ones() {
     for p in &persisted.device_state.parts {
         assert_eq!(p.scale_tuning, [0; 12]);
     }
+    assert_eq!(persisted.device_state.system, SystemState::default());
     assert_eq!(
         persisted.modulators,
         std::array::from_fn(ModLaneConfig::default_for_lane)
@@ -241,6 +243,7 @@ fn loads_s2_fixture_preserving_mod_matrix_and_sparse_drum_maps() {
     for p in &persisted.device_state.parts {
         assert_eq!(p.scale_tuning, [0; 12]);
     }
+    assert_eq!(persisted.device_state.system, SystemState::default());
     assert_eq!(
         persisted.modulators,
         std::array::from_fn(ModLaneConfig::default_for_lane)
@@ -307,5 +310,58 @@ fn loads_s3_fixture_preserving_scale_tuning_and_modulators() {
             q.advance_ms(30);
         }
     }
-    assert_eq!(scale_pkts, vec![(0x11, 22), (0x12, 22)]);
+    assert_eq!(
+        scale_pkts,
+        vec![(0x11, 22), (0x12, 22)]
+    );
+    assert_eq!(persisted.device_state.system, SystemState::default());
+}
+
+#[test]
+fn loads_s4_fixture_preserving_system_patch_name_fx_and_output_routing() {
+    let mut persisted: HostPersistedState<Sc88Pro> =
+        serde_json::from_str(STATE_S4_JSON).expect("state_s4.json must deserialize cleanly");
+    let dev = Sc88Pro::new();
+    persisted.sanitize_for_device(&dev);
+
+    let s = &persisted.device_state;
+    assert_eq!(s.system.master_tune_tenths, 196);
+    assert_eq!(s.system.master_volume, 108);
+    assert_eq!(s.system.master_key_shift, 66);
+    assert_eq!(s.system.master_pan, 72);
+    assert_eq!(s.system.patch_name, "Live Brass S4");
+    assert!(s.system.sync_scene_name_to_lcd);
+
+    assert_eq!(s.reverb.predelay_time, 36);
+    assert_eq!(s.chorus.send_to_reverb, 44);
+    assert_eq!(s.chorus.send_to_delay, 28);
+    assert_eq!(s.parts[9].output_assign, 2);
+    assert_eq!(s.parts[15].output_assign, 3);
+
+    let mut q = OutboundQueue::default();
+    dev.sync_hardware(s, &mut q);
+    let mut addrs = Vec::new();
+    while !q.is_empty() {
+        q.drain_ready(|p| {
+            if p.is_sysex && p.as_slice().len() >= 10 {
+                addrs.push((
+                    [p.as_slice()[5], p.as_slice()[6], p.as_slice()[7]],
+                    p.as_slice().len(),
+                ));
+            }
+        });
+        if !q.is_empty() {
+            q.advance_ms(30);
+        }
+    }
+    assert!(addrs.contains(&([0x40, 0x00, 0x00], 14)));
+    assert!(addrs.contains(&([0x40, 0x00, 0x04], 11)));
+    assert!(addrs.contains(&([0x40, 0x00, 0x05], 11)));
+    assert!(addrs.contains(&([0x40, 0x00, 0x06], 11)));
+    assert!(addrs.contains(&([0x40, 0x01, 0x00], 26)));
+    assert!(addrs.contains(&([0x40, 0x01, 0x37], 11)));
+    assert!(addrs.contains(&([0x40, 0x01, 0x3F], 11)));
+    assert!(addrs.contains(&([0x40, 0x01, 0x40], 11)));
+    assert!(addrs.contains(&([0x40, 0x40, 0x21], 11)));
+    assert!(addrs.contains(&([0x40, 0x4F, 0x21], 11)));
 }

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::protocol::DEFAULT_DEVICE_ID;
 
 pub use drum::{DrumNoteField, DrumNoteParams, RhythmMode};
-pub use global::{ChorusState, DelayState, EfxState, EqState, ReverbState};
+pub use global::{ChorusState, DelayState, EfxState, EqState, ReverbState, SystemState};
 pub use mod_matrix::{ModDest, ModSource, PartModMatrix};
 pub use part::PartState;
 pub use syx_capture::{SyxCaptureHandle, SyxCaptureSnapshot};
@@ -31,6 +31,9 @@ pub struct Sc88ProState {
     pub selected_part: u8,
     /// 16 multi-timbral parts.
     pub parts: [PartState; 16],
+    /// Global System & Patch Name state (`40 00 00..06`, `40 01 00`).
+    #[serde(default)]
+    pub system: SystemState,
     /// Global Reverb state.
     #[serde(default)]
     pub reverb: ReverbState,
@@ -78,6 +81,7 @@ impl Default for Sc88ProState {
             port: 0,
             selected_part: 0,
             parts: std::array::from_fn(|i| PartState::default_for_part(i as u8)),
+            system: SystemState::default(),
             reverb: ReverbState::default(),
             chorus: ChorusState::default(),
             delay: DelayState::default(),

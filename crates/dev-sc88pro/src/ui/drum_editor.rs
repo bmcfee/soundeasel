@@ -47,6 +47,7 @@ impl Sc88ProUi {
 
         // Determine parts driving Map 1 (0) and Map 2 (1) and the audition channel for active_map.
         let mut map_parts: [Vec<String>; 2] = [Vec::new(), Vec::new()];
+        let mut map_part_indices: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
         let mut audition_ch: Option<u8> = None;
         for (idx, part) in state.parts.iter().enumerate() {
             if let Some(m) = part.effective_rhythm_mode().drum_map_index() {
@@ -55,6 +56,7 @@ impl Sc88ProUi {
                     .map(|d| d.name.as_str())
                     .unwrap_or("Drum Kit");
                 map_parts[usize::from(m)].push(format!("P{:02}: {kit}", idx + 1));
+                map_part_indices[usize::from(m)].push(idx as u8);
                 if m == active_map
                     && part.midi_channel < 16
                     && (audition_ch.is_none() || usize::from(state.selected_part) == idx)
@@ -164,6 +166,27 @@ impl Sc88ProUi {
                     );
                     ui.separator();
                     ui.label(RichText::new(drivers_txt).size(10.5).weak());
+                    for &drv_part in &map_part_indices[usize::from(active_map)] {
+                        ui.separator();
+                        ui.label(RichText::new(format!("P{:02} Out:", drv_part + 1)).size(10.5))
+                            .on_hover_text("SC-88Pro Output Assign is per-part (40 4x 21, manual pp. 29 & 199); Drum Setup ends at 41 m9 rr");
+                        let mut out_val = state.parts[usize::from(drv_part)].output_assign;
+                        if ctx.learnable_combo(
+                            ui,
+                            device,
+                            ("drum_part_out_assign", active_map, drv_part),
+                            Sc88ProParamId::PartOutputAssign(drv_part),
+                            &mut out_val,
+                            &[(0, "1"), (1, "2"), (2, "2L"), (3, "2R")],
+                            0,
+                            46.0,
+                        ) {
+                            ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                id: Sc88ProParamId::PartOutputAssign(drv_part),
+                                value: out_val,
+                            });
+                        }
+                    }
                 });
             });
 

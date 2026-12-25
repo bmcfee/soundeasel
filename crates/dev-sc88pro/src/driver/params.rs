@@ -8,8 +8,8 @@ use midi_host_core::{OutboundQueue};
 
 use crate::data::catalog;
 use crate::protocol::{
-    drum_setup_addr, encode_cc, encode_gs_dt1, gs_block_to_part, part_ctrl_addr_mid,
-    part_ext_addr_mid, part_patch_addr_mid,
+    drum_setup_addr, encode_cc, encode_gs_dt1, encode_master_tune, gs_block_to_part,
+    part_ctrl_addr_mid, part_ext_addr_mid, part_patch_addr_mid,
 };
 use crate::scale_tuning::{scale_cent_to_wire, wire_to_scale_cent, NOTE_NAMES};
 use crate::state::{
@@ -48,6 +48,12 @@ pub(super) struct PartParamSpec {
     pub(super) label: &'static str,
     pub(super) is_barrier: bool,
 }
+
+pub(super) const SYSTEM_SPECS: &[GlobalParamSpec] = &[
+    GlobalParamSpec { id: Sc88ProParamId::MasterVolume, addr: [0x40, 0x00, 0x04], min: 0, max: 127, label: "Master Volume", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::MasterKeyShift, addr: [0x40, 0x00, 0x05], min: 0x28, max: 0x58, label: "Master Key-Shift", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::MasterPan, addr: [0x40, 0x00, 0x06], min: 1, max: 127, label: "Master Pan", is_barrier: false },
+];
 
 pub(super) const REVERB_SPECS: &[GlobalParamSpec] = &[
     GlobalParamSpec { id: Sc88ProParamId::ReverbMacro, addr: [0x40, 0x01, 0x30], min: 0, max: 7, label: "Reverb Macro", is_barrier: true },
@@ -104,6 +110,7 @@ pub(super) const EFX_FIXED_SPECS: &[GlobalParamSpec] = &[
 ];
 
 const GLOBAL_SPEC_GROUPS: &[&[GlobalParamSpec]] = &[
+    SYSTEM_SPECS,
     REVERB_SPECS,
     CHORUS_SPECS,
     DELAY_SPECS,
@@ -228,6 +235,7 @@ impl Sc88Pro {
         }
         use Sc88ProParamId::*;
         match *id {
+            MasterTune => Some((0, 127)),
             PartPan(p) if p < 16 => Some((1, 127)),
             PartRandomPan(p) | PartPortamentoOn(p) if p < 16 => Some((0, 1)),
             PartFineTune(p) | PartPortamentoTime(p) if p < 16 => Some((0, 127)),
@@ -260,6 +268,7 @@ impl Sc88Pro {
         }
         use Sc88ProParamId::*;
         match *id {
+            MasterTune => Some([0x40, 0x00, 0x00]),
             PartPan(p) | PartRandomPan(p) if p < 16 => Some([0x40, part_patch_addr_mid(p), 0x1C]),
             PartFineTune(p) if p < 16 => Some([0x40, part_patch_addr_mid(p), 0x2A]),
             PartPitchBendRange(p) if p < 16 => Some([0x40, part_ctrl_addr_mid(p), 0x10]),
@@ -281,6 +290,9 @@ impl Sc88Pro {
 
     /// Inverse of [`Self::param_gs_address`]: maps a 3-byte GS address + wire byte to [`Sc88ProParamId`].
     pub fn param_from_gs_address(addr: [u8; 3], wire_val: u8) -> Option<Sc88ProParamId> {
+        if addr == [0x40, 0x00, 0x00] {
+            return Some(Sc88ProParamId::MasterTune);
+        }
         if let Some(spec) = global_spec_by_addr(addr) {
             return Some(spec.id);
         }
@@ -333,6 +345,7 @@ impl Sc88Pro {
         }
         use Sc88ProParamId::*;
         match *id {
+            MasterTune => Some("Master Tune".to_string()),
             PartPan(p) if p < 16 => Some(format!("Part {} Pan", p + 1)),
             PartRandomPan(p) if p < 16 => Some(format!("Part {} Random Pan", p + 1)),
             PartPitchBendRange(p) if p < 16 => Some(format!("Part {} Pitch Bend Range", p + 1)),
@@ -422,6 +435,16 @@ impl Sc88Pro {
                 .and_then(|d| d.get(field))
                 .unwrap_or_else(|| field.default_raw(note)),
             DrumNote { .. } => return None,
+
+            MasterTune => {
+                let norm = (f32::from(state.system.master_tune_tenths.clamp(-1000, 1000) + 1000)
+                    / 2000.0)
+                    .clamp(0.0, 1.0);
+                (norm * 127.0).round() as u8
+            }
+            MasterVolume => state.system.master_volume,
+            MasterKeyShift => state.system.master_key_shift,
+            MasterPan => state.system.master_pan,
 
             ReverbMacro => state.reverb.r#macro,
             ReverbCharacter => state.reverb.character,
@@ -534,6 +557,15 @@ impl Sc88Pro {
                     .set(field, clamped);
             }
 
+            MasterTune => {
+                let norm = f32::from(clamped) / 127.0;
+                state.system.master_tune_tenths =
+                    ((norm * 2000.0).round() as i16 - 1000).clamp(-1000, 1000);
+            }
+            MasterVolume => state.system.master_volume = clamped,
+            MasterKeyShift => state.system.master_key_shift = clamped,
+            MasterPan => state.system.master_pan = clamped,
+
             ReverbMacro => state.reverb.r#macro = clamped,
             ReverbCharacter => state.reverb.character = clamped,
             ReverbPreLpf => state.reverb.pre_lpf = clamped,
@@ -594,6 +626,15 @@ impl Sc88Pro {
 
         use Sc88ProParamId::*;
         match id {
+            MasterTune => {
+                Self::write_param_state(state, id, clamped);
+                out.push(encode_master_tune(
+                    state.port,
+                    state.device_id,
+                    state.system.master_tune_tenths,
+                ));
+                return;
+            }
             PartLevel(p) => {
                 let prev_eff = Self::effective_part_level(state, p);
                 Self::write_param_state(state, id, clamped);
