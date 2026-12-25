@@ -198,3 +198,78 @@ pub fn randomize_section(state: &mut Sc88ProState, part: u8, seed: u64, opts: Ra
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_swap_init_and_randomize_preserve_routing_and_bounds() {
+        let mut s = Sc88ProState::default();
+        s.parts[0].cutoff = 99;
+        s.parts[0].program = 24;
+        s.parts[0].scale_tuning = [5; 12];
+        s.parts[0]
+            .mod_matrix
+            .set(ModSource::Mod, ModDest::TvfCutoff, 88);
+        s.parts[0]
+            .mod_matrix
+            .set(ModSource::Bend, ModDest::Pitch, 0x4C);
+        s.parts[1].midi_channel = 5;
+        s.parts[1].muted = true;
+
+        copy_part(&mut s, 0, 1);
+        assert_eq!(s.parts[1].cutoff, 99);
+        assert_eq!(s.parts[1].program, 24);
+        assert_eq!(s.parts[1].midi_channel, 5);
+        assert!(s.parts[1].muted);
+
+        s.parts[2].cutoff = 40;
+        s.parts[2].midi_channel = 7;
+        swap_parts(&mut s, 0, 2);
+        assert_eq!(s.parts[0].cutoff, 40);
+        assert_eq!(s.parts[2].cutoff, 99);
+        assert_eq!(s.parts[0].midi_channel, 0);
+        assert_eq!(s.parts[2].midi_channel, 7);
+
+        copy_mod_matrix(&mut s, 2, 3);
+        assert_eq!(
+            s.parts[3]
+                .mod_matrix
+                .get(ModSource::Mod, ModDest::TvfCutoff),
+            88
+        );
+        assert_eq!(s.parts[3].pitch_bend_range, 0x4C);
+
+        copy_scale_tuning(&mut s, 2, 3);
+        assert_eq!(s.parts[3].scale_tuning, [5; 12]);
+
+        init_part(&mut s, 3);
+        assert_eq!(s.parts[3].midi_channel, 3);
+        assert_eq!(s.parts[3].scale_tuning, [0; 12]);
+        assert_eq!(s.parts[3].cutoff, 64);
+
+        // Unlocked randomize can update melodic part tone, never touches drum part tone, and obeys EFX bounds
+        s.efx.type_msb = 0x01;
+        s.efx.type_lsb = 0x00;
+        let opts = RandomizeOptions {
+            randomize_tvf_tva: true,
+            randomize_mod_matrix: true,
+            randomize_efx_params: true,
+            lock_tone_and_channel: false,
+        };
+        randomize_section(&mut s, 0, 123, opts);
+        assert!((36..=98).contains(&s.parts[0].cutoff));
+        // Drum Part 10 tone stays untouched even when unlocked
+        let p9_prog = s.parts[9].program;
+        randomize_section(&mut s, 9, 123, opts);
+        assert_eq!(s.parts[9].program, p9_prog);
+
+        // Group B helpers operate on parts_b
+        s.editing_group_b = true;
+        s.parts_b[0].level = 111;
+        copy_part(&mut s, 0, 1);
+        assert_eq!(s.parts_b[1].level, 111);
+        assert_eq!(s.parts_b[1].midi_channel, 1);
+    }
+}

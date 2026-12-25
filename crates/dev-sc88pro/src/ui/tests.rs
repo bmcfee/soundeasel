@@ -366,3 +366,49 @@ fn all_tabs_fit_1100x720_without_horizontal_scroll() {
         }
     }
 }
+
+#[test]
+fn mode2_group_b_mixer_drum_overrides_and_browser_filters_render_cleanly() {
+    use crate::state::DrumNoteField;
+
+    let device = Sc88Pro::new();
+    let vp = Vec2::new(1100.0, 720.0);
+    let mut persisted = HostPersistedState::for_device(&device, Sc88ProState::default());
+    persisted.device_state.double_module_mode = true;
+    persisted.device_state.editing_group_b = true;
+    persisted.device_state.drum_maps[0]
+        .get_mut_or_default(36)
+        .set(DrumNoteField::Level, 118);
+    persisted.device_state.drum_maps[0]
+        .get_mut_or_default(36)
+        .set(DrumNoteField::Pan, 0);
+
+    let mut ui = Sc88ProUi {
+        active_tab: Sc88ProTab::Mixer,
+        ..Default::default()
+    };
+    assert_fits_viewport("Mixer-Mode2-GroupB", vp, &mut ui, &mut persisted, false);
+    assert!(ui.last_content_width <= vp.x - 16.0);
+
+    ui.active_tab = Sc88ProTab::GlobalDelayEq;
+    assert_fits_viewport("GlobalDelayEq-Mode2", vp, &mut ui, &mut persisted, false);
+
+    ui.active_tab = Sc88ProTab::DrumEditor;
+    ui.drum_modified_only = true;
+    ui.drum_search = "Kick".to_string();
+    assert_fits_viewport("DrumEditor-Filtered", vp, &mut ui, &mut persisted, false);
+
+    ui.active_tab = Sc88ProTab::Browser;
+    ui.filter_favorites_only = true;
+    ui.filter_tag = Some("Bright".to_string());
+    assert_fits_viewport("Browser-FavoritesTag", vp, &mut ui, &mut persisted, false);
+
+    ui.active_tab = Sc88ProTab::PartSynth;
+    ui.part_synth_subtab = PartSynthSubTab::ScaleTuning;
+    ui.scale_scl_modal_open = true;
+    assert_fits_viewport("ScaleTuning-Modal", vp, &mut ui, &mut persisted, false);
+
+    ui.active_tab = Sc88ProTab::SystemTools;
+    ui.tools_subtab = ToolsSubTab::ModeResets;
+    assert_fits_viewport("Tools-Mode2", vp, &mut ui, &mut persisted, false);
+}

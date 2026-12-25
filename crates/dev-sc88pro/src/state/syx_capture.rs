@@ -142,3 +142,41 @@ impl SyxCaptureHandle {
             .unwrap_or_default()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn syx_capture_arm_record_ignore_non_bulk_and_clear() {
+        let h = SyxCaptureHandle::default();
+        assert_eq!(h.snapshot(), SyxCaptureSnapshot::default());
+
+        // Single non-bulk packet ignored while disarmed
+        h.record_dt1_frame(&[0xF0, 0x41, 0xF7], false);
+        assert_eq!(h.snapshot().packet_count, 0);
+
+        // Passive bulk packet auto-arms
+        h.record_dt1_frame(&[0xF0, 0x41, 0x01, 0xF7], true);
+        let s = h.snapshot();
+        assert!(s.armed);
+        assert!(s.is_streaming);
+        assert_eq!(s.packet_count, 1);
+        assert_eq!(s.scope_label, "Bulk Dump");
+        assert_eq!(h.bytes(), vec![0xF0, 0x41, 0x01, 0xF7]);
+
+        h.clear();
+        assert!(!h.snapshot().armed);
+        assert!(h.bytes().is_empty());
+
+        // Explicit arm captures both bulk and non-bulk until clear
+        h.arm("Active Session", Some(2));
+        h.record_dt1_frame(&[0xF0, 0x01, 0xF7], false);
+        h.record_dt1_frame(&[0xF0, 0x02, 0xF7], false);
+        let s2 = h.snapshot();
+        assert_eq!(s2.scope_label, "Active Session");
+        assert_eq!(s2.expected_packets, Some(2));
+        assert_eq!(s2.packet_count, 2);
+        assert_eq!(s2.byte_count, 6);
+    }
+}

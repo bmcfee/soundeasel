@@ -868,4 +868,81 @@ mod tests {
             ModBackpressure::Normal
         );
     }
+
+    #[test]
+    fn sanitize_all_waveforms_phase_offset_and_reset_phases() {
+        let mut cfg = ModLaneConfig {
+            enabled: false,
+            channel: 25,
+            cc: 127,
+            mode: ModMode::StepSeq {
+                steps: [200; MAX_STEP_SEQ_LEN],
+                length: 0,
+                slew: f32::NAN,
+            },
+            sync_rate: ModRate::FreeHz(99.0),
+            depth: f32::INFINITY,
+            offset: -0.5,
+            phase_offset: 1.25,
+            retrigger_on_note: true,
+            max_tx_hz: 1.0,
+        };
+        cfg.sanitize();
+        assert_eq!(cfg.channel, 25 & 0x0F);
+        assert_eq!(cfg.cc, 119);
+        assert_eq!(cfg.depth, 0.5);
+        assert_eq!(cfg.offset, 0.0);
+        assert!((cfg.phase_offset - 0.25).abs() < 1e-6);
+        assert_eq!(cfg.max_tx_hz, MIN_MOD_MAX_TX_HZ);
+        assert_eq!(cfg.sync_rate, ModRate::FreeHz(20.0));
+        match cfg.mode {
+            ModMode::StepSeq {
+                steps,
+                length,
+                slew,
+            } => {
+                assert_eq!(length, 1);
+                assert_eq!(slew, 0.0);
+                assert!(steps.iter().all(|&s| s <= 0x7F));
+            }
+            _ => panic!("expected StepSeq"),
+        }
+
+        // Exercise every LfoWave label & evaluation
+        for wave in LfoWave::ALL {
+            assert!(!wave.label().is_empty());
+            let mut lfo_cfg = ModLaneConfig::default_for_lane(0);
+            lfo_cfg.mode = ModMode::Lfo(wave);
+            lfo_cfg.depth = 1.0;
+            lfo_cfg.offset = 0.5;
+            for p in [0.0f32, 0.25, 0.5, 0.75] {
+                let v = lfo_cfg.evaluate_preview(p);
+                assert!(
+                    (0.0..=1.0).contains(&v),
+                    "{wave:?} phase {p} out of range: {v}"
+                );
+            }
+        }
+
+        // Disabled engine emits zero packets; reset_phases resets active timers
+        let mut eng = SoftwareModulatorEngine::new([cfg; NUM_MOD_LANES]);
+        let mut q = OutboundQueue::default();
+        assert_eq!(
+            eng.step_duration(Duration::from_millis(50), 120.0, 0, 0.0, &mut q),
+            0
+        );
+        cfg.enabled = true;
+        cfg.mode = ModMode::Lfo(LfoWave::SawDown);
+        eng.set_configs([
+            cfg,
+            ModLaneConfig::default_for_lane(1),
+            ModLaneConfig::default_for_lane(2),
+            ModLaneConfig::default_for_lane(3),
+        ]);
+        eng.step_duration(Duration::from_millis(250), 120.0, 0, 0.0, &mut q);
+        q.clear();
+        eng.notify_note_on(25);
+        eng.step_duration(Duration::from_millis(60), 120.0, 0, 0.0, &mut q);
+        assert_eq!(q.channel_len(), 1);
+    }
 }

@@ -999,4 +999,79 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn cs_diff_states_sync_scope_reset_and_commands() {
+        let dev = RefaceCs::new();
+        let a = RefaceCsState::default();
+        let mut b = a.clone();
+        let mut q = OutboundQueue::new(0);
+
+        // No-op diff emits nothing
+        dev.diff_states(&a, &b, &mut q);
+        assert!(q.is_empty());
+
+        // Small diff (<= 8 bytes) emits individual ParamChange frames
+        b.set_param(RefaceCsParamId::Cutoff, 77);
+        b.set_param(RefaceCsParamId::Resonance, 44);
+        dev.diff_states(&a, &b, &mut q);
+        let small: Vec<_> = q.drain_all_sysex().collect();
+        assert_eq!(small.len(), 2);
+        assert!(small.iter().all(|p| p.as_slice().len() == 11));
+
+        // Large diff (> 8 bytes) collapses into atomic 3-frame Bulk Dump (61 bytes total)
+        let mut big = a.clone();
+        for param in [
+            RefaceCsParamId::Volume,
+            RefaceCsParamId::LfoDepth,
+            RefaceCsParamId::LfoSpeed,
+            RefaceCsParamId::Portamento,
+            RefaceCsParamId::OscTexture,
+            RefaceCsParamId::OscMod,
+            RefaceCsParamId::Cutoff,
+            RefaceCsParamId::Resonance,
+            RefaceCsParamId::EgAttack,
+        ] {
+            big.set_param(param, 55);
+        }
+        dev.diff_states(&a, &big, &mut q);
+        let large: Vec<_> = q.drain_all_sysex().collect();
+        assert_eq!(large.len(), 3);
+
+        // sync_scope(EfxOnly) emits 3 FX Parameter Changes; Full emits 3-frame Bulk Dump
+        dev.sync_scope(&big, SyncScope::EfxOnly, &mut q);
+        assert_eq!(q.sysex_len(), 3);
+        q.clear();
+        dev.sync_scope(&big, SyncScope::Full, &mut q);
+        assert_eq!(q.sysex_len(), 3);
+        q.clear();
+
+        // Addressing & LoadPatch commands + reset_state preserving host addressing
+        dev.apply_edit(&mut big, RefaceCsCmd::SetDeviceId(5), &mut q);
+        dev.apply_edit(&mut big, RefaceCsCmd::SetMidiChannel(4), &mut q);
+        dev.apply_edit(&mut big, RefaceCsCmd::SetPatchName("Bell".into()), &mut q);
+        dev.apply_edit(&mut big, RefaceCsCmd::SetReceiveChannel(4), &mut q);
+        dev.apply_edit(&mut big, RefaceCsCmd::RequestHardwareState, &mut q);
+        assert_eq!(q.sysex_len(), 2);
+        q.clear();
+
+        let mut loaded_tg = CS_INIT_TG_BYTES;
+        loaded_tg[0x09] = 66;
+        dev.apply_edit(
+            &mut big,
+            RefaceCsCmd::LoadPatch {
+                patch_name: Some("Loaded".into()),
+                tg_bytes: loaded_tg,
+            },
+            &mut q,
+        );
+        assert_eq!(big.patch_name, "Loaded");
+        assert_eq!(big.param(RefaceCsParamId::Cutoff), 66);
+        assert_eq!(q.sysex_len(), 3);
+
+        dev.reset_state(&mut big);
+        assert_eq!(big.device_id, 5);
+        assert_eq!(big.midi_channel, 4);
+        assert_eq!(big.tg_bytes, CS_INIT_TG_BYTES);
+    }
 }

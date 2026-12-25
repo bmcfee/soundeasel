@@ -1799,4 +1799,90 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn dx_diff_states_sync_scope_reset_and_headerless_syx_fallback() {
+        let dev = RefaceDx::new();
+        let a = RefaceDxState::default();
+        let mut b = a.clone();
+        let mut q = OutboundQueue::new(0);
+
+        dev.diff_states(&a, &b, &mut q);
+        assert!(q.is_empty());
+
+        // Small diff (<= 24) emits individual ParamChanges
+        b.set_param(RefaceDxParamId::Algorithm, 5);
+        b.set_param(RefaceDxParamId::OpLevel(1), 88);
+        dev.diff_states(&a, &b, &mut q);
+        let small: Vec<_> = q.drain_all_sysex().collect();
+        assert_eq!(small.len(), 2);
+        assert!(small.iter().all(|p| p.as_slice().len() == 11));
+
+        // Large diff (> 24) falls back to 7-frame Bulk Dump (241 B)
+        let mut big = a.clone();
+        for op in 0..4u8 {
+            big.set_param(RefaceDxParamId::OpLevel(op), 70);
+            big.set_param(RefaceDxParamId::OpFreqCoarse(op), 4);
+            big.set_param(RefaceDxParamId::OpFreqFine(op), 15);
+            big.set_param(RefaceDxParamId::OpDetune(op), 72);
+            big.set_param(RefaceDxParamId::OpFeedbackLevel(op), 32);
+            big.set_param(RefaceDxParamId::OpEgRate(op, 1), 90);
+            big.set_param(RefaceDxParamId::OpEgRate(op, 4), 45);
+        }
+        dev.diff_states(&a, &big, &mut q);
+        assert_eq!(q.sysex_len(), 7);
+        q.clear();
+
+        // ActivePart emits 3-frame Op Bulk Dump; Full emits 7-frame Bulk Dump
+        dev.sync_scope(&big, SyncScope::ActivePart, &mut q);
+        assert_eq!(q.sysex_len(), 3);
+        q.clear();
+        dev.sync_scope(&big, SyncScope::Full, &mut q);
+        assert_eq!(q.sysex_len(), 7);
+        q.clear();
+
+        // Addressing & System Parameter commands + reset_state preserving addressing
+        dev.apply_edit(&mut big, RefaceDxCmd::SetAlgorithm(9), &mut q);
+        assert_eq!(big.algorithm(), 9);
+        dev.apply_edit(&mut big, RefaceDxCmd::SetDeviceId(3), &mut q);
+        dev.apply_edit(&mut big, RefaceDxCmd::SetMidiChannel(6), &mut q);
+        dev.apply_edit(&mut big, RefaceDxCmd::SetReceiveChannel(16), &mut q);
+        dev.apply_edit(&mut big, RefaceDxCmd::RequestHardwareState, &mut q);
+        assert_eq!(q.sysex_len(), 3);
+        q.clear();
+
+        dev.reset_state(&mut big);
+        assert_eq!(big.device_id, 3);
+        assert_eq!(big.midi_channel, 6);
+        assert_eq!(big.algorithm(), 0);
+
+        // Headerless multi-voice fallback in parse_dx_syx_voices (Common + Ops without Header/Footer)
+        let mut s1 = RefaceDxState::default();
+        s1.set_voice_name_bytes("Headerless1");
+        s1.set_param(RefaceDxParamId::Algorithm, 3);
+        let mut s2 = RefaceDxState::default();
+        s2.set_voice_name_bytes("Headerless2");
+        s2.set_param(RefaceDxParamId::Algorithm, 8);
+        let mut raw_headerless = Vec::new();
+        for st in [&s1, &s2] {
+            raw_headerless.extend_from_slice(&crate::yamaha::encode_bulk_dump(
+                0,
+                MODEL_DX,
+                DX_COMMON_BASE_ADDR,
+                &st.common_bytes,
+            ));
+            for op in 0..4u8 {
+                raw_headerless.extend_from_slice(&crate::yamaha::encode_bulk_dump(
+                    0,
+                    MODEL_DX,
+                    [0x31, op, 0x00],
+                    &st.op_bytes[usize::from(op)],
+                ));
+            }
+        }
+        let voices = parse_dx_syx_voices(&raw_headerless);
+        assert_eq!(voices.len(), 2);
+        assert_eq!(voices[0].name, "Headerless");
+        assert_eq!(voices[1].algorithm_1based(), 9);
+    }
 }

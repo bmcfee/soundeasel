@@ -226,3 +226,63 @@ impl UserMemoryState {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_memory_sanitize_and_map_helpers() {
+        assert_eq!(user_instrument_key(0, 5), 5);
+        assert_eq!(user_instrument_key(1, 5), 133);
+        for (b, m) in [
+            (1, ToneMap::Sc55),
+            (2, ToneMap::Sc88),
+            (3, ToneMap::Sc88Pro),
+        ] {
+            assert_eq!(source_byte_to_tone_map(b), m);
+            assert_eq!(tone_map_to_source_byte(m), b);
+        }
+
+        let mut um = UserMemoryState::default();
+        um.instruments.insert(
+            0,
+            UserInstrumentSlot {
+                source_bank_msb: 0xFF,
+                cutoff: 0x85,
+                ..Default::default()
+            },
+        );
+        um.drum_sets[0] = Some(UserDrumSetSlot {
+            name: "éTooLongDrumName!".to_string(),
+            source_program: 0x99,
+            ..Default::default()
+        });
+        um.efx.insert(
+            0,
+            UserEfxSlot {
+                source_type_msb: 0x81,
+                source_type_lsb: 0x82,
+                params: [0xFF; 20],
+            },
+        );
+        um.patches.insert(
+            0,
+            UserPatchSlot {
+                name: "12345678901234567890".to_string(),
+                ..Default::default()
+            },
+        );
+
+        um.sanitize();
+        assert_eq!(um.instruments[&0].source_bank_msb, 0x7F);
+        assert_eq!(um.instruments[&0].cutoff, 0x05);
+        let ds = um.drum_sets[0].as_ref().unwrap();
+        assert_eq!(ds.name.len(), 12);
+        assert!(ds.name.starts_with(' '));
+        assert_eq!(ds.source_program, 0x19);
+        assert_eq!(um.efx[&0].source_type_msb, 0x01);
+        assert!(um.efx[&0].params.iter().all(|&p| p <= 0x7F));
+        assert_eq!(um.patches[&0].name.len(), 16);
+    }
+}

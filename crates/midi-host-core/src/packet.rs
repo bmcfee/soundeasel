@@ -114,3 +114,38 @@ impl OutboundPacket {
         &self.bytes[..usize::from(self.len)]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outbound_packet_constructors_delays_and_clamping() {
+        let ch2 = OutboundPacket::channel_2(1, 0xC2, 42);
+        assert_eq!(ch2.port, 1);
+        assert!(!ch2.is_sysex);
+        assert_eq!(ch2.as_slice(), &[0xC2, 42]);
+
+        let ch3 = OutboundPacket::channel_3(0, 0xB0, 7, 100);
+        assert_eq!(ch3.as_slice(), &[0xB0, 7, 100]);
+
+        let ch_slice = OutboundPacket::channel(0, &[0x90, 60, 127]);
+        assert_eq!(ch_slice.as_slice(), &[0x90, 60, 127]);
+
+        let syx = OutboundPacket::sysex(0, &[0xF0, 0x7E, 0x7F, 0xF7], Some([0, 1, 2, 3]))
+            .with_post_delay_us(12_500);
+        assert!(syx.is_sysex);
+        assert_eq!(syx.coalesce_key, Some([0, 1, 2, 3]));
+        assert_eq!(syx.post_delay_us, 12_500);
+
+        let ms_pkt = syx.with_post_delay_ms(50);
+        assert_eq!(ms_pkt.post_delay_us, 50_000);
+        assert_eq!(syx.with_post_delay_ms(u32::MAX).post_delay_us, u32::MAX);
+
+        // Oversized buffer clamps to MAX_PACKET_LEN without panicking
+        let huge = [0x5Au8; MAX_PACKET_LEN + 64];
+        let clamped = OutboundPacket::from_slice(0, &huge, true, None);
+        assert_eq!(clamped.as_slice().len(), MAX_PACKET_LEN);
+        assert!(clamped.as_slice().iter().all(|&b| b == 0x5A));
+    }
+}

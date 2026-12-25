@@ -372,3 +372,46 @@ impl<'de> Deserialize<'de> for DrumMap {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drum_map_sparse_ops_sanitize_and_serde_roundtrip() {
+        let mut dm = DrumMap::new();
+        assert!(dm.is_empty());
+        assert_eq!(dm.len(), 0);
+        assert!(dm.get(&36).is_none());
+        assert!(!dm.contains_key(&36));
+
+        dm.get_mut_or_default(36)
+            .set(DrumNoteField::PitchCoarse, 200); // clamped to 127
+        dm.get_mut_or_default(36).set(DrumNoteField::Pan, 0);
+        assert_eq!(dm.len(), 1);
+        assert!(dm.contains_key(&36));
+        assert_eq!(dm.get(&36).unwrap().override_count(), 2);
+        assert_eq!(
+            dm.get(&36).unwrap().get(DrumNoteField::PitchCoarse),
+            Some(127)
+        );
+
+        let json = serde_json::to_string(&dm).unwrap();
+        assert!(
+            json.starts_with("{\"36\":"),
+            "expected transparent sparse map, got {json}"
+        );
+        let back: DrumMap = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, dm);
+
+        dm.get_mut_or_default(36).clear(DrumNoteField::PitchCoarse);
+        assert_eq!(dm.get(&36).unwrap().override_count(), 1);
+        assert!(dm.remove(&36).is_some());
+        assert!(dm.remove(&36).is_none());
+        assert!(dm.is_empty());
+
+        dm.get_mut_or_default(42).set(DrumNoteField::Level, 100);
+        dm.clear();
+        assert!(dm.is_empty());
+    }
+}

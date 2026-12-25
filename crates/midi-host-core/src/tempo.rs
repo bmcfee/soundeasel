@@ -109,5 +109,17 @@ mod tests {
         );
         // Non-finite fallback -> 120 BPM
         assert!((subdivision_ms(f64::NAN, NoteSubdivision::Quarter) - 500.0).abs() < 1e-9);
+        assert!((subdivision_ms(0.0, NoteSubdivision::Quarter) - 500.0).abs() < 1e-9);
+        assert!((subdivision_ms(-90.0, NoteSubdivision::Quarter) - 500.0).abs() < 1e-9);
+        assert!((subdivision_ms(f64::INFINITY, NoteSubdivision::Quarter) - 500.0).abs() < 1e-9);
+
+        // Cover every ALL / ALL_MOD subdivision label and multiplier cleanly
+        assert_eq!(NoteSubdivision::ALL.len(), 5);
+        assert_eq!(NoteSubdivision::ALL_MOD.len(), 9);
+        let expected_beats = [16.0, 8.0, 4.0, 2.0, 1.0, 0.75, 0.5, 0.25, 1.0 / 6.0];
+        for (sub, exp_b) in NoteSubdivision::ALL_MOD.iter().zip(expected_beats) {
+            assert!(!sub.short_label().is_empty());
+            assert!((sub.quarter_multiplier() - exp_b).abs() < 1e-9);
+        }
     }
 }

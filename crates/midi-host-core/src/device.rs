@@ -289,4 +289,73 @@ mod tests {
         assert!(!is_midi_realtime(&[0xFE, 0x00]));
         assert!(!is_midi_realtime(&[0xB0, 74, 64]));
     }
+
+    #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+    struct MinimalState(u8);
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+    enum MinimalParam {
+        A,
+    }
+
+    struct MinimalDev;
+
+    impl super::SynthDevice for MinimalDev {
+        type State = MinimalState;
+        type ParamId = MinimalParam;
+        type EditCmd = ();
+
+        fn name(&self) -> &'static str {
+            "Minimal"
+        }
+        fn clap_id(&self) -> &'static str {
+            "com.soundeasel.minimal"
+        }
+        fn vendor(&self) -> &'static str {
+            "SoundEasel"
+        }
+        fn apply_edit(
+            &self,
+            _state: &mut Self::State,
+            _cmd: Self::EditCmd,
+            _out: &mut crate::OutboundQueue,
+        ) {
+        }
+        fn get_param_norm(&self, state: &Self::State, _id: &Self::ParamId) -> Option<f32> {
+            Some(f32::from(state.0) / 127.0)
+        }
+        fn set_param_norm(
+            &self,
+            state: &mut Self::State,
+            _id: &Self::ParamId,
+            norm: f32,
+            _out: &mut crate::OutboundQueue,
+        ) {
+            state.0 = (norm.clamp(0.0, 1.0) * 127.0).round() as u8;
+        }
+        fn context_bank(&self, _state: &Self::State, _tab_id: u8) -> [Option<Self::ParamId>; 8] {
+            [None; 8]
+        }
+        fn reset_messages(&self, _state: &Self::State, _out: &mut crate::OutboundQueue) {}
+        fn sync_diff(&self, _state: &Self::State, _out: &mut crate::OutboundQueue) {}
+    }
+
+    #[test]
+    fn synth_device_default_helpers_and_descriptor_behave_cleanly() {
+        use super::SynthDevice;
+        let dev = MinimalDev;
+        let mut st = MinimalState::default();
+        assert_eq!(dev.descriptor().midi_output_ports, &["MIDI Out"]);
+        assert!(!dev.secondary_output_port_active(&st));
+        assert_eq!(dev.default_param_norm(&MinimalParam::A), Some(0.0));
+        assert!(!dev.is_param_dirty(&st, &MinimalParam::A));
+        st.0 = 64;
+        assert!(dev.is_param_dirty(&st, &MinimalParam::A));
+        assert_eq!(dev.stem_gate_masks(&st), ([false; 16], [false; 16]));
+        assert!(dev.modulator_quick_binds(&st).is_empty());
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut st, 0, &[0xB0, 1, 2]),
+            super::IngestOutcome::Ignored
+        );
+    }
 }

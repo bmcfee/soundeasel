@@ -3283,4 +3283,109 @@ mod tests {
         });
         out.textures_delta.clear();
     }
+
+    #[test]
+    fn learnable_widgets_modulator_drawer_and_viz_helpers_render_cleanly() {
+        let device = DummyDevice;
+        let mut persisted = HostPersistedState::for_device(&device, DummyState);
+        persisted.modulators[0].enabled = true;
+        persisted.modulators[1].enabled = true;
+        persisted.modulators[1].mode = midi_host_core::ModLaneConfig::default_step_seq();
+        let mut learn = MidiLearnEngine::default();
+        let mut status = String::new();
+        let mut toolbar = HostToolbarState::for_device_slug("viz_test");
+        toolbar.modulators_expanded = true;
+
+        let egui_ctx = egui::Context::default();
+        let mut queue = OutboundQueue::default();
+
+        for (lane_idx, lane_mode) in [
+            (
+                0usize,
+                midi_host_core::ModMode::Lfo(midi_host_core::LfoWave::Sine),
+            ),
+            (1usize, midi_host_core::ModLaneConfig::default_step_seq()),
+        ] {
+            toolbar.selected_mod_lane = lane_idx;
+            persisted.modulators[lane_idx].mode = lane_mode;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1150.0, 620.0))),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::Panel::top("mod_toolbar").show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    render_host_toolbar(ui, &device, &mut hctx, &mut queue, &mut toolbar, |_| {});
+                });
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    let mut v = 42u8;
+                    hctx.learnable_knob(
+                        ui,
+                        &device,
+                        DummyParam::AmpType,
+                        "Cutoff",
+                        &mut v,
+                        0..=127,
+                        64,
+                        false,
+                        viz::COLOR_PRIMARY_BLUE,
+                        40.0,
+                        "42",
+                        None,
+                    );
+                    hctx.learnable_vslider(
+                        ui,
+                        &device,
+                        DummyParam::AmpType,
+                        "Level",
+                        &mut v,
+                        0..=127,
+                        64,
+                        false,
+                        viz::COLOR_PRIMARY_BLUE,
+                        80.0,
+                        "42",
+                    );
+                    hctx.learnable_drag(ui, &device, DummyParam::AmpType, &mut v, 0..=127, 64, 0.5);
+                    let mut tog = true;
+                    hctx.learnable_toggle_button(
+                        ui,
+                        &device,
+                        DummyParam::AmpType,
+                        &mut tog,
+                        "EQ",
+                        false,
+                    );
+
+                    let mut seg = 0u8;
+                    let _ = viz::segmented_toggle(ui, &mut seg, &[(0, "A"), (1, "B")]);
+                    let (_, painter) =
+                        ui.allocate_painter(Vec2::new(120.0, 32.0), egui::Sense::hover());
+                    let r = Rect::from_min_size(Pos2::ZERO, Vec2::new(60.0, 20.0));
+                    viz::paint_bipolar_bar(
+                        &painter,
+                        r,
+                        0.5,
+                        false,
+                        viz::COLOR_PRIMARY_BLUE,
+                        viz::COLOR_SECONDARY_AMBER,
+                        0.7,
+                        true,
+                    );
+                    viz::paint_diverging_heatmap_cell(
+                        &painter,
+                        r.translate(Vec2::new(62.0, 0.0)),
+                        -0.4,
+                        viz::COLOR_PRIMARY_BLUE,
+                        viz::COLOR_SECONDARY_AMBER,
+                        "-25",
+                        true,
+                        egui::Stroke::new(1.0, Color32::GRAY),
+                    );
+                });
+            });
+            out.textures_delta.clear();
+        }
+    }
 }
