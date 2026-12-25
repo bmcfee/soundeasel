@@ -78,7 +78,7 @@ pub(crate) fn render_signal_flow_strip(
     on_switch_tab: &mut Option<Sc88ProTab>,
 ) {
     let w = ui.available_width().max(240.0);
-    let desired_h = 78.0;
+    let desired_h = 84.0;
     let frame = Frame::new()
         .fill(Color32::from_rgb(17, 20, 26))
         .stroke(Stroke::new(1.0, Color32::from_rgb(46, 54, 68)))
@@ -92,33 +92,33 @@ pub(crate) fn render_signal_flow_strip(
 
         let left_w = (inner_w * 0.37).clamp(130.0, 340.0);
         let mid_w = (inner_w * 0.25).clamp(95.0, 240.0);
-        let right_w = (inner_w - left_w - mid_w - 28.0).max(110.0);
+        let right_w = (inner_w - left_w - mid_w - 30.0).max(116.0);
 
         let left_rect = Rect::from_min_size(rect.min, Vec2::new(left_w, rect.height()));
         let efx_rect = Rect::from_min_size(
-            Pos2::new(left_rect.right() + 14.0, rect.top() + 4.0),
-            Vec2::new(mid_w, rect.height() - 8.0),
+            Pos2::new(left_rect.right() + 14.0, rect.top() + 11.0),
+            Vec2::new(mid_w, rect.height() - 19.0),
         );
         let fx_x0 = efx_rect.right() + 14.0;
-        let fx_col_w = (right_w * 0.44).clamp(62.0, 145.0);
-        let eq_col_w = (right_w * 0.28).clamp(44.0, 96.0);
-        let out_col_w = (right_w - fx_col_w - eq_col_w - 16.0).max(36.0);
+        let fx_col_w = (right_w * 0.42).clamp(62.0, 145.0);
+        let eq_col_w = (right_w * 0.27).clamp(44.0, 96.0);
+        let out_col_w = (right_w - fx_col_w - eq_col_w - 24.0).max(36.0);
 
         let rev_rect = Rect::from_min_size(
-            Pos2::new(fx_x0, rect.top() + 1.0),
+            Pos2::new(fx_x0, rect.top() + 7.0),
             Vec2::new(fx_col_w, 22.0),
         );
         let cho_rect = Rect::from_min_size(
-            Pos2::new(fx_x0, rect.top() + 27.0),
+            Pos2::new(fx_x0, rect.top() + 31.0),
             Vec2::new(fx_col_w, 22.0),
         );
         let dly_rect = Rect::from_min_size(
-            Pos2::new(fx_x0, rect.top() + 53.0),
+            Pos2::new(fx_x0, rect.top() + 55.0),
             Vec2::new(fx_col_w, 22.0),
         );
 
         let eq_rect = Rect::from_min_size(
-            Pos2::new(rev_rect.right() + 8.0, rect.top() + 14.0),
+            Pos2::new(rev_rect.right() + 16.0, rect.top() + 19.0),
             Vec2::new(eq_col_w, 46.0),
         );
         let has_out2 = state
@@ -126,11 +126,18 @@ pub(crate) fn render_signal_flow_strip(
             .iter()
             .any(|p| p.midi_channel < 16 && p.output_assign != 0);
         let out1_rect = Rect::from_min_size(
-            Pos2::new(eq_rect.right() + 8.0, if has_out2 { rect.top() + 8.0 } else { rect.top() + 18.0 }),
+            Pos2::new(
+                eq_rect.right() + 8.0,
+                if has_out2 {
+                    rect.top() + 11.0
+                } else {
+                    rect.top() + 21.0
+                },
+            ),
             Vec2::new(out_col_w, if has_out2 { 28.0 } else { 38.0 }),
         );
         let out2_rect = Rect::from_min_size(
-            Pos2::new(eq_rect.right() + 8.0, rect.top() + 44.0),
+            Pos2::new(eq_rect.right() + 8.0, rect.top() + 47.0),
             Vec2::new(out_col_w, 26.0),
         );
 
@@ -150,10 +157,13 @@ pub(crate) fn render_signal_flow_strip(
         let focus_p = &state.parts[usize::from(focus_part)];
 
         // Draw part group boxes (Direct top, To EFX bottom)
-        let direct_box = Rect::from_min_size(left_rect.min, Vec2::new(left_rect.width(), 36.0));
+        let direct_box = Rect::from_min_size(
+            Pos2::new(left_rect.left(), left_rect.top() + 6.0),
+            Vec2::new(left_rect.width(), 34.0),
+        );
         let efx_box = Rect::from_min_size(
-            Pos2::new(left_rect.left(), left_rect.top() + 40.0),
-            Vec2::new(left_rect.width(), 36.0),
+            Pos2::new(left_rect.left(), left_rect.top() + 44.0),
+            Vec2::new(left_rect.width(), 34.0),
         );
 
         for (box_rect, lbl, accent) in [
@@ -334,22 +344,23 @@ pub(crate) fn render_signal_flow_strip(
             ),
             egui::StrokeKind::Inside,
         );
-        painter.text(
-            Pos2::new(efx_rect.center().x, efx_rect.top() + 14.0),
+        let efx_painter = ui.painter_at(efx_rect.shrink2(Vec2::new(4.0, 2.0)));
+        efx_painter.text(
+            Pos2::new(efx_rect.center().x, efx_rect.top() + 13.0),
             egui::Align2::CENTER_CENTER,
             format!("EFX: {algo_name}"),
             egui::FontId::proportional(10.5),
             Color32::WHITE,
         );
-        painter.text(
-            Pos2::new(efx_rect.center().x, efx_rect.top() + 33.0),
+        efx_painter.text(
+            Pos2::new(efx_rect.center().x, efx_rect.top() + 31.0),
             egui::Align2::CENTER_CENTER,
             topo_badge,
             egui::FontId::monospace(8.5),
             efx_accent,
         );
-        painter.text(
-            Pos2::new(efx_rect.center().x, efx_rect.bottom() - 10.0),
+        efx_painter.text(
+            Pos2::new(efx_rect.center().x, efx_rect.bottom() - 9.0),
             egui::Align2::CENTER_CENTER,
             format!(
                 "R:{} C:{} D:{}",
@@ -518,7 +529,7 @@ pub(crate) fn render_signal_flow_strip(
             draw_arrowhead(&painter, b, b - a, 5.0, col);
         };
 
-        // Direct -> FX/EQ & EFX -> EFX Block
+        // Direct -> REV routed along the top rail above EFX (never crosses EFX box/text)
         let direct_col = if !focus_p.efx_enabled {
             COLOR_PRIMARY_BLUE
         } else {
@@ -529,12 +540,18 @@ pub(crate) fn render_signal_flow_strip(
         } else {
             color_with_alpha(COLOR_SECONDARY_AMBER, 0.3)
         };
-        wire(
-            Pos2::new(direct_box.right(), direct_box.center().y),
-            Pos2::new(rev_rect.left(), rev_rect.center().y),
-            direct_col,
-            if !focus_p.efx_enabled { 1.6 } else { 1.0 },
-        );
+        let rail_y = rect.top() + 3.5;
+        let d0 = Pos2::new(direct_box.right(), direct_box.top() + 9.0);
+        let d1 = Pos2::new(direct_box.right() + 5.0, rail_y);
+        let d2 = Pos2::new(rev_rect.left() - 6.0, rail_y);
+        let d3 = Pos2::new(rev_rect.left() - 6.0, rev_rect.center().y - 3.0);
+        let d4 = Pos2::new(rev_rect.left(), rev_rect.center().y - 3.0);
+        painter.add(Shape::line(
+            vec![d0, d1, d2, d3, d4],
+            Stroke::new(if !focus_p.efx_enabled { 1.6 } else { 1.0 }, direct_col),
+        ));
+        draw_arrowhead(&painter, d4, d4 - d3, 5.0, direct_col);
+
         wire(
             Pos2::new(efx_box.right(), efx_box.center().y),
             Pos2::new(efx_rect.left(), efx_rect.center().y),
@@ -546,7 +563,7 @@ pub(crate) fn render_signal_flow_strip(
         if state.efx.send_to_reverb > 0 {
             wire(
                 Pos2::new(efx_rect.right(), efx_rect.top() + 8.0),
-                Pos2::new(rev_rect.left(), rev_rect.center().y),
+                Pos2::new(rev_rect.left(), rev_rect.center().y + 3.0),
                 color_with_alpha(COLOR_SECONDARY_AMBER, 0.75),
                 1.2,
             );
@@ -568,31 +585,30 @@ pub(crate) fn render_signal_flow_strip(
             );
         }
 
-        // Cross-sends between Chorus/Delay -> Reverb
+        // Cross-sends between Chorus/Delay -> Reverb routed cleanly outside the FX labels
         if state.chorus.send_to_reverb > 0 {
-            painter.line_segment(
-                [
-                    Pos2::new(cho_rect.center().x, cho_rect.top()),
-                    Pos2::new(rev_rect.center().x, rev_rect.bottom()),
-                ],
-                Stroke::new(1.1, Color32::from_rgb(95, 215, 225)),
-            );
+            let c0 = Pos2::new(cho_rect.center().x, cho_rect.top());
+            let c1 = Pos2::new(rev_rect.center().x, rev_rect.bottom());
+            painter.line_segment([c0, c1], Stroke::new(1.1, Color32::from_rgb(95, 215, 225)));
         }
         if state.delay.send_to_reverb > 0 && !state.double_module_mode {
-            painter.line_segment(
-                [
-                    Pos2::new(dly_rect.right() - 10.0, dly_rect.top()),
-                    Pos2::new(rev_rect.right() - 10.0, rev_rect.bottom()),
-                ],
+            let bus_x = rev_rect.right() + 5.0;
+            let p0 = Pos2::new(dly_rect.right(), dly_rect.top() + 5.0);
+            let p1 = Pos2::new(bus_x, dly_rect.top() + 5.0);
+            let p2 = Pos2::new(bus_x, rev_rect.bottom() - 4.0);
+            let p3 = Pos2::new(rev_rect.right(), rev_rect.bottom() - 4.0);
+            painter.add(Shape::line(
+                vec![p0, p1, p2, p3],
                 Stroke::new(1.1, COLOR_PRIMARY_BLUE),
-            );
+            ));
+            draw_arrowhead(&painter, p3, p3 - p2, 4.0, COLOR_PRIMARY_BLUE);
         }
 
         // FX -> EQ -> OUT1 (+ EFX EQ bypass / OUT2 lanes when active)
         for fx_r in [rev_rect, cho_rect, dly_rect] {
             painter.line_segment(
                 [
-                    Pos2::new(fx_r.right(), fx_r.center().y),
+                    Pos2::new(fx_r.right(), fx_r.center().y + 2.0),
                     Pos2::new(eq_rect.left(), eq_rect.center().y),
                 ],
                 Stroke::new(1.1, color_with_alpha(COLOR_MUTED_SLATE, 0.55)),
@@ -618,8 +634,8 @@ pub(crate) fn render_signal_flow_strip(
             1.5,
         );
         if has_out2 {
-            let out2_start = Pos2::new(left_rect.right(), rect.bottom() - 2.0);
-            let out2_elbow = Pos2::new(eq_rect.right() + 2.0, rect.bottom() - 2.0);
+            let out2_start = Pos2::new(left_rect.right(), rect.bottom() - 2.5);
+            let out2_elbow = Pos2::new(eq_rect.right() + 2.0, rect.bottom() - 2.5);
             let out2_mid = Pos2::new(eq_rect.right() + 2.0, out2_rect.center().y);
             let out2_end = Pos2::new(out2_rect.left(), out2_rect.center().y);
             painter.add(Shape::line(
@@ -646,7 +662,10 @@ pub(crate) fn render_mix_stage(
     let painter = ui.painter_at(rect);
     paint_viz_frame(&painter, rect);
 
-    let inner = rect.shrink2(Vec2::new(26.0, 18.0));
+    let inner = Rect::from_min_max(
+        Pos2::new(rect.left() + 28.0, rect.top() + 24.0),
+        Pos2::new(rect.right() - 10.0, rect.bottom() - 18.0),
+    );
     let rnd_x = inner.left() + inner.width() * 0.04;
     let pan_left = inner.left() + inner.width() * 0.09;
     let pan_right = inner.right() - 4.0;
@@ -862,9 +881,11 @@ pub(crate) fn render_mix_stage(
         }
 
         let fill = if silenced {
-            color_with_alpha(COLOR_MUTED_SLATE, 0.55)
+            Color32::from_rgb(56, 63, 72)
+        } else if is_sel {
+            COLOR_PRIMARY_BLUE
         } else {
-            color_with_alpha(COLOR_PRIMARY_BLUE, if is_sel { 0.88 } else { 0.65 })
+            Color32::from_rgb(38, 86, 138)
         };
         let border = if is_sel {
             Stroke::new(2.0, Color32::WHITE)
@@ -923,7 +944,10 @@ pub(crate) fn render_global_eq_bode_plot(
     let painter = ui.painter_at(rect);
     paint_viz_frame(&painter, rect);
 
-    let inner = rect.shrink2(Vec2::new(10.0, 12.0));
+    let inner = Rect::from_min_max(
+        Pos2::new(rect.left() + 30.0, rect.top() + 16.0),
+        Pos2::new(rect.right() - 10.0, rect.bottom() - 16.0),
+    );
     const MIN_HZ: f32 = 20.0;
     const MAX_HZ: f32 = 20_000.0;
     const MIN_DB: f32 = -15.0;
@@ -1088,13 +1112,29 @@ pub(crate) fn render_global_eq_bode_plot(
             draw_col,
             Stroke::new(1.5, if resp.hovered() { Color32::WHITE } else { Color32::from_gray(30) }),
         );
-        painter.text(
-            Pos2::new(handle_pos.x, (handle_pos.y - 9.0).max(inner.top() + 8.0)),
-            egui::Align2::CENTER_BOTTOM,
-            format!("{lbl} {:+}dB", i32::from(gain_raw) - 64),
-            egui::FontId::monospace(8.5),
-            draw_col,
+        let lbl_text = format!("{lbl} {:+}dB", i32::from(gain_raw) - 64);
+        let galley = painter.layout_no_wrap(lbl_text, egui::FontId::monospace(8.5), draw_col);
+        let pad = Vec2::new(4.0, 1.5);
+        let place_below = gain_db < -1.5;
+        let lbl_x = handle_pos.x.clamp(
+            inner.left() + galley.size().x * 0.5 + pad.x,
+            inner.right() - galley.size().x * 0.5 - pad.x,
         );
+        let lbl_y = if place_below {
+            (handle_pos.y + 8.0 + galley.size().y * 0.5)
+                .min(inner.bottom() - galley.size().y * 0.5 - pad.y)
+        } else {
+            (handle_pos.y - 8.0 - galley.size().y * 0.5)
+                .max(inner.top() + galley.size().y * 0.5 + pad.y)
+        };
+        let pill_rect =
+            Rect::from_center_size(Pos2::new(lbl_x, lbl_y), galley.size() + pad * 2.0);
+        painter.rect_filled(
+            pill_rect,
+            CornerRadius::same(3),
+            Color32::from_rgba_unmultiplied(13, 16, 21, 220),
+        );
+        painter.galley(pill_rect.min + pad, galley, draw_col);
     }
 
     if state.double_module_mode {
@@ -1119,7 +1159,10 @@ pub(crate) fn render_efx_bode_plot(
     let painter = ui.painter_at(rect);
     paint_viz_frame(&painter, rect);
 
-    let inner = rect.shrink2(Vec2::new(10.0, 10.0));
+    let inner = Rect::from_min_max(
+        Pos2::new(rect.left() + 30.0, rect.top() + 16.0),
+        Pos2::new(rect.right() - 10.0, rect.bottom() - 16.0),
+    );
     const MIN_HZ: f32 = 20.0;
     const MAX_HZ: f32 = 20_000.0;
     const MIN_DB: f32 = -24.0;
@@ -1153,7 +1196,7 @@ pub(crate) fn render_efx_bode_plot(
 
     painter.add(Shape::line(pts, Stroke::new(2.0, COLOR_PRIMARY_BLUE)));
     painter.text(
-        Pos2::new(inner.right() - 2.0, inner.top()),
+        Pos2::new(rect.right() - 8.0, rect.top() + 3.0),
         egui::Align2::RIGHT_TOP,
         format!("{} Bode (20 Hz..20 kHz)", algo.name),
         egui::FontId::monospace(8.5),
@@ -1176,7 +1219,12 @@ pub(crate) fn render_delay_impulse_plot(
     let painter = ui.painter_at(rect);
     paint_viz_frame(&painter, rect);
 
-    let inner = rect.shrink2(Vec2::new(10.0, 14.0));
+    let inner = Rect::from_min_max(
+        Pos2::new(rect.left() + 8.0, rect.top() + 16.0),
+        Pos2::new(rect.right() - 8.0, rect.bottom() - 16.0),
+    );
+    let timeline_left = inner.left() + 14.0;
+    let timeline_w = (inner.right() - timeline_left).max(40.0);
     let center_y = inner.center().y;
     let half_h = (inner.height() * 0.44).max(10.0);
 
@@ -1187,6 +1235,7 @@ pub(crate) fn render_delay_impulse_plot(
     let max_ms = (max_tap_ms * 1.12).max(120.0);
 
     // BPM subdivision grid ticks (1/16, 1/8, 1/8D, 1/4, 1/2)
+    let mut last_bpm_lbl_x = f32::NEG_INFINITY;
     for (sub_ms, lbl) in [
         (subdivision_ms(host_bpm, NoteSubdivision::Sixteenth) as f32, NoteSubdivision::Sixteenth.short_label()),
         (subdivision_ms(host_bpm, NoteSubdivision::Eighth) as f32, NoteSubdivision::Eighth.short_label()),
@@ -1195,24 +1244,27 @@ pub(crate) fn render_delay_impulse_plot(
         (subdivision_ms(host_bpm, NoteSubdivision::Quarter) as f32 * 2.0, "1/2"),
     ] {
         if sub_ms > 1.0 && sub_ms <= max_ms {
-            let x = inner.left() + (sub_ms / max_ms) * inner.width();
+            let x = timeline_left + (sub_ms / max_ms) * timeline_w;
             painter.line_segment(
                 [Pos2::new(x, inner.top()), Pos2::new(x, inner.bottom())],
                 Stroke::new(0.8, color_with_alpha(COLOR_MUTED_SLATE, 0.25)),
             );
-            painter.text(
-                Pos2::new(x + 2.0, inner.top() + 1.0),
-                egui::Align2::LEFT_TOP,
-                lbl,
-                egui::FontId::monospace(8.0),
-                Color32::from_gray(150),
-            );
+            if x - last_bpm_lbl_x >= 30.0 && x < inner.right() - 22.0 {
+                last_bpm_lbl_x = x;
+                painter.text(
+                    Pos2::new(x, rect.top() + 3.0),
+                    egui::Align2::LEFT_TOP,
+                    lbl,
+                    egui::FontId::monospace(8.0),
+                    Color32::from_gray(150),
+                );
+            }
         }
     }
 
-    // Horizontal centerline & L/R legend
+    // Horizontal centerline & left-gutter L/R legend
     painter.line_segment(
-        [Pos2::new(inner.left(), center_y), Pos2::new(inner.right(), center_y)],
+        [Pos2::new(timeline_left, center_y), Pos2::new(inner.right(), center_y)],
         Stroke::new(1.0, color_with_alpha(COLOR_MUTED_SLATE, 0.42)),
     );
     painter.text(
@@ -1232,7 +1284,7 @@ pub(crate) fn render_delay_impulse_plot(
 
     let dim_alpha = if bypassed_mode2 { 0.35 } else { 1.0 };
     for tap in taps {
-        let x = inner.left() + (tap.time_ms / max_ms).clamp(0.0, 1.0) * inner.width();
+        let x = timeline_left + (tap.time_ms / max_ms).clamp(0.0, 1.0) * timeline_w;
         let stroke_w = if tap.is_feedback { 1.4 } else { 2.4 };
         let alpha = (if tap.is_feedback { 0.68 } else { 1.0 }) * dim_alpha;
 
@@ -1278,7 +1330,7 @@ pub(crate) fn render_delay_impulse_plot(
     }
 
     painter.text(
-        Pos2::new(inner.right() - 2.0, inner.bottom()),
+        Pos2::new(inner.right(), rect.bottom() - 3.0),
         egui::Align2::RIGHT_BOTTOM,
         format!("{title} • 0..{max_ms:.0} ms @ {host_bpm:.0} BPM"),
         egui::FontId::monospace(8.5),
@@ -1411,29 +1463,41 @@ pub(crate) fn render_bipolar_delta_bars(
         );
     }
 
-    // Bottom axis scale
+    // Bottom axis scale (collision-guarded for narrow viewports)
     let foot_y = rect.bottom() - 4.0;
-    painter.text(
-        Pos2::new(bar_left, foot_y),
-        egui::Align2::LEFT_BOTTOM,
-        left_caption,
-        egui::FontId::monospace(8.0),
-        COLOR_SECONDARY_AMBER,
-    );
+    let bar_span = bar_right - bar_left;
+    let (left_lbl, center_lbl, right_lbl) = if bar_span < 150.0 {
+        ("", "0", "")
+    } else if bar_span < 220.0 {
+        ("-64", "0 (ROM)", "+63")
+    } else {
+        (left_caption, "0 [ROM Default]", right_caption)
+    };
+    if !left_lbl.is_empty() {
+        painter.text(
+            Pos2::new(bar_left, foot_y),
+            egui::Align2::LEFT_BOTTOM,
+            left_lbl,
+            egui::FontId::monospace(8.0),
+            COLOR_SECONDARY_AMBER,
+        );
+    }
     painter.text(
         Pos2::new(bar_mid, foot_y),
         egui::Align2::CENTER_BOTTOM,
-        "0 [ROM Default]",
+        center_lbl,
         egui::FontId::monospace(8.0),
         COLOR_MUTED_SLATE,
     );
-    painter.text(
-        Pos2::new(bar_right, foot_y),
-        egui::Align2::RIGHT_BOTTOM,
-        right_caption,
-        egui::FontId::monospace(8.0),
-        COLOR_PRIMARY_BLUE,
-    );
+    if !right_lbl.is_empty() {
+        painter.text(
+            Pos2::new(bar_right, foot_y),
+            egui::Align2::RIGHT_BOTTOM,
+            right_lbl,
+            egui::FontId::monospace(8.0),
+            COLOR_PRIMARY_BLUE,
+        );
+    }
 }
 
 fn paint_bypass_overlay(painter: &egui::Painter, rect: Rect, text: &str) {

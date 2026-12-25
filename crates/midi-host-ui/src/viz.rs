@@ -169,7 +169,7 @@ pub fn paint_viz_frame(painter: &egui::Painter, rect: Rect) {
     );
 }
 
-/// Draws a logarithmic frequency × dB Bode grid inside `plot_rect` with subtle labels.
+/// Draws a logarithmic frequency × dB Bode grid inside `plot_rect` with left/bottom gutter labels.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_log_freq_db_grid(
     painter: &egui::Painter,
@@ -182,6 +182,9 @@ pub fn draw_log_freq_db_grid(
     db_ticks: &[f32],
 ) {
     let span_db = (max_db - min_db).max(1e-3);
+    let mut placed_db_y: Vec<f32> = Vec::with_capacity(db_ticks.len());
+
+    // Draw all horizontal grid lines first and prioritize placing the 0 dB label.
     for &db in db_ticks {
         let yn = ((db - min_db) / span_db).clamp(0.0, 1.0);
         let y = plot_rect.bottom() - yn * plot_rect.height();
@@ -195,15 +198,35 @@ pub fn draw_log_freq_db_grid(
             [Pos2::new(plot_rect.left(), y), Pos2::new(plot_rect.right(), y)],
             stroke,
         );
-        if is_zero || (db - max_db).abs() > 1.5 && (db - min_db).abs() > 1.5 {
+        if is_zero {
+            placed_db_y.push(y);
             painter.text(
-                Pos2::new(plot_rect.left() + 3.0, y - 2.0),
-                egui::Align2::LEFT_BOTTOM,
-                format!("{db:+.0}"),
+                Pos2::new(plot_rect.left() - 4.0, y),
+                egui::Align2::RIGHT_CENTER,
+                "0",
                 egui::FontId::monospace(8.5),
-                Color32::from_gray(140),
+                Color32::from_gray(155),
             );
         }
+    }
+
+    for &db in db_ticks {
+        if db.abs() < 0.05 {
+            continue;
+        }
+        let yn = ((db - min_db) / span_db).clamp(0.0, 1.0);
+        let y = plot_rect.bottom() - yn * plot_rect.height();
+        if placed_db_y.iter().any(|&py| (py - y).abs() < 13.0) {
+            continue;
+        }
+        placed_db_y.push(y);
+        painter.text(
+            Pos2::new(plot_rect.left() - 4.0, y),
+            egui::Align2::RIGHT_CENTER,
+            format!("{db:+.0}"),
+            egui::FontId::monospace(8.5),
+            Color32::from_gray(145),
+        );
     }
 
     let mut last_lbl_x = f32::NEG_INFINITY;
@@ -217,19 +240,27 @@ pub fn draw_log_freq_db_grid(
             [Pos2::new(x, plot_rect.top()), Pos2::new(x, plot_rect.bottom())],
             Stroke::new(0.7, color_with_alpha(COLOR_MUTED_SLATE, 0.18)),
         );
-        if x - last_lbl_x >= 36.0 && x < plot_rect.right() - 18.0 {
+        if x - last_lbl_x >= 36.0 && (x <= plot_rect.right() - 18.0 || x >= plot_rect.right() - 2.0)
+        {
             last_lbl_x = x;
             let lbl = if hz >= 1000.0 {
                 format!("{}k", (hz / 1000.0).round() as i32)
             } else {
                 format!("{}", hz.round() as i32)
             };
+            let align = if x <= plot_rect.left() + 10.0 {
+                egui::Align2::LEFT_TOP
+            } else if x >= plot_rect.right() - 10.0 {
+                egui::Align2::RIGHT_TOP
+            } else {
+                egui::Align2::CENTER_TOP
+            };
             painter.text(
-                Pos2::new(x + 2.0, plot_rect.bottom() - 2.0),
-                egui::Align2::LEFT_BOTTOM,
+                Pos2::new(x, plot_rect.bottom() + 2.0),
+                align,
                 lbl,
                 egui::FontId::monospace(8.5),
-                Color32::from_gray(140),
+                Color32::from_gray(145),
             );
         }
     }
