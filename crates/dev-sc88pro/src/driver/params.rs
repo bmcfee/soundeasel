@@ -552,8 +552,7 @@ impl Sc88Pro {
             PartEfxEnabled(p) => state.parts[usize::from(p)].efx_enabled = clamped != 0,
             DrumNote { map, note, field } => {
                 state.drum_maps[usize::from(map)]
-                    .entry(note)
-                    .or_default()
+                    .get_mut_or_default(note)
                     .set(field, clamped);
             }
 

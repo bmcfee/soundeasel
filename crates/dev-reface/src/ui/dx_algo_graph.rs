@@ -799,10 +799,12 @@ fn draw_algo_thumbnail(
     if algo.carriers.len() > 1 {
         let mut xs: Vec<f32> = algo.carriers.iter().map(|&c| op_pos(c).x).collect();
         xs.sort_by(|a, b| a.total_cmp(b));
-        painter.line_segment(
-            [Pos2::new(xs[0], bus_y), Pos2::new(*xs.last().unwrap(), bus_y)],
-            Stroke::new(0.9, color_with_alpha(COLOR_CARRIER, 0.85)),
-        );
+        if let (Some(&first_x), Some(&last_x)) = (xs.first(), xs.last()) {
+            painter.line_segment(
+                [Pos2::new(first_x, bus_y), Pos2::new(last_x, bus_y)],
+                Stroke::new(0.9, color_with_alpha(COLOR_CARRIER, 0.85)),
+            );
+        }
     }
     for &c in &algo.carriers {
         let p = op_pos(c);

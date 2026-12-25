@@ -1,7 +1,5 @@
 //! Hardware state diffing, scoped synchronization, and state sanitization for [`Sc88Pro`].
 
-use std::collections::BTreeSet;
-
 use midi_host_core::{OutboundQueue, SyncScope, SynthDevice};
 
 use crate::data::catalog;
@@ -330,11 +328,7 @@ pub(super) fn sanitize_state_impl(state: &mut Sc88ProState) {
     state.selected_drum_map = state.selected_drum_map.min(1);
     state.selected_drum_note &= 0x7F;
     for dm in &mut state.drum_maps {
-        dm.retain(|&note, _| note < 128);
-        for params in dm.values_mut() {
-            params.sanitize();
-        }
-        dm.retain(|_, params| !params.is_empty());
+        dm.sanitize();
     }
 }
 
@@ -443,7 +437,7 @@ pub(super) fn diff_states_impl(
         });
 
         if kit_reinitialized {
-            for (&note, params) in &to.drum_maps[map_idx] {
+            for (note, params) in to.drum_maps[map_idx].iter() {
                 for &field in &DrumNoteField::ALL {
                     if let Some(val) = params.get(field) {
                         emit_dt1_always(
@@ -457,12 +451,12 @@ pub(super) fn diff_states_impl(
                 }
             }
         } else {
-            let mut notes = BTreeSet::new();
-            notes.extend(from.drum_maps[map_idx].keys().copied());
-            notes.extend(to.drum_maps[map_idx].keys().copied());
-            for note in notes {
+            for note in 0u8..=127u8 {
                 let from_p = from.drum_maps[map_idx].get(&note);
                 let to_p = to.drum_maps[map_idx].get(&note);
+                if from_p.is_none() && to_p.is_none() {
+                    continue;
+                }
                 for &field in &DrumNoteField::ALL {
                     let fv = from_p.and_then(|d| d.get(field));
                     let tv = to_p.and_then(|d| d.get(field));
@@ -509,7 +503,7 @@ pub(super) fn sync_scope_impl(
                 .effective_rhythm_mode()
                 .drum_map_index()
             {
-                for (&note, params) in &state.drum_maps[usize::from(map)] {
+                for (note, params) in state.drum_maps[usize::from(map)].iter() {
                     for &field in &DrumNoteField::ALL {
                         if let Some(val) = params.get(field) {
                             emit_dt1_always(

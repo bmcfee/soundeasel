@@ -234,6 +234,7 @@ pub struct MidiLearnEngine<P: Clone + Eq + Hash> {
     armed_param: Option<P>,
     explicit_takeover: HashMap<MidiBindingKey, TakeoverState>,
     bank_takeover: [TakeoverState; 8],
+    rt_fixed_capacity: bool,
 }
 
 impl<P: Clone + Eq + Hash> Default for MidiLearnEngine<P> {
@@ -250,7 +251,14 @@ impl<P: Clone + Eq + Hash> MidiLearnEngine<P> {
             armed_param: None,
             explicit_takeover: HashMap::new(),
             bank_takeover: [TakeoverState::default(); 8],
+            rt_fixed_capacity: false,
         }
+    }
+
+    /// Enables fixed-capacity non-allocating mode for RT audio callbacks after preallocating.
+    pub fn enable_rt_fixed_capacity(&mut self, capacity: usize) {
+        self.preallocate(capacity);
+        self.rt_fixed_capacity = true;
     }
 
     /// Pre-allocates binding and takeover storage so real-time audio callbacks
@@ -551,6 +559,19 @@ impl<P: Clone + Eq + Hash> MidiLearnEngine<P> {
         // 1. Armed MIDI Learn captures the next incoming CC.
         if let Some(target_param) = self.armed_param.take() {
             let key = MidiBindingKey::channel_cc(channel, cc);
+            let replaces_existing = self
+                .table
+                .bindings
+                .iter()
+                .any(|e| e.key == key || e.param == target_param);
+            if self.rt_fixed_capacity && !replaces_existing {
+                let has_vec_room = self.table.bindings.len() < self.table.bindings.capacity();
+                let has_map_room = self.explicit_takeover.contains_key(&key)
+                    || self.explicit_takeover.len() < self.explicit_takeover.capacity();
+                if !has_vec_room || !has_map_room {
+                    return MidiAction::Consumed;
+                }
+            }
             if let Some(old_key) = self.table.find_by_param(&target_param) {
                 if old_key != key {
                     self.explicit_takeover.remove(&old_key);
@@ -558,13 +579,22 @@ impl<P: Clone + Eq + Hash> MidiLearnEngine<P> {
             }
             self.table.bind(key, target_param);
             // Start unlatched with current knob position recorded so learning never jumps.
-            self.explicit_takeover.insert(
-                key,
-                TakeoverState {
+            if let Some(ts) = self.explicit_takeover.get_mut(&key) {
+                *ts = TakeoverState {
                     latched: false,
                     last_cc_value: Some(cc_val),
-                },
-            );
+                };
+            } else if !self.rt_fixed_capacity
+                || self.explicit_takeover.len() < self.explicit_takeover.capacity()
+            {
+                self.explicit_takeover.insert(
+                    key,
+                    TakeoverState {
+                        latched: false,
+                        last_cc_value: Some(cc_val),
+                    },
+                );
+            }
             return MidiAction::Consumed;
         }
 
@@ -572,9 +602,22 @@ impl<P: Clone + Eq + Hash> MidiLearnEngine<P> {
         if let Some((key, param)) = self.table.find_by_cc(channel, cc) {
             let param = param.clone();
             let current_norm = device.get_param_norm(state, &param).unwrap_or(0.0);
-            let ts = self.explicit_takeover.entry(key).or_default();
-            if ts.evaluate(cc_val, current_norm) {
-                device.set_param_norm(state, &param, f32::from(cc_val) / 127.0, out);
+            if let Some(ts) = self.explicit_takeover.get_mut(&key) {
+                if ts.evaluate(cc_val, current_norm) {
+                    device.set_param_norm(state, &param, f32::from(cc_val) / 127.0, out);
+                }
+            } else if !self.rt_fixed_capacity
+                || self.explicit_takeover.len() < self.explicit_takeover.capacity()
+            {
+                let ts = self.explicit_takeover.entry(key).or_default();
+                if ts.evaluate(cc_val, current_norm) {
+                    device.set_param_norm(state, &param, f32::from(cc_val) / 127.0, out);
+                }
+            } else {
+                let mut fallback = TakeoverState::default();
+                if fallback.evaluate(cc_val, current_norm) {
+                    device.set_param_norm(state, &param, f32::from(cc_val) / 127.0, out);
+                }
             }
             return MidiAction::Consumed;
         }
@@ -890,5 +933,37 @@ mod tests {
         assert_eq!(out.sysex_len(), 1);
         let pkt = out.pop_ready().unwrap();
         assert_eq!(pkt.as_slice()[8], 127);
+    }
+
+    #[test]
+    fn rt_fixed_capacity_does_not_reallocate_bindings_or_takeover_map() {
+        let mut engine = MidiLearnEngine::<TestParam>::default();
+        engine.enable_rt_fixed_capacity(4);
+        let bindings_cap = engine.table.bindings.capacity();
+        let map_cap = engine.explicit_takeover.capacity();
+        assert!(bindings_cap >= 4);
+        assert!(map_cap >= 4);
+
+        let mut state = TestState::default();
+        let mut out = OutboundQueue::with_fixed_capacity(30, 16, 16);
+
+        // Learn up to bindings_cap entries, then try learning one more -> must not grow Vec
+        for i in 0..bindings_cap {
+            let param = match i % 3 {
+                0 => TestParam::Cutoff,
+                1 => TestParam::Reso,
+                _ => TestParam::EfxP1,
+            };
+            engine.arm_learn(param);
+            engine.handle_incoming_midi(&TestSynth, &mut state, 0, &[0xB0, (10 + i) as u8, 64], &mut out);
+        }
+        assert_eq!(engine.table.bindings.capacity(), bindings_cap);
+        assert_eq!(engine.explicit_takeover.capacity(), map_cap);
+
+        // Further explicit learning past capacity must not grow Vec capacity
+        engine.arm_learn(TestParam::Cutoff);
+        engine.handle_incoming_midi(&TestSynth, &mut state, 0, &[0xB1, 99, 64], &mut out);
+        assert_eq!(engine.table.bindings.capacity(), bindings_cap);
+        assert_eq!(engine.explicit_takeover.capacity(), map_cap);
     }
 }

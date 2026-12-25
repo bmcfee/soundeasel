@@ -1,6 +1,7 @@
 //! Part Synth & Modulation Matrix tab for [`Sc88ProUi`].
 
 use egui::Color32;
+use midi_host_ui::viz::segmented_toggle;
 use midi_host_ui::HostUiContext;
 
 use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId};
@@ -20,7 +21,7 @@ impl Sc88ProUi {
         let p = &state.parts[usize::from(part_idx)];
         let viewport_w = (ui.available_width() - 14.0).max(260.0);
 
-        egui::ScrollArea::both()
+        let scroll_out = egui::ScrollArea::both()
             .id_salt("part_synth_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -45,16 +46,20 @@ impl Sc88ProUi {
                         ctx.unlatch_context_bank();
                     });
                     ui.separator();
-                    let cur_rm = p.effective_rhythm_mode();
-                    for mode in RhythmMode::ALL {
-                        if ui.selectable_label(cur_rm == mode, mode.label()).clicked()
-                            && cur_rm != mode
-                        {
-                            ctx.push_cmd(Sc88ProCmd::SetPartRhythmMode {
-                                part: part_idx,
-                                mode,
-                            });
-                        }
+                    let mut cur_rm = p.effective_rhythm_mode();
+                    if segmented_toggle(
+                        ui,
+                        &mut cur_rm,
+                        &[
+                            (RhythmMode::Normal, RhythmMode::Normal.label()),
+                            (RhythmMode::DrumMap1, RhythmMode::DrumMap1.label()),
+                            (RhythmMode::DrumMap2, RhythmMode::DrumMap2.label()),
+                        ],
+                    ) {
+                        ctx.push_cmd(Sc88ProCmd::SetPartRhythmMode {
+                            part: part_idx,
+                            mode: cur_rm,
+                        });
                     }
                     ui.separator();
                     if ui
@@ -136,11 +141,11 @@ impl Sc88ProUi {
                         viewport_w,
                         ctx,
                     );
-                    return;
+                    return ui.min_rect().width();
                 }
                 if self.part_synth_subtab == PartSynthSubTab::ScaleTuning {
                     self.render_scale_tuning_panel(ui, device, &state, part_idx, viewport_w, ctx);
-                    return;
+                    return ui.min_rect().width();
                 }
 
                 let render_left_col =
@@ -497,6 +502,12 @@ impl Sc88ProUi {
                     ui.add_space(6.0);
                     render_right_col(ui, viewport_w, ctx);
                 }
+                ui.min_rect().width()
             });
+        #[cfg(test)]
+        {
+            self.last_content_width = self.last_content_width.max(scroll_out.inner);
+        }
+        let _ = scroll_out;
     }
 }

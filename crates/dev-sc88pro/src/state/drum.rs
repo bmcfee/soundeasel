@@ -1,6 +1,9 @@
 //! Multi-kit Rhythm Mode and sparse per-note GS Drum Setup state (`41 m1..m9 rr`).
 
-use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::data::catalog;
 
@@ -246,5 +249,124 @@ impl DrumNoteParams {
                 self.set(field, v);
             }
         }
+    }
+}
+
+/// Fixed-size, zero-allocation per-map storage for GS Drum Setup note overrides (`0..=127`).
+///
+/// Serializes sparsely as a `{ "36": { ... } }` map identical to `BTreeMap<u8, DrumNoteParams>`
+/// for strict backward compatibility with `state_v1..s4.json`, while guaranteeing zero heap
+/// allocations on real-time audio parameter updates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DrumMap {
+    notes: [DrumNoteParams; 128],
+}
+
+impl Default for DrumMap {
+    fn default() -> Self {
+        Self {
+            notes: std::array::from_fn(|_| DrumNoteParams::default()),
+        }
+    }
+}
+
+impl DrumMap {
+    /// Creates an empty drum override map with zero overrides.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Reads sparse overrides for `note`, returning `None` if unmodified or out of range.
+    #[inline]
+    pub fn get(&self, note: &u8) -> Option<&DrumNoteParams> {
+        let idx = usize::from(*note);
+        self.notes.get(idx).filter(|p| !p.is_empty())
+    }
+
+    /// Returns a mutable reference to `note`'s slot (`note & 0x7F`) with zero heap allocation.
+    #[inline]
+    pub fn get_mut_or_default(&mut self, note: u8) -> &mut DrumNoteParams {
+        &mut self.notes[usize::from(note & 0x7F)]
+    }
+
+    /// Returns `true` if `note` has at least one overridden Drum Setup parameter.
+    #[inline]
+    pub fn contains_key(&self, note: &u8) -> bool {
+        self.get(note).is_some()
+    }
+
+    /// Clears overrides for `note`, returning the previous overrides if non-empty.
+    pub fn remove(&mut self, note: &u8) -> Option<DrumNoteParams> {
+        let idx = usize::from(*note);
+        if idx >= 128 {
+            return None;
+        }
+        let prev = std::mem::take(&mut self.notes[idx]);
+        if prev.is_empty() {
+            None
+        } else {
+            Some(prev)
+        }
+    }
+
+    /// Clears all per-note overrides in this map.
+    pub fn clear(&mut self) {
+        for slot in &mut self.notes {
+            *slot = DrumNoteParams::default();
+        }
+    }
+
+    /// Returns `true` if no notes in this map have overrides.
+    pub fn is_empty(&self) -> bool {
+        self.notes.iter().all(DrumNoteParams::is_empty)
+    }
+
+    /// Number of drum notes with at least one overridden parameter.
+    pub fn len(&self) -> usize {
+        self.notes.iter().filter(|p| !p.is_empty()).count()
+    }
+
+    /// Iterates over all overridden `(note, params)` pairs in ascending MIDI note order.
+    pub fn iter(&self) -> impl Iterator<Item = (u8, &DrumNoteParams)> {
+        self.notes
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !p.is_empty())
+            .map(|(idx, p)| (idx as u8, p))
+    }
+
+    /// Sanitizes every note's overrides to valid 7-bit hardware bounds.
+    pub fn sanitize(&mut self) {
+        for params in &mut self.notes {
+            if !params.is_empty() {
+                params.sanitize();
+            }
+        }
+    }
+}
+
+impl Serialize for DrumMap {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.len()))?;
+        for (note, params) in self.iter() {
+            map.serialize_entry(&note, params)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for DrumMap {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let sparse = BTreeMap::<u8, DrumNoteParams>::deserialize(deserializer)?;
+        let mut out = Self::default();
+        for (note, mut params) in sparse {
+            if note < 128 {
+                params.sanitize();
+                if !params.is_empty() {
+                    out.notes[usize::from(note)] = params;
+                }
+            }
+        }
+        Ok(out)
     }
 }

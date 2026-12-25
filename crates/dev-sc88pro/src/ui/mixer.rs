@@ -1,6 +1,7 @@
 //! 16-part Mixer tab for [`Sc88ProUi`].
 
 use egui::{Color32, RichText, Vec2};
+use midi_host_ui::viz::segmented_toggle;
 use midi_host_ui::HostUiContext;
 
 use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId};
@@ -35,19 +36,28 @@ impl Sc88ProUi {
                     }
                     if self.show_mix_stage {
                         ui.label(RichText::new("Y-Axis:").size(11.0).weak());
-                        for axis in [
-                            viz_ui::MixStageYAxis::Reverb,
-                            viz_ui::MixStageYAxis::Chorus,
-                            viz_ui::MixStageYAxis::Delay,
-                            viz_ui::MixStageYAxis::MaxWet,
-                        ] {
-                            if ui
-                                .selectable_label(self.mix_stage_y == axis, axis.label())
-                                .clicked()
-                            {
-                                self.mix_stage_y = axis;
-                            }
-                        }
+                        let _ = segmented_toggle(
+                            ui,
+                            &mut self.mix_stage_y,
+                            &[
+                                (
+                                    viz_ui::MixStageYAxis::Reverb,
+                                    viz_ui::MixStageYAxis::Reverb.label(),
+                                ),
+                                (
+                                    viz_ui::MixStageYAxis::Chorus,
+                                    viz_ui::MixStageYAxis::Chorus.label(),
+                                ),
+                                (
+                                    viz_ui::MixStageYAxis::Delay,
+                                    viz_ui::MixStageYAxis::Delay.label(),
+                                ),
+                                (
+                                    viz_ui::MixStageYAxis::MaxWet,
+                                    viz_ui::MixStageYAxis::MaxWet.label(),
+                                ),
+                            ],
+                        );
                     }
                 });
 
@@ -64,10 +74,14 @@ impl Sc88ProUi {
                     ui.add_space(6.0);
                 }
 
-                egui::Grid::new("sc88pro_mixer_grid")
-                    .striped(true)
-                    .spacing([8.0, 4.0])
-                    .show(ui, |ui| {
+                let grid_resp = ui
+                    .scope(|ui| {
+                        ui.spacing_mut().interact_size.x = 30.0;
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        egui::Grid::new("sc88pro_mixer_grid")
+                            .striped(true)
+                            .spacing([4.0, 3.0])
+                            .show(ui, |ui| {
                         for h in [
                             "Part", "Ch", "Mode", "Tone / Drum Set", "Level", "Pan", "Rnd", "Rev",
                             "Cho", "Dly", "EQ", "Out", "EFX", "M", "S",
@@ -110,7 +124,7 @@ impl Sc88ProUi {
                                 if ui
                                     .add(
                                         egui::Button::new(part_btn)
-                                            .min_size(Vec2::new(40.0, 22.0))
+                                            .min_size(Vec2::new(36.0, 22.0))
                                             .selected(is_selected),
                                     )
                                     .on_hover_text("Select active part")
@@ -129,7 +143,7 @@ impl Sc88ProUi {
                             };
                             egui::ComboBox::from_id_salt(("mixer_ch", part_idx))
                                 .selected_text(ch_text)
-                                .width(48.0)
+                                .width(38.0)
                                 .show_ui(ui, |ui| {
                                     for ch in 0u8..=16u8 {
                                         let lbl = if ch < 16 {
@@ -157,7 +171,7 @@ impl Sc88ProUi {
                                 &mut rm_val,
                                 &[(0, "Normal"), (1, "Drum 1"), (2, "Drum 2")],
                                 if part_idx == 9 { 1 } else { 0 },
-                                68.0,
+                                56.0,
                             ) {
                                 ctx.push_cmd(Sc88ProCmd::SetPartRhythmMode {
                                     part: part_idx,
@@ -171,10 +185,11 @@ impl Sc88ProUi {
                                 voice_text = voice_text.weak();
                             }
                             if ui
-                                .add(
+                                .add_sized(
+                                    Vec2::new(124.0, 22.0),
                                     egui::Button::new(voice_text)
-                                        .min_size(Vec2::new(170.0, 22.0))
-                                        .selected(is_selected),
+                                        .selected(is_selected)
+                                        .truncate(),
                                 )
                                 .on_hover_text("Click to browse tones/drums for this part")
                                 .clicked()
@@ -189,7 +204,7 @@ impl Sc88ProUi {
 
                             let mut level = p.level;
                             ui.scope(|ui| {
-                                ui.spacing_mut().slider_width = 96.0;
+                                ui.spacing_mut().slider_width = 56.0;
                                 if ctx.learnable_slider::<fn(u8) -> String>(
                                     ui,
                                     device,
@@ -208,7 +223,7 @@ impl Sc88ProUi {
 
                             let mut pan = p.pan.clamp(1, 127);
                             ui.scope(|ui| {
-                                ui.spacing_mut().slider_width = 82.0;
+                                ui.spacing_mut().slider_width = 50.0;
                                 if ctx.learnable_slider(
                                     ui,
                                     device,
@@ -312,7 +327,7 @@ impl Sc88ProUi {
                                 &mut out_assign,
                                 &[(0, "1"), (1, "2"), (2, "2L"), (3, "2R")],
                                 0,
-                                46.0,
+                                36.0,
                             ) {
                                 ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                     id: Sc88ProParamId::PartOutputAssign(part_idx),
@@ -342,7 +357,7 @@ impl Sc88ProUi {
                                     Color32::from_gray(190)
                                 }),
                             )
-                            .min_size(Vec2::new(24.0, 22.0))
+                            .min_size(Vec2::new(22.0, 22.0))
                             .fill(if p.muted {
                                 Color32::from_rgb(170, 50, 45)
                             } else {
@@ -362,7 +377,7 @@ impl Sc88ProUi {
                                     Color32::from_gray(190)
                                 }),
                             )
-                            .min_size(Vec2::new(24.0, 22.0))
+                            .min_size(Vec2::new(22.0, 22.0))
                             .fill(if p.soloed {
                                 Color32::from_rgb(235, 185, 55)
                             } else {
@@ -377,7 +392,15 @@ impl Sc88ProUi {
 
                             ui.end_row();
                         }
+                    })
                     });
+                #[cfg(test)]
+                {
+                    self.last_content_width = self
+                        .last_content_width
+                        .max(grid_resp.inner.response.rect.width());
+                }
+                let _ = grid_resp;
             });
     }
 }

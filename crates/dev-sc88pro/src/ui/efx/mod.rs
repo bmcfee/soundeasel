@@ -208,7 +208,7 @@ impl Sc88ProUi {
 
         let viewport_w = (ui.available_width() - 14.0).max(260.0);
 
-        egui::ScrollArea::both()
+        let scroll_out = egui::ScrollArea::both()
             .id_salt("efx_hardware_scroll")
             .min_scrolled_height(48.0)
             .auto_shrink([false, false])
@@ -351,7 +351,13 @@ impl Sc88ProUi {
 
                 ui.add_space(8.0);
                 render_efx_bottom_strip(ui, device, &state, viewport_w, ctx);
+                ui.min_rect().width()
             });
+        #[cfg(test)]
+        {
+            self.last_content_width = self.last_content_width.max(scroll_out.inner);
+        }
+        let _ = scroll_out;
     }
 }
 

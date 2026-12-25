@@ -21,7 +21,7 @@ impl Sc88ProUi {
         let state = ctx.device_state().clone();
         let viewport_w = (ui.available_width() - 16.0).max(240.0);
 
-        egui::ScrollArea::both()
+        let scroll_out = egui::ScrollArea::both()
             .id_salt("global_rev_cho_scroll")
             .min_scrolled_height(48.0)
             .auto_shrink([false, false])
@@ -443,7 +443,13 @@ impl Sc88ProUi {
                         });
                     },
                 );
+                ui.min_rect().width()
             });
+        #[cfg(test)]
+        {
+            self.last_content_width = self.last_content_width.max(scroll_out.inner);
+        }
+        let _ = scroll_out;
     }
 
     pub(super) fn render_global_delay_eq_tab(
@@ -456,7 +462,7 @@ impl Sc88ProUi {
         let host_bpm = ctx.host_bpm;
         let viewport_w = (ui.available_width() - 16.0).max(240.0);
 
-        egui::ScrollArea::both()
+        let scroll_out = egui::ScrollArea::both()
             .id_salt("global_delay_eq_scroll")
             .min_scrolled_height(48.0)
             .auto_shrink([false, false])
@@ -874,6 +880,12 @@ impl Sc88ProUi {
                         });
                     },
                 );
+                ui.min_rect().width()
             });
+        #[cfg(test)]
+        {
+            self.last_content_width = self.last_content_width.max(scroll_out.inner);
+        }
+        let _ = scroll_out;
     }
 }

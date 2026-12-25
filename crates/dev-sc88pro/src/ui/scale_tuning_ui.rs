@@ -6,7 +6,9 @@ use std::path::Path;
 
 use egui::{Color32, CornerRadius, CursorIcon, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use midi_host_core::BindingBadge;
-use midi_host_ui::viz::{color_with_alpha, COLOR_PRIMARY_BLUE, COLOR_SECONDARY_AMBER};
+use midi_host_ui::viz::{
+    color_with_alpha, paint_bipolar_bar, COLOR_PRIMARY_BLUE, COLOR_SECONDARY_AMBER,
+};
 use midi_host_ui::{default_patches_dir, HostUiContext};
 
 use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId};
@@ -251,33 +253,21 @@ impl Sc88ProUi {
                     }
 
                     let col_painter = ui.painter_at(col_rect.expand(3.0));
-                    col_painter.rect_filled(col_rect, CornerRadius::same(2), Color32::from_rgb(24, 28, 35));
-
-                    if cents != 0 {
-                        let half_h = plot_h * 0.5;
-                        let (bar_top, bar_bot, accent) = if cents > 0 {
-                            let h = (f32::from(cents) / 63.0) * half_h;
-                            ((mid_y - h).max(plot_top), mid_y, COLOR_PRIMARY_BLUE)
-                        } else {
-                            let h = (f32::from(-cents) / 64.0) * half_h;
-                            (mid_y, (mid_y + h).min(plot_bot), COLOR_SECONDARY_AMBER)
-                        };
-                        let bar_rect = Rect::from_min_max(
-                            Pos2::new(col_rect.left() + 2.0, bar_top),
-                            Pos2::new(col_rect.right() - 2.0, bar_bot),
-                        );
-                        col_painter.rect_filled(
-                            bar_rect,
-                            CornerRadius::same(2),
-                            color_with_alpha(accent, 0.72),
-                        );
-                        col_painter.rect_stroke(
-                            bar_rect,
-                            CornerRadius::same(2),
-                            Stroke::new(1.0, accent),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
+                    let signed_norm = if cents >= 0 {
+                        f32::from(cents) / 63.0
+                    } else {
+                        f32::from(cents) / 64.0
+                    };
+                    paint_bipolar_bar(
+                        &col_painter,
+                        col_rect,
+                        signed_norm,
+                        true,
+                        COLOR_PRIMARY_BLUE,
+                        COLOR_SECONDARY_AMBER,
+                        0.72,
+                        true,
+                    );
 
                     let badge = ctx.binding_badge_for(device, &param_id);
                     let hw_glow = ctx.is_recently_hw_touched(&param_id);

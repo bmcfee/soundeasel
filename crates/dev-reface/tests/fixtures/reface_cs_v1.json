@@ -1,0 +1,92 @@
+{
+  "device_state": {
+    "device_id": 2,
+    "midi_channel": 1,
+    "omni_hw_rx": true,
+    "patch_name": "Warm Poly Pad",
+    "tg_bytes": [118, 0, 2, 42, 71, 24, 1, 88, 36, 94, 48, 32, 18, 76, 108, 62, 2, 54, 40, 0, 0, 0]
+  },
+  "sysex_cooldown_ms": 20,
+  "midi_learn": {
+    "bindings": [
+      { "key": { "channel": 1, "cc": 74 }, "param": "Cutoff" },
+      { "key": { "channel": 1, "cc": 71 }, "param": "Resonance" }
+    ],
+    "context_bank_enabled": true,
+    "context_bank_ccs": [21, 22, 23, 24, 25, 26, 27, 28],
+    "context_bank_channel": null
+  },
+  "auto_sync_on_load": true,
+  "scenes": [
+    {
+      "name": "Warm Pad A",
+      "state": {
+        "device_id": 2,
+        "midi_channel": 1,
+        "omni_hw_rx": true,
+        "patch_name": "Warm Poly Pad",
+        "tg_bytes": [118, 0, 2, 42, 71, 24, 1, 88, 36, 94, 48, 32, 18, 76, 108, 62, 2, 54, 40, 0, 0, 0]
+      }
+    },
+    null, null, null, null, null, null, null,
+    null, null, null, null, null, null, null, null
+  ],
+  "active_scene": 0,
+  "hardware_sync_enabled": true,
+  "modulators": [
+    {
+      "enabled": true,
+      "channel": 1,
+      "cc": 74,
+      "mode": { "Lfo": "Triangle" },
+      "sync_rate": { "Synced": "Bar2" },
+      "depth": 0.6,
+      "offset": 0.5,
+      "phase_offset": 0.0,
+      "retrigger_on_note": false,
+      "max_tx_hz": 30.0
+    },
+    {
+      "enabled": false,
+      "channel": 1,
+      "cc": 71,
+      "mode": { "Lfo": "Sine" },
+      "sync_rate": { "FreeHz": 0.8 },
+      "depth": 0.4,
+      "offset": 0.5,
+      "phase_offset": 0.25,
+      "retrigger_on_note": false,
+      "max_tx_hz": 35.0
+    },
+    {
+      "enabled": false,
+      "channel": 1,
+      "cc": 77,
+      "mode": { "Lfo": "SawUp" },
+      "sync_rate": { "Synced": "Quarter" },
+      "depth": 0.5,
+      "offset": 0.5,
+      "phase_offset": 0.0,
+      "retrigger_on_note": false,
+      "max_tx_hz": 35.0
+    },
+    {
+      "enabled": false,
+      "channel": 1,
+      "cc": 18,
+      "mode": {
+        "StepSeq": {
+          "steps": [96, 80, 64, 48, 32, 48, 64, 80, 96, 112, 96, 80, 64, 48, 64, 80],
+          "length": 8,
+          "slew": 0.15
+        }
+      },
+      "sync_rate": { "Synced": "Eighth" },
+      "depth": 0.75,
+      "offset": 0.5,
+      "phase_offset": 0.0,
+      "retrigger_on_note": true,
+      "max_tx_hz": 35.0
+    }
+  ]
+}

@@ -203,9 +203,9 @@ impl Sc88ProUi {
             .min_scrolled_height(0.0)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                egui::Grid::new(("drum_editor_grid", active_map))
+                let grid_resp = egui::Grid::new(("drum_editor_grid", active_map))
                     .striped(true)
-                    .spacing([6.0, 3.0])
+                    .spacing([5.0, 3.0])
                     .show(ui, |ui| {
                         for h in [
                             "Note", "", "Instrument", "On", "Gate", "Pitch", "Level", "Pan", "Rnd",
@@ -254,7 +254,7 @@ impl Sc88ProUi {
                             if ui
                                 .add(
                                     egui::Button::new(note_text)
-                                        .min_size(Vec2::new(66.0, 21.0))
+                                        .min_size(Vec2::new(60.0, 21.0))
                                         .selected(is_sel),
                                 )
                                 .on_hover_text("Focus this drum note for the 8-knob Context Bank")
@@ -298,7 +298,8 @@ impl Sc88ProUi {
                                 }
                             }
 
-                            let inst_resp = ui.add(
+                            let inst_resp = ui.add_sized(
+                                Vec2::new(128.0, 21.0),
                                 egui::Button::new(
                                     RichText::new(inst_name).size(11.5).color(if is_sel {
                                         Color32::WHITE
@@ -308,8 +309,8 @@ impl Sc88ProUi {
                                         Color32::from_gray(220)
                                     }),
                                 )
-                                .min_size(Vec2::new(138.0, 21.0))
-                                .selected(is_sel),
+                                .selected(is_sel)
+                                .truncate(),
                             );
                             if inst_resp.clicked() && !is_sel {
                                 ctx.push_cmd(Sc88ProCmd::SelectDrumNote {
@@ -563,6 +564,11 @@ impl Sc88ProUi {
                             ui.end_row();
                         }
                     });
+                #[cfg(test)]
+                {
+                    self.last_content_width = self.last_content_width.max(grid_resp.response.rect.width());
+                }
+                let _ = grid_resp;
             });
     }
 }

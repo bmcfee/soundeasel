@@ -3,8 +3,9 @@
 use egui::{Color32, CornerRadius, CursorIcon, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 use midi_host_core::{subdivision_ms, NoteSubdivision};
 use midi_host_ui::viz::{
-    color_with_alpha, draw_hollow_diamond, draw_log_freq_db_grid, freq_to_x, paint_viz_frame,
-    COLOR_ALERT_VERMILION, COLOR_MUTED_SLATE, COLOR_PRIMARY_BLUE, COLOR_SECONDARY_AMBER,
+    color_with_alpha, draw_hollow_diamond, draw_log_freq_db_grid, freq_to_x, paint_bipolar_bar,
+    paint_viz_frame, COLOR_ALERT_VERMILION, COLOR_MUTED_SLATE, COLOR_PRIMARY_BLUE,
+    COLOR_SECONDARY_AMBER,
 };
 use midi_host_ui::HostUiContext;
 
@@ -481,7 +482,6 @@ pub(crate) fn render_bipolar_delta_bars(
     let bar_left = inner.left() + label_w;
     let bar_right = (inner.right() - val_w).max(bar_left + 40.0);
     let bar_mid = 0.5 * (bar_left + bar_right);
-    let half_w = 0.5 * (bar_right - bar_left);
 
     let bars_top = inner.top() + 18.0;
     let bars_bottom = bars_top + (rows.len() as f32) * row_h;
@@ -497,33 +497,24 @@ pub(crate) fn render_bipolar_delta_bars(
             Pos2::new(bar_left, y_mid - 5.5),
             Pos2::new(bar_right, y_mid + 5.5),
         );
-        painter.rect_filled(track_r, CornerRadius::same(2), Color32::from_rgb(24, 28, 36));
-
         let delta = i32::from(raw) - 64;
-        if delta != 0 {
-            let norm = if delta > 0 {
-                (delta as f32 / 63.0).clamp(0.0, 1.0)
-            } else {
-                (delta as f32 / 64.0).clamp(-1.0, 0.0)
-            };
-            let fill_r = if norm >= 0.0 {
-                Rect::from_min_max(
-                    Pos2::new(bar_mid, y_mid - 4.5),
-                    Pos2::new(bar_mid + norm * half_w, y_mid + 4.5),
-                )
-            } else {
-                Rect::from_min_max(
-                    Pos2::new(bar_mid + norm * half_w, y_mid - 4.5),
-                    Pos2::new(bar_mid, y_mid + 4.5),
-                )
-            };
-            let col = if norm >= 0.0 {
-                COLOR_PRIMARY_BLUE
-            } else {
-                COLOR_SECONDARY_AMBER
-            };
-            painter.rect_filled(fill_r, CornerRadius::same(2), col);
-        }
+        let norm = if delta > 0 {
+            (delta as f32 / 63.0).clamp(0.0, 1.0)
+        } else if delta < 0 {
+            (delta as f32 / 64.0).clamp(-1.0, 0.0)
+        } else {
+            0.0
+        };
+        paint_bipolar_bar(
+            &painter,
+            track_r,
+            norm,
+            false,
+            COLOR_PRIMARY_BLUE,
+            COLOR_SECONDARY_AMBER,
+            1.0,
+            false,
+        );
 
         painter.text(
             Pos2::new(inner.left(), y_mid),

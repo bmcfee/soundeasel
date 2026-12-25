@@ -429,6 +429,172 @@ pub fn draw_scrubber_cursor(
     ));
 }
 
+/// Paints a neutral track and a signed bipolar bar (`signed_norm` in `-1.0..=1.0`),
+/// either horizontally (centered horizontally, growing right/left) or vertically
+/// (centered vertically, growing up/down).
+#[allow(clippy::too_many_arguments)]
+pub fn paint_bipolar_bar(
+    painter: &egui::Painter,
+    rect: Rect,
+    signed_norm: f32,
+    vertical: bool,
+    pos_color: Color32,
+    neg_color: Color32,
+    fill_alpha: f32,
+    draw_stroke: bool,
+) {
+    painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(24, 28, 35));
+    let clamped = if signed_norm.is_finite() {
+        signed_norm.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    if clamped.abs() <= 1e-4 {
+        return;
+    }
+
+    let accent = if clamped >= 0.0 { pos_color } else { neg_color };
+    let mag = clamped.abs();
+    let bar_rect = if vertical {
+        let mid_y = rect.center().y;
+        let half_h = (rect.height() * 0.5).max(1.0);
+        let h = mag * half_h;
+        if clamped >= 0.0 {
+            Rect::from_min_max(
+                Pos2::new(rect.left() + 2.0, (mid_y - h).max(rect.top())),
+                Pos2::new(rect.right() - 2.0, mid_y),
+            )
+        } else {
+            Rect::from_min_max(
+                Pos2::new(rect.left() + 2.0, mid_y),
+                Pos2::new(rect.right() - 2.0, (mid_y + h).min(rect.bottom())),
+            )
+        }
+    } else {
+        let mid_x = rect.center().x;
+        let half_w = (rect.width() * 0.5).max(1.0);
+        let w = mag * half_w;
+        if clamped >= 0.0 {
+            Rect::from_min_max(
+                Pos2::new(mid_x, rect.top() + 1.0),
+                Pos2::new((mid_x + w).min(rect.right()), rect.bottom() - 1.0),
+            )
+        } else {
+            Rect::from_min_max(
+                Pos2::new((mid_x - w).max(rect.left()), rect.top() + 1.0),
+                Pos2::new(mid_x, rect.bottom() - 1.0),
+            )
+        }
+    };
+
+    painter.rect_filled(
+        bar_rect,
+        CornerRadius::same(2),
+        color_with_alpha(accent, fill_alpha),
+    );
+    if draw_stroke {
+        painter.rect_stroke(
+            bar_rect,
+            CornerRadius::same(2),
+            Stroke::new(1.0, accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// Paints a signed diverging heatmap cell (`signed_norm` in `-1.0..=1.0`) with
+/// proportional fill tint, bottom indicator bar, border, optional dirty dot, and text.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_diverging_heatmap_cell(
+    painter: &egui::Painter,
+    rect: Rect,
+    signed_norm: f32,
+    pos_color: Color32,
+    neg_color: Color32,
+    label: &str,
+    modified_dot: bool,
+    border: Stroke,
+) {
+    let base_bg = Color32::from_rgb(27, 31, 39);
+    painter.rect_filled(rect, CornerRadius::same(3), base_bg);
+
+    let signed_t = if signed_norm.is_finite() {
+        signed_norm.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    if signed_t.abs() > 1e-4 {
+        let (accent, mag) = if signed_t >= 0.0 {
+            (pos_color, signed_t)
+        } else {
+            (neg_color, -signed_t)
+        };
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(3),
+            color_with_alpha(accent, 0.14 + 0.46 * mag),
+        );
+        let bar_w = (rect.width() * mag).max(2.0);
+        let bar_rect = if signed_t >= 0.0 {
+            Rect::from_min_size(
+                Pos2::new(rect.left(), rect.bottom() - 3.0),
+                Vec2::new(bar_w, 3.0),
+            )
+        } else {
+            Rect::from_min_size(
+                Pos2::new(rect.right() - bar_w, rect.bottom() - 3.0),
+                Vec2::new(bar_w, 3.0),
+            )
+        };
+        painter.rect_filled(bar_rect, CornerRadius::same(1), accent);
+    }
+
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(3),
+        border,
+        egui::StrokeKind::Inside,
+    );
+
+    if modified_dot {
+        painter.circle_filled(
+            Pos2::new(rect.right() - 4.0, rect.top() + 4.0),
+            2.0,
+            Color32::from_rgb(250, 195, 75),
+        );
+    }
+
+    let text_col = if signed_t.abs() > 1e-4 {
+        Color32::WHITE
+    } else {
+        Color32::from_gray(135)
+    };
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::monospace(9.0),
+        text_col,
+    );
+}
+
+/// Renders a compact horizontal segmented toggle strip for small option sets,
+/// returning `true` if `current` changed.
+pub fn segmented_toggle<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    current: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    let mut changed = false;
+    for &(val, label) in options {
+        if ui.selectable_label(*current == val, label).clicked() && *current != val {
+            *current = val;
+            changed = true;
+        }
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

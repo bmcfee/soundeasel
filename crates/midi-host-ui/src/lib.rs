@@ -1474,7 +1474,7 @@ pub struct HostToolbarState {
     smf_bpm: f64,
     smf_ppqn: u16,
     scenes_expanded: bool,
-    modulators_expanded: bool,
+    pub modulators_expanded: bool,
     selected_mod_lane: usize,
     renaming_scene: Option<(u8, String)>,
     show_trigger_popover: bool,

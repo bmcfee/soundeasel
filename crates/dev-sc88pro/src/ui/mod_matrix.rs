@@ -2,7 +2,9 @@
 
 use egui::{Color32, CornerRadius, CursorIcon, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use midi_host_core::BindingBadge;
-use midi_host_ui::viz::{color_with_alpha, COLOR_PRIMARY_BLUE, COLOR_SECONDARY_AMBER};
+use midi_host_ui::viz::{
+    color_with_alpha, paint_diverging_heatmap_cell, COLOR_PRIMARY_BLUE, COLOR_SECONDARY_AMBER,
+};
 use midi_host_ui::HostUiContext;
 
 use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId};
@@ -264,38 +266,6 @@ pub(crate) fn render_mod_matrix_heatmap(
                             };
 
                             let painter = ui.painter_at(cell_rect.expand(2.0));
-                            let base_bg = Color32::from_rgb(27, 31, 39);
-                            painter.rect_filled(cell_rect, CornerRadius::same(3), base_bg);
-
-                            if signed_t.abs() > 1e-4 {
-                                let (accent, mag) = if signed_t >= 0.0 {
-                                    (COLOR_PRIMARY_BLUE, signed_t.clamp(0.0, 1.0))
-                                } else {
-                                    (COLOR_SECONDARY_AMBER, (-signed_t).clamp(0.0, 1.0))
-                                };
-                                painter.rect_filled(
-                                    cell_rect,
-                                    CornerRadius::same(3),
-                                    color_with_alpha(accent, 0.14 + 0.46 * mag),
-                                );
-                                let bar_w = (cell_rect.width() * mag).max(2.0);
-                                let bar_rect = if signed_t >= 0.0 {
-                                    Rect::from_min_size(
-                                        Pos2::new(cell_rect.left(), cell_rect.bottom() - 3.0),
-                                        Vec2::new(bar_w, 3.0),
-                                    )
-                                } else {
-                                    Rect::from_min_size(
-                                        Pos2::new(
-                                            cell_rect.right() - bar_w,
-                                            cell_rect.bottom() - 3.0,
-                                        ),
-                                        Vec2::new(bar_w, 3.0),
-                                    )
-                                };
-                                painter.rect_filled(bar_rect, CornerRadius::same(1), accent);
-                            }
-
                             let badge = ctx.binding_badge_for(device, &param_id);
                             let hw_glow = ctx.is_recently_hw_touched(&param_id);
                             let stroke = if hw_glow > 0.01 {
@@ -329,32 +299,16 @@ pub(crate) fn render_mod_matrix_heatmap(
                                     None => Stroke::new(0.8, Color32::from_rgb(48, 54, 66)),
                                 }
                             };
-                            painter.rect_stroke(
+                            let compact = PartModMatrix::format_cell_compact(src, dst, raw);
+                            paint_diverging_heatmap_cell(
+                                &painter,
                                 cell_rect,
-                                CornerRadius::same(3),
+                                signed_t,
+                                COLOR_PRIMARY_BLUE,
+                                COLOR_SECONDARY_AMBER,
+                                &compact,
+                                raw != def_v,
                                 stroke,
-                                egui::StrokeKind::Inside,
-                            );
-
-                            if raw != def_v {
-                                painter.circle_filled(
-                                    Pos2::new(cell_rect.right() - 4.0, cell_rect.top() + 4.0),
-                                    2.0,
-                                    Color32::from_rgb(250, 195, 75),
-                                );
-                            }
-
-                            let text_col = if signed_t.abs() > 1e-4 {
-                                Color32::WHITE
-                            } else {
-                                Color32::from_gray(135)
-                            };
-                            painter.text(
-                                cell_rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                PartModMatrix::format_cell_compact(src, dst, raw),
-                                egui::FontId::monospace(9.0),
-                                text_col,
                             );
 
                             let lsb = PartModMatrix::addr_lsb(src, dst);

@@ -36,8 +36,8 @@ pub use sc88pro_viz::{
     EfxDef, EfxTopology,
 };
 pub use state::{
-    ChorusState, DelayState, DrumNoteField, DrumNoteParams, EfxState, EqState, ModDest, ModSource,
-    PartModMatrix, PartState, ReverbState, RhythmMode, Sc88ProState, SyxCaptureHandle,
+    ChorusState, DelayState, DrumMap, DrumNoteField, DrumNoteParams, EfxState, EqState, ModDest,
+    ModSource, PartModMatrix, PartState, ReverbState, RhythmMode, Sc88ProState, SyxCaptureHandle,
     SyxCaptureSnapshot, SystemState,
 };
 pub use tags::{ToneKey, ToneTagEntry, ToneTagStore};

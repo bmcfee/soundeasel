@@ -7,7 +7,7 @@ use midi_host_core::{
     MAX_MOD_MAX_TX_HZ, MAX_STEP_SEQ_LEN, MIN_MOD_MAX_TX_HZ, NUM_MOD_LANES,
 };
 
-use crate::viz::{color_with_alpha, COLOR_PRIMARY_BLUE, COLOR_SECONDARY_AMBER};
+use crate::viz::{color_with_alpha, segmented_toggle, COLOR_PRIMARY_BLUE, COLOR_SECONDARY_AMBER};
 use crate::{HostToolbarState, HostUiContext};
 
 /// Renders the collapsible 4-lane Software CC Modulator drawer inside the host toolbar.
@@ -139,12 +139,13 @@ pub(crate) fn render_modulator_drawer<D: SynthDevice>(
 
             // Row 2: Mode / Shape / StepSeq / Rate / Depth / Offset / Phase / Retrig / MaxHz
             ui.horizontal_wrapped(|ui| {
-                let is_seq = matches!(lane.mode, ModMode::StepSeq { .. });
-                if ui.selectable_label(!is_seq, "LFO").clicked() && is_seq {
-                    lane.mode = ModMode::Lfo(LfoWave::Sine);
-                }
-                if ui.selectable_label(is_seq, "Step Seq").clicked() && !is_seq {
-                    lane.mode = ModLaneConfig::default_step_seq();
+                let mut is_seq = matches!(lane.mode, ModMode::StepSeq { .. });
+                if segmented_toggle(ui, &mut is_seq, &[(false, "LFO"), (true, "Step Seq")]) {
+                    lane.mode = if is_seq {
+                        ModLaneConfig::default_step_seq()
+                    } else {
+                        ModMode::Lfo(LfoWave::Sine)
+                    };
                 }
 
                 match &mut lane.mode {
@@ -184,12 +185,13 @@ pub(crate) fn render_modulator_drawer<D: SynthDevice>(
 
                 ui.separator();
 
-                let is_free = matches!(lane.sync_rate, ModRate::FreeHz(_));
-                if ui.selectable_label(!is_free, "Sync").clicked() && is_free {
-                    lane.sync_rate = ModRate::Synced(NoteSubdivision::Whole);
-                }
-                if ui.selectable_label(is_free, "Free Hz").clicked() && !is_free {
-                    lane.sync_rate = ModRate::FreeHz(1.0);
+                let mut is_free = matches!(lane.sync_rate, ModRate::FreeHz(_));
+                if segmented_toggle(ui, &mut is_free, &[(false, "Sync"), (true, "Free Hz")]) {
+                    lane.sync_rate = if is_free {
+                        ModRate::FreeHz(1.0)
+                    } else {
+                        ModRate::Synced(NoteSubdivision::Whole)
+                    };
                 }
 
                 match &mut lane.sync_rate {

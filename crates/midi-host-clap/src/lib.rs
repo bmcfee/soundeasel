@@ -1279,9 +1279,9 @@ where
         };
 
         let mut audio_learn = MidiLearnEngine::new(default_persisted.midi_learn.clone());
-        audio_learn.preallocate(AUDIO_LEARN_PREALLOC_CAP);
+        audio_learn.enable_rt_fixed_capacity(AUDIO_LEARN_PREALLOC_CAP);
 
-        let audio_queue = OutboundQueue::with_capacity(
+        let audio_queue = OutboundQueue::with_fixed_capacity(
             cooldown,
             AUDIO_CHANNEL_QUEUE_CAP,
             AUDIO_SYSEX_QUEUE_CAP,
@@ -1459,7 +1459,8 @@ where
         self.persist_sync.store_stem_gate(gate);
         self.audio_last_active_ch = active_ch;
         self.audio_learn.replace_table(loaded.midi_learn);
-        self.audio_learn.preallocate(AUDIO_LEARN_PREALLOC_CAP);
+        self.audio_learn
+            .enable_rt_fixed_capacity(AUDIO_LEARN_PREALLOC_CAP);
         self.audio_queue.set_cooldown_ms(loaded.sysex_cooldown_ms);
         self.audio_queue.clear();
         if loaded.auto_sync_on_load {
@@ -3872,5 +3873,215 @@ mod tests {
                 ..
             } if (value - (64.0 / 127.0)).abs() < 0.02
         ));
+    }
+
+    #[test]
+    fn rt_stress_10000_callbacks_zero_dropped_note_offs_and_bounded_wire_util() {
+        use std::collections::BTreeMap;
+
+        let mut plugin = MidiHostClap::<TestDevice, DummyUi>::default();
+        plugin.sample_rate_hz = 48_000.0;
+        assert!(plugin.audio_queue.is_fixed_capacity());
+
+        let mut editor = plugin.initial_editor.take().unwrap();
+
+        let mut lanes = [ModLaneConfig::default_for_lane(0); NUM_MOD_LANES];
+        lanes[0].enabled = true;
+        lanes[0].channel = 0;
+        lanes[0].cc = 74;
+        lanes[0].mode = midi_host_core::ModMode::Lfo(midi_host_core::LfoWave::Sine);
+        lanes[0].sync_rate = midi_host_core::ModRate::FreeHz(3.5);
+        lanes[0].max_tx_hz = 45.0;
+
+        lanes[1].enabled = true;
+        lanes[1].channel = 1;
+        lanes[1].cc = 16;
+        lanes[1].mode = midi_host_core::ModMode::Lfo(midi_host_core::LfoWave::Triangle);
+        lanes[1].sync_rate = midi_host_core::ModRate::Synced(midi_host_core::NoteSubdivision::Eighth);
+        lanes[1].max_tx_hz = 45.0;
+
+        lanes[2].enabled = true;
+        lanes[2].channel = 2;
+        lanes[2].cc = 17;
+        lanes[2].mode = midi_host_core::ModMode::Lfo(midi_host_core::LfoWave::SawUp);
+        lanes[2].sync_rate =
+            midi_host_core::ModRate::Synced(midi_host_core::NoteSubdivision::Sixteenth);
+        lanes[2].max_tx_hz = 45.0;
+
+        lanes[3].enabled = true;
+        lanes[3].channel = 3;
+        lanes[3].cc = 71;
+        lanes[3].mode = ModLaneConfig::default_step_seq();
+        lanes[3].sync_rate =
+            midi_host_core::ModRate::Synced(midi_host_core::NoteSubdivision::Sixteenth);
+        lanes[3].max_tx_hz = 45.0;
+
+        editor
+            .to_audio_tx
+            .push(UiToAudio::SyncModulators(lanes))
+            .unwrap();
+
+        const BLOCK_SAMPLES: u32 = 128;
+        const BPM: f64 = 132.0;
+
+        let mut active_notes: BTreeMap<(u8, u8), i32> = BTreeMap::new();
+        let mut total_note_on: usize = 0;
+        let mut total_note_off: usize = 0;
+        let mut total_mod_cc: usize = 0;
+        let mut total_sysex: usize = 0;
+        let mut max_wire_util: f32 = 0.0;
+        let mut tail_max_util: f32 = 0.0;
+
+        for block in 0..10_000u32 {
+            // Drain GUI notifications regularly so ring buffers remain open
+            if block % 32 == 0 {
+                let _ = editor.drain_audio_notifications();
+            }
+
+            // Every 250 blocks (< 9500), inject a 12-packet SysEx burst (11-byte DT1 packets)
+            if block % 250 == 0 && block < 9_500 {
+                for slot in 0u8..12u8 {
+                    let v = ((block / 250 + u32::from(slot)) % 128) as u8;
+                    let pkt = OutboundPacket::sysex(
+                        0,
+                        &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, slot, v, 0x00, 0xF7],
+                        None,
+                    );
+                    editor
+                        .to_audio_tx
+                        .push(UiToAudio::Outbound {
+                            packet: pkt,
+                            ordered: false,
+                            min_post_cooldown_ms: 0,
+                        })
+                        .unwrap();
+                }
+            }
+
+            // Every 500 blocks (< 9200), trigger an Audition triad on ch 4
+            if block % 500 == 125 && block < 9_200 {
+                editor
+                    .to_audio_tx
+                    .push(UiToAudio::Audition(AuditionTrigger::for_mode(
+                        0,
+                        4,
+                        midi_host_core::AuditionMode::Triad,
+                    )))
+                    .unwrap();
+            }
+
+            // Inject chord Note Ons and Note Offs
+            let mut incoming = Vec::new();
+            if block % 50 == 0 && block < 9_800 {
+                let ch = ((block / 50) % 4) as u8;
+                for (idx, key) in [60u8, 64, 67, 71].into_iter().enumerate() {
+                    incoming.push(NoteEvent::NoteOn {
+                        timing: (idx as u32) * 8,
+                        voice_id: VoiceID::Wildcard,
+                        channel: Channel::Number(ch),
+                        key: Key::Number(key),
+                        velocity: 0.85,
+                    });
+                }
+            }
+            if block >= 20 && (block - 20) % 50 == 0 && (block - 20) < 9_800 {
+                let ch = (((block - 20) / 50) % 4) as u8;
+                for (idx, key) in [60u8, 64, 67, 71].into_iter().enumerate() {
+                    incoming.push(NoteEvent::NoteOff {
+                        timing: (idx as u32) * 8 + 4,
+                        voice_id: VoiceID::Wildcard,
+                        channel: Channel::Number(ch),
+                        key: Key::Number(key),
+                        velocity: 0.0,
+                    });
+                }
+            }
+
+            let pos_beats = (f64::from(block) * f64::from(BLOCK_SAMPLES) / 48_000.0) * (BPM / 60.0);
+            let mut io = TestEventIo::new(incoming);
+            plugin.process_rt_step_with_transport(
+                BLOCK_SAMPLES,
+                TransportInfo {
+                    bpm: BPM,
+                    playing: true,
+                    pos_beats: Some(pos_beats),
+                },
+                &mut io,
+            );
+
+            // Strictly monotonic timestamps within [0, BLOCK_SAMPLES)
+            let mut prev_t = 0u32;
+            for ev in &io.emitted {
+                let t = ev.timing();
+                assert!(t < BLOCK_SAMPLES, "timing {t} >= {BLOCK_SAMPLES}");
+                assert!(t >= prev_t, "non-monotonic timing {t} < {prev_t}");
+                prev_t = t;
+
+                match *ev {
+                    NoteEvent::NoteOn {
+                        channel: Channel::Number(ch),
+                        key: Key::Number(k),
+                        velocity,
+                        ..
+                    } => {
+                        if velocity > 0.0 {
+                            total_note_on += 1;
+                            *active_notes.entry((ch, k)).or_insert(0) += 1;
+                        } else {
+                            total_note_off += 1;
+                            *active_notes.entry((ch, k)).or_insert(0) -= 1;
+                        }
+                    }
+                    NoteEvent::NoteOff {
+                        channel: Channel::Number(ch),
+                        key: Key::Number(k),
+                        ..
+                    } => {
+                        total_note_off += 1;
+                        *active_notes.entry((ch, k)).or_insert(0) -= 1;
+                    }
+                    NoteEvent::MidiCC {
+                        cc: 74 | 16 | 17 | 71,
+                        ..
+                    } => {
+                        total_mod_cc += 1;
+                    }
+                    NoteEvent::MidiSysEx { .. } => {
+                        total_sysex += 1;
+                    }
+                    _ => {}
+                }
+            }
+
+            let util = plugin.audio_telemetry.utilization();
+            if util > max_wire_util {
+                max_wire_util = util;
+            }
+            if block >= 9_900 && util > tail_max_util {
+                tail_max_util = util;
+            }
+        }
+
+        assert!(total_note_on > 700, "expected >= 700 note ons, got {total_note_on}");
+        assert_eq!(
+            total_note_off, total_note_on,
+            "zero Note Offs may be dropped ({total_note_off} vs {total_note_on})"
+        );
+        assert!(
+            active_notes.values().all(|&cnt| cnt == 0),
+            "stuck notes remaining: {active_notes:?}"
+        );
+        assert_eq!(plugin.audio_voices.total_held_voices, 0);
+        assert_eq!(plugin.audio_queue.dropped_count(), 0);
+        assert!(total_mod_cc > 500, "expected active 4-lane modulator CCs, got {total_mod_cc}");
+        assert!(total_sysex > 300, "expected SysEx bursts drained, got {total_sysex}");
+        assert!(
+            max_wire_util < 1.25,
+            "wire utilization exceeded safe bound: {max_wire_util}"
+        );
+        assert!(
+            tail_max_util <= 0.85,
+            "tail wire utilization stayed too high: {tail_max_util}"
+        );
     }
 }

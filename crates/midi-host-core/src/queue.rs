@@ -51,6 +51,8 @@ pub struct OutboundQueue {
     mandatory_recovery: bool,
     sysex_pushed_seq: u64,
     sysex_emitted_seq: u64,
+    fixed_capacity: Option<(usize, usize)>,
+    dropped_packets: u64,
 }
 
 impl Default for OutboundQueue {
@@ -71,11 +73,13 @@ impl OutboundQueue {
             mandatory_recovery: false,
             sysex_pushed_seq: 0,
             sysex_emitted_seq: 0,
+            fixed_capacity: None,
+            dropped_packets: 0,
         }
     }
 
-    /// Creates an empty queue with pre-allocated ring capacities so real-time
-    /// audio callbacks (`process()`) can enqueue and drain without heap growth.
+    /// Creates an empty queue with pre-allocated ring capacities so callers
+    /// can enqueue and drain up to those capacities without heap growth.
     pub fn with_capacity(cooldown_ms: u32, channel_cap: usize, sysex_cap: usize) -> Self {
         Self {
             immediate_channel: VecDeque::with_capacity(channel_cap),
@@ -86,7 +90,41 @@ impl OutboundQueue {
             mandatory_recovery: false,
             sysex_pushed_seq: 0,
             sysex_emitted_seq: 0,
+            fixed_capacity: None,
+            dropped_packets: 0,
         }
+    }
+
+    /// Creates an empty RT-safe fixed-capacity queue that NEVER reallocates
+    /// its internal `VecDeque` buffers on overflow. Critical Note Off / All
+    /// Notes Off messages evict stale non-critical packets when saturated.
+    pub fn with_fixed_capacity(cooldown_ms: u32, channel_cap: usize, sysex_cap: usize) -> Self {
+        let ch = channel_cap.max(1);
+        let sx = sysex_cap.max(1);
+        Self {
+            immediate_channel: VecDeque::with_capacity(ch),
+            ordered_channel: VecDeque::with_capacity(ch),
+            sysex_queue: VecDeque::with_capacity(sx),
+            cooldown_ms,
+            cooldown_remaining_us: 0,
+            mandatory_recovery: false,
+            sysex_pushed_seq: 0,
+            sysex_emitted_seq: 0,
+            fixed_capacity: Some((ch, sx)),
+            dropped_packets: 0,
+        }
+    }
+
+    /// Returns `true` if this queue enforces strict non-allocating fixed capacity.
+    #[inline]
+    pub fn is_fixed_capacity(&self) -> bool {
+        self.fixed_capacity.is_some()
+    }
+
+    /// Total number of packets dropped or evicted due to fixed-capacity overflow.
+    #[inline]
+    pub fn dropped_count(&self) -> u64 {
+        self.dropped_packets
     }
 
     /// Returns the configured SysEx pacing cooldown in milliseconds.
@@ -150,6 +188,22 @@ impl OutboundQueue {
         self.push_internal(packet, false, min_post_cooldown_ms);
     }
 
+    #[inline]
+    fn is_critical_note_release(pkt: &OutboundPacket) -> bool {
+        if pkt.is_sysex || pkt.len == 0 {
+            return false;
+        }
+        let d = pkt.as_slice();
+        let kind = d[0] & 0xF0;
+        if kind == 0x80 {
+            return true;
+        }
+        if kind == 0x90 && d.len() >= 3 && (d[2] & 0x7F) == 0 {
+            return true;
+        }
+        kind == 0xB0 && d.len() >= 3 && matches!(d[1] & 0x7F, 120 | 123)
+    }
+
     fn push_internal(
         &mut self,
         mut packet: OutboundPacket,
@@ -158,6 +212,12 @@ impl OutboundQueue {
     ) {
         if !packet.is_sysex {
             if order_after_sysex {
+                if let Some((ch_cap, _)) = self.fixed_capacity {
+                    if self.ordered_channel.len() >= ch_cap {
+                        self.dropped_packets = self.dropped_packets.saturating_add(1);
+                        return;
+                    }
+                }
                 self.ordered_channel.push_back(QueuedChannel {
                     packet,
                     wait_sysex_seq: self.sysex_pushed_seq,
@@ -167,6 +227,33 @@ impl OutboundQueue {
                     for queued in self.immediate_channel.iter_mut().rev() {
                         if queued.coalesce_key == Some(key) {
                             *queued = packet;
+                            return;
+                        }
+                    }
+                }
+                if let Some((ch_cap, _)) = self.fixed_capacity {
+                    if self.immediate_channel.len() >= ch_cap {
+                        if Self::is_critical_note_release(&packet) {
+                            let evict_idx = self
+                                .immediate_channel
+                                .iter()
+                                .position(|p| {
+                                    p.coalesce_key.is_some() && !Self::is_critical_note_release(p)
+                                })
+                                .or_else(|| {
+                                    self.immediate_channel
+                                        .iter()
+                                        .position(|p| !Self::is_critical_note_release(p))
+                                });
+                            if let Some(idx) = evict_idx {
+                                self.immediate_channel.remove(idx);
+                                self.dropped_packets = self.dropped_packets.saturating_add(1);
+                            } else {
+                                self.dropped_packets = self.dropped_packets.saturating_add(1);
+                                return;
+                            }
+                        } else {
+                            self.dropped_packets = self.dropped_packets.saturating_add(1);
                             return;
                         }
                     }
@@ -200,6 +287,23 @@ impl OutboundQueue {
                         .max(merged_min.saturating_mul(1_000));
                     queued.packet = packet;
                     queued.min_post_cooldown_ms = merged_min;
+                    return;
+                }
+            }
+        }
+        if let Some((_, sysex_cap)) = self.fixed_capacity {
+            if self.sysex_queue.len() >= sysex_cap {
+                let evicted = if packet.coalesce_key.is_none() && self.ordered_channel.is_empty() {
+                    self.sysex_queue
+                        .iter()
+                        .position(|q| q.packet.coalesce_key.is_some())
+                        .and_then(|idx| self.sysex_queue.remove(idx))
+                        .is_some()
+                } else {
+                    false
+                };
+                self.dropped_packets = self.dropped_packets.saturating_add(1);
+                if !evicted {
                     return;
                 }
             }
@@ -692,5 +796,57 @@ mod tests {
         });
         assert_eq!(offsets, vec![(1439, 3)]);
         assert!(q.is_empty());
+    }
+
+    #[test]
+    fn fixed_capacity_preserves_note_offs_and_never_reallocates() {
+        let mut q = OutboundQueue::with_fixed_capacity(30, 8, 8);
+        assert!(q.is_fixed_capacity());
+        let init_ch_cap = q.immediate_channel.capacity();
+        let init_sx_cap = q.sysex_queue.capacity();
+
+        // Fill immediate_channel to capacity with CCs (half coalescable, half non-coalescable)
+        for i in 0..4u8 {
+            q.push(OutboundPacket::from_slice(
+                0,
+                &[0xB0, 74, i],
+                false,
+                Some([0, 0xB0, 74, i]),
+            ));
+        }
+        for i in 0..4u8 {
+            q.push(OutboundPacket::channel_3(0, 0xB0, 1, 20 + i));
+        }
+        assert_eq!(q.channel_len(), 8);
+
+        // Enqueue 4 Note Offs under full saturation: must evict stale CCs & never drop/realloc
+        for note in 60u8..64u8 {
+            q.push(OutboundPacket::channel_3(0, 0x80, note, 0));
+        }
+        assert_eq!(q.immediate_channel.capacity(), init_ch_cap);
+        assert_eq!(q.dropped_count(), 4);
+        assert_eq!(q.channel_len(), 8);
+
+        let mut drained_note_offs = Vec::new();
+        while let Some(pkt) = q.pop_ready_channel() {
+            let d = pkt.as_slice();
+            if d.len() == 3 && (d[0] & 0xF0) == 0x80 {
+                drained_note_offs.push(d[1]);
+            }
+        }
+        assert_eq!(drained_note_offs, vec![60, 61, 62, 63]);
+
+        // Overflow SysEx queue (barriers + coalescable) must never reallocate
+        for i in 0..16u8 {
+            q.push(sysex(i, Some([0, 1, 2, i])));
+        }
+        assert_eq!(q.sysex_queue.capacity(), init_sx_cap);
+        assert_eq!(q.sysex_len(), 8);
+        assert_eq!(q.dropped_count(), 12);
+
+        // A barrier pushes out an older coalescable SysEx when empty ordered_channel
+        q.push(sysex(0x7F, None));
+        assert_eq!(q.sysex_queue.capacity(), init_sx_cap);
+        assert_eq!(q.sysex_len(), 8);
     }
 }

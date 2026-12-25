@@ -6,13 +6,11 @@ pub mod mod_matrix;
 pub mod part;
 pub mod syx_capture;
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::DEFAULT_DEVICE_ID;
 
-pub use drum::{DrumNoteField, DrumNoteParams, RhythmMode};
+pub use drum::{DrumMap, DrumNoteField, DrumNoteParams, RhythmMode};
 pub use global::{ChorusState, DelayState, EfxState, EqState, ReverbState, SystemState};
 pub use mod_matrix::{ModDest, ModSource, PartModMatrix};
 pub use part::PartState;
@@ -58,7 +56,7 @@ pub struct Sc88ProState {
     pub omni_device_rx: bool,
     /// Sparse per-note Drum Setup overrides (`41 m1 rr .. 41 m9 rr`) for Map 1 (`[0]`) and Map 2 (`[1]`).
     #[serde(default)]
-    pub drum_maps: [BTreeMap<u8, DrumNoteParams>; 2],
+    pub drum_maps: [DrumMap; 2],
     /// Focused Drum Map index (`0` = Map 1, `1` = Map 2) for Drum Editor & context encoder bank.
     #[serde(default)]
     pub selected_drum_map: u8,
@@ -89,7 +87,7 @@ impl Default for Sc88ProState {
             efx: EfxState::default(),
             double_module_mode: false,
             omni_device_rx: true,
-            drum_maps: [BTreeMap::new(), BTreeMap::new()],
+            drum_maps: [DrumMap::new(), DrumMap::new()],
             selected_drum_map: 0,
             selected_drum_note: 36,
             syx_capture: SyxCaptureHandle::default(),

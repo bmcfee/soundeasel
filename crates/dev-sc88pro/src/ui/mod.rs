@@ -95,6 +95,8 @@ pub struct Sc88ProUi {
     // Global System Patch Name text draft + external sync tracker
     pub(crate) patch_name_draft: String,
     pub(crate) last_synced_patch_name: String,
+    #[cfg(test)]
+    pub(crate) last_content_width: f32,
 }
 
 impl Default for Sc88ProUi {
@@ -141,6 +143,8 @@ impl Sc88ProUi {
             scale_loaded_label: None,
             patch_name_draft: String::new(),
             last_synced_patch_name: String::new(),
+            #[cfg(test)]
+            last_content_width: 0.0,
         }
     }
 }
@@ -151,6 +155,10 @@ impl SynthUi<Sc88Pro> for Sc88ProUi {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, device: &Sc88Pro, ctx: &mut HostUiContext<'_, Sc88Pro>) {
+        #[cfg(test)]
+        {
+            self.last_content_width = 0.0;
+        }
         self.render_header(ui, ctx);
         ctx.active_tab_id = self.active_tab as u8;
         ui.separator();
@@ -177,7 +185,13 @@ impl SynthUi<Sc88Pro> for Sc88ProUi {
 
         match self.active_tab {
             Sc88ProTab::Mixer => self.render_mixer_tab(ui, device, ctx),
-            Sc88ProTab::Browser => self.render_browser_tab(ui, ctx),
+            Sc88ProTab::Browser => {
+                self.render_browser_tab(ui, ctx);
+                #[cfg(test)]
+                {
+                    self.last_content_width = self.last_content_width.max(ui.min_rect().width());
+                }
+            }
             Sc88ProTab::PartSynth => self.render_part_synth_tab(ui, device, ctx),
             Sc88ProTab::Efx => self.render_efx_tab(ui, device, ctx),
             Sc88ProTab::GlobalRevCho => self.render_global_rev_cho_tab(ui, device, ctx),
@@ -251,14 +265,19 @@ impl Sc88ProUi {
                 .corner_radius(CornerRadius::same(4))
                 .inner_margin(Margin::symmetric(6, 2))
                 .show(ui, |ui| {
-                    ui.label(
-                        RichText::new(format!(
-                            "P{:02}: {active_tone_label}",
-                            active_part + 1
-                        ))
-                        .strong()
-                        .size(11.0)
-                        .color(Color32::from_rgb(170, 215, 255)),
+                    let badge_max = ui.available_width().clamp(60.0, 175.0);
+                    ui.set_max_width(badge_max);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "P{:02}: {active_tone_label}",
+                                active_part + 1
+                            ))
+                            .strong()
+                            .size(11.0)
+                            .color(Color32::from_rgb(170, 215, 255)),
+                        )
+                        .truncate(),
                     );
                 });
 
@@ -268,7 +287,7 @@ impl Sc88ProUi {
             let mut new_dev_id: Option<u8> = None;
             egui::ComboBox::from_id_salt("sc88pro_device_id")
                 .selected_text(format!("{} (0x{:02X})", current_dev_id + 1, current_dev_id))
-                .width(84.0)
+                .width(74.0)
                 .show_ui(ui, |ui| {
                     for id in 0u8..=0x1Fu8 {
                         let label = format!("{} (0x{id:02X})", id + 1);

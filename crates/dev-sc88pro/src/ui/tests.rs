@@ -26,6 +26,7 @@ fn assert_fits_viewport(
     viewport: Vec2,
     dev_ui: &mut Sc88ProUi,
     persisted: &mut HostPersistedState<Sc88Pro>,
+    show_modulators: bool,
 ) {
     let egui_ctx = egui::Context::default();
     midi_host_ui::apply_host_theme(&egui_ctx);
@@ -33,6 +34,7 @@ fn assert_fits_viewport(
     let mut learn = MidiLearnEngine::new(persisted.midi_learn.clone());
     let mut queue = OutboundQueue::new(30);
     let mut toolbar = HostToolbarState::for_device_slug("sc88pro");
+    toolbar.modulators_expanded = show_modulators;
     let mut status = "Ready".to_string();
 
     let screen = egui::Rect::from_min_size(Pos2::ZERO, viewport);
@@ -139,38 +141,38 @@ fn all_tabs_and_efx_topologies_fit_wide_medium_and_compact_viewports() {
             ..Default::default()
         };
 
-        assert_fits_viewport("Mixer", vp, &mut ui, &mut persisted);
+        assert_fits_viewport("Mixer", vp, &mut ui, &mut persisted, false);
 
         ui.active_tab = Sc88ProTab::Browser;
         ui.browser_query.clear();
         persisted.device_state.selected_part = 0;
-        assert_fits_viewport("Browser-Tone", vp, &mut ui, &mut persisted);
+        assert_fits_viewport("Browser-Tone", vp, &mut ui, &mut persisted, false);
 
         ui.browser_query = "piano".to_string();
-        assert_fits_viewport("Browser-Search", vp, &mut ui, &mut persisted);
+        assert_fits_viewport("Browser-Search", vp, &mut ui, &mut persisted, false);
 
         ui.browser_query.clear();
         persisted.device_state.selected_part = 9;
-        assert_fits_viewport("Browser-Drum", vp, &mut ui, &mut persisted);
+        assert_fits_viewport("Browser-Drum", vp, &mut ui, &mut persisted, false);
         persisted.device_state.selected_part = 0;
 
         ui.active_tab = Sc88ProTab::PartSynth;
         ui.part_synth_subtab = PartSynthSubTab::TonePitch;
-        assert_fits_viewport("PartSynth", vp, &mut ui, &mut persisted);
+        assert_fits_viewport("PartSynth", vp, &mut ui, &mut persisted, false);
 
         ui.part_synth_subtab = PartSynthSubTab::ModMatrix;
-        assert_fits_viewport("PartSynth-ModMatrix", vp, &mut ui, &mut persisted);
+        assert_fits_viewport("PartSynth-ModMatrix", vp, &mut ui, &mut persisted, false);
         ui.part_synth_subtab = PartSynthSubTab::TonePitch;
 
         ui.active_tab = Sc88ProTab::GlobalRevCho;
-        assert_fits_viewport("GlobalRevCho", vp, &mut ui, &mut persisted);
+        assert_fits_viewport("GlobalRevCho", vp, &mut ui, &mut persisted, false);
 
         ui.active_tab = Sc88ProTab::GlobalDelayEq;
-        assert_fits_viewport("GlobalDelayEq", vp, &mut ui, &mut persisted);
+        assert_fits_viewport("GlobalDelayEq", vp, &mut ui, &mut persisted, false);
 
         ui.active_tab = Sc88ProTab::DrumEditor;
         ui.drum_show_all_128 = false;
-        assert_fits_viewport("DrumEditor", vp, &mut ui, &mut persisted);
+        assert_fits_viewport("DrumEditor", vp, &mut ui, &mut persisted, false);
 
         ui.active_tab = Sc88ProTab::Efx;
         for (name, msb, lsb) in [
@@ -194,10 +196,10 @@ fn all_tabs_and_efx_topologies_fit_wide_medium_and_compact_viewports() {
             persisted.device_state.efx.type_msb = msb;
             persisted.device_state.efx.type_lsb = lsb;
             ui.efx_search.clear();
-            assert_fits_viewport(name, vp, &mut ui, &mut persisted);
+            assert_fits_viewport(name, vp, &mut ui, &mut persisted, false);
         }
         ui.efx_search = "a".to_string();
-        assert_fits_viewport("EFX-BroadSearch", vp, &mut ui, &mut persisted);
+        assert_fits_viewport("EFX-BroadSearch", vp, &mut ui, &mut persisted, false);
     }
 
     let mut persisted = HostPersistedState::for_device(&device, Sc88ProState::default());
@@ -214,6 +216,102 @@ fn all_tabs_and_efx_topologies_fit_wide_medium_and_compact_viewports() {
             compact,
             &mut ui,
             &mut persisted,
+            false,
         );
+    }
+}
+
+#[test]
+fn all_tabs_fit_1100x720_without_horizontal_scroll() {
+    let device = Sc88Pro::new();
+    let vp = Vec2::new(1100.0, 720.0);
+    let max_inner_w = vp.x - 16.0;
+
+    for show_modulators in [false, true] {
+        let mut persisted = HostPersistedState::for_device(&device, Sc88ProState::default());
+        let mut ui = Sc88ProUi::default();
+
+        for stage_on in [true, false] {
+            ui.active_tab = Sc88ProTab::Mixer;
+            ui.show_mix_stage = stage_on;
+            assert_fits_viewport(
+                &format!("Mixer-stage={stage_on}-mod={show_modulators}"),
+                vp,
+                &mut ui,
+                &mut persisted,
+                show_modulators,
+            );
+            assert!(
+                ui.last_content_width <= max_inner_w,
+                "Mixer (stage={stage_on}, mod={show_modulators}) inner width {:.1} > {max_inner_w:.1}",
+                ui.last_content_width
+            );
+        }
+
+        for (lbl, is_drum) in [("Browser-Tone", false), ("Browser-Drum", true)] {
+            ui.active_tab = Sc88ProTab::Browser;
+            persisted.device_state.selected_part = if is_drum { 9 } else { 0 };
+            assert_fits_viewport(lbl, vp, &mut ui, &mut persisted, show_modulators);
+            assert!(
+                ui.last_content_width <= max_inner_w,
+                "{lbl} (mod={show_modulators}) inner width {:.1} > {max_inner_w:.1}",
+                ui.last_content_width
+            );
+        }
+        persisted.device_state.selected_part = 0;
+
+        for (lbl, subtab) in [
+            ("PartSynth-Tone", PartSynthSubTab::TonePitch),
+            ("PartSynth-ModMatrix", PartSynthSubTab::ModMatrix),
+            ("PartSynth-ScaleTuning", PartSynthSubTab::ScaleTuning),
+        ] {
+            ui.active_tab = Sc88ProTab::PartSynth;
+            ui.part_synth_subtab = subtab;
+            assert_fits_viewport(lbl, vp, &mut ui, &mut persisted, show_modulators);
+            assert!(
+                ui.last_content_width <= max_inner_w,
+                "{lbl} (mod={show_modulators}) inner width {:.1} > {max_inner_w:.1}",
+                ui.last_content_width
+            );
+        }
+
+        for (lbl, all_128) in [("DrumEditor-GS", false), ("DrumEditor-128", true)] {
+            ui.active_tab = Sc88ProTab::DrumEditor;
+            ui.drum_show_all_128 = all_128;
+            assert_fits_viewport(lbl, vp, &mut ui, &mut persisted, show_modulators);
+            assert!(
+                ui.last_content_width <= max_inner_w,
+                "{lbl} (mod={show_modulators}) inner width {:.1} > {max_inner_w:.1}",
+                ui.last_content_width
+            );
+        }
+
+        for (lbl, msb, lsb) in [
+            ("EFX-GtrMulti1", 0x04u8, 0x00u8),
+            ("EFX-ParallelODRotary", 0x11, 0x04),
+        ] {
+            ui.active_tab = Sc88ProTab::Efx;
+            persisted.device_state.efx.type_msb = msb;
+            persisted.device_state.efx.type_lsb = lsb;
+            assert_fits_viewport(lbl, vp, &mut ui, &mut persisted, show_modulators);
+            assert!(
+                ui.last_content_width <= max_inner_w,
+                "{lbl} (mod={show_modulators}) inner width {:.1} > {max_inner_w:.1}",
+                ui.last_content_width
+            );
+        }
+
+        for (lbl, tab) in [
+            ("GlobalRevCho", Sc88ProTab::GlobalRevCho),
+            ("GlobalDelayEq", Sc88ProTab::GlobalDelayEq),
+        ] {
+            ui.active_tab = tab;
+            assert_fits_viewport(lbl, vp, &mut ui, &mut persisted, show_modulators);
+            assert!(
+                ui.last_content_width <= max_inner_w,
+                "{lbl} (mod={show_modulators}) inner width {:.1} > {max_inner_w:.1}",
+                ui.last_content_width
+            );
+        }
     }
 }

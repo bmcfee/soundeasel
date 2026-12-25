@@ -458,8 +458,8 @@ impl SynthDevice for Sc88Pro {
             Sc88ProCmd::ResetDrumMap(map) => {
                 let m = map.min(1);
                 let prev = std::mem::take(&mut state.drum_maps[usize::from(m)]);
-                for (n, params) in prev {
-                    sync::emit_reset_drum_note(state, m, n, &params, out);
+                for (n, params) in prev.iter() {
+                    sync::emit_reset_drum_note(state, m, n, params, out);
                 }
             }
             Sc88ProCmd::SetEfxType { type_msb, type_lsb } => {
