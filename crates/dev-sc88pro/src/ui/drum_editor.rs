@@ -55,10 +55,11 @@ impl Sc88ProUi {
                     .map(|d| d.name.as_str())
                     .unwrap_or("Drum Kit");
                 map_parts[usize::from(m)].push(format!("P{:02}: {kit}", idx + 1));
-                if m == active_map && part.midi_channel < 16 {
-                    if audition_ch.is_none() || usize::from(state.selected_part) == idx {
-                        audition_ch = Some(part.midi_channel);
-                    }
+                if m == active_map
+                    && part.midi_channel < 16
+                    && (audition_ch.is_none() || usize::from(state.selected_part) == idx)
+                {
+                    audition_ch = Some(part.midi_channel);
                 }
             }
         }

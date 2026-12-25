@@ -432,65 +432,73 @@ impl RefaceCsUi {
 
                 ui.horizontal(|ui| {
                     let combo_w = (inner_w - 66.0).max(105.0);
-                    egui::ComboBox::from_id_salt("cs_bank_folder_combo")
-                        .selected_text(RichText::new(&folder_label).strong())
-                        .width(combo_w)
-                        .show_ui(ui, |ui| {
-                            if let Some(sm) = detect_soundmondo_dir("CS") {
-                                if ui
-                                    .selectable_label(self.bank_dir == sm, "SoundMondo CS")
-                                    .on_hover_text(sm.display().to_string())
-                                    .clicked()
-                                {
-                                    switch_dir = Some(sm);
-                                }
-                            }
-                            if ui
-                                .selectable_label(self.bank_dir == user_dir, "My Patches")
-                                .on_hover_text(user_dir.display().to_string())
-                                .clicked()
-                            {
-                                let _ = fs::create_dir_all(&user_dir);
-                                switch_dir = Some(user_dir.clone());
-                            }
-
-                            let sm_opt = detect_soundmondo_dir("CS");
-                            let recents: Vec<PathBuf> = self
-                                .prefs
-                                .recent_dirs
-                                .iter()
-                                .filter(|p| {
-                                    p.is_dir()
-                                        && **p != user_dir
-                                        && sm_opt.as_ref().is_none_or(|sm| **p != *sm)
-                                })
-                                .cloned()
-                                .collect();
-                            if !recents.is_empty() {
-                                ui.separator();
-                                ui.label(RichText::new("Recent Folders").size(10.0).weak());
-                                for recent in recents {
-                                    let lbl = friendly_dir_label(&recent, "CS", &user_dir);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(combo_w, 20.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_max_width(combo_w);
+                            egui::ComboBox::from_id_salt("cs_bank_folder_combo")
+                                .selected_text(RichText::new(&folder_label).strong())
+                                .width(combo_w)
+                                .truncate()
+                                .show_ui(ui, |ui| {
+                                    if let Some(sm) = detect_soundmondo_dir("CS") {
+                                        if ui
+                                            .selectable_label(self.bank_dir == sm, "SoundMondo CS")
+                                            .on_hover_text(sm.display().to_string())
+                                            .clicked()
+                                        {
+                                            switch_dir = Some(sm);
+                                        }
+                                    }
                                     if ui
-                                        .selectable_label(self.bank_dir == recent, lbl)
-                                        .on_hover_text(recent.display().to_string())
+                                        .selectable_label(self.bank_dir == user_dir, "My Patches")
+                                        .on_hover_text(user_dir.display().to_string())
                                         .clicked()
                                     {
-                                        switch_dir = Some(recent);
+                                        let _ = fs::create_dir_all(&user_dir);
+                                        switch_dir = Some(user_dir.clone());
                                     }
-                                }
-                            }
 
-                            ui.separator();
-                            if ui.button("Browse Folders (In-App)...").clicked() {
-                                open_in_app_modal = true;
-                            }
-                            if ui.button("Rescan Current Folder").clicked() {
-                                do_rescan = true;
-                            }
-                        })
-                        .response
-                        .on_hover_text(self.bank_dir.display().to_string());
+                                    let sm_opt = detect_soundmondo_dir("CS");
+                                    let recents: Vec<PathBuf> = self
+                                        .prefs
+                                        .recent_dirs
+                                        .iter()
+                                        .filter(|p| {
+                                            p.is_dir()
+                                                && **p != user_dir
+                                                && sm_opt.as_ref().is_none_or(|sm| **p != *sm)
+                                        })
+                                        .cloned()
+                                        .collect();
+                                    if !recents.is_empty() {
+                                        ui.separator();
+                                        ui.label(RichText::new("Recent Folders").size(10.0).weak());
+                                        for recent in recents {
+                                            let lbl = friendly_dir_label(&recent, "CS", &user_dir);
+                                            if ui
+                                                .selectable_label(self.bank_dir == recent, lbl)
+                                                .on_hover_text(recent.display().to_string())
+                                                .clicked()
+                                            {
+                                                switch_dir = Some(recent);
+                                            }
+                                        }
+                                    }
+
+                                    ui.separator();
+                                    if ui.button("Browse Folders (In-App)...").clicked() {
+                                        open_in_app_modal = true;
+                                    }
+                                    if ui.button("Rescan Current Folder").clicked() {
+                                        do_rescan = true;
+                                    }
+                                })
+                                .response
+                                .on_hover_text(self.bank_dir.display().to_string());
+                        },
+                    );
 
                     if ui
                         .add_enabled(

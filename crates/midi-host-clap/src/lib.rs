@@ -448,6 +448,9 @@ impl HostClapParams {
 // Lock-free SPSC ring messages between UI thread and RT audio thread
 // ---------------------------------------------------------------------------
 
+type HwIngestSnapshot<S, P> = (S, Vec<Option<SceneSlot<S>>>, Option<P>);
+
+#[allow(clippy::large_enum_variant)]
 enum UiToAudio<D: SynthDevice> {
     /// Raw outbound channel MIDI or SysEx packet produced by UI edits / Reset / Sync.
     Outbound {
@@ -669,11 +672,7 @@ impl<D: SynthDevice> SceneWorkerParts<D> {
         &mut self,
         pkt: HwIngestPacket,
         hw_sync_enabled: bool,
-        hw_ingested_state: &mut Option<(
-            D::State,
-            Vec<Option<SceneSlot<D::State>>>,
-            Option<D::ParamId>,
-        )>,
+        hw_ingested_state: &mut Option<HwIngestSnapshot<D::State, D::ParamId>>,
     ) {
         const HW_BULK_TIMEOUT: Duration = Duration::from_secs(2);
         let raw = pkt.as_slice();
@@ -785,11 +784,7 @@ impl<D: SynthDevice> SceneWorkerParts<D> {
         // Process incoming hardware SysEx / front-panel CCs on the control worker
         // WITHOUT echoing any Parameter Change / Bulk Dump back to hardware.
         let hw_sync_enabled = self.persist_sync.hw_sync_enabled.load(Ordering::Acquire);
-        let mut hw_ingested_state: Option<(
-            D::State,
-            Vec<Option<SceneSlot<D::State>>>,
-            Option<D::ParamId>,
-        )> = None;
+        let mut hw_ingested_state: Option<HwIngestSnapshot<D::State, D::ParamId>> = None;
         while let Ok(pkt) = self.hw_ingest_rx.pop() {
             handled_any = true;
             self.process_hw_packet(pkt, hw_sync_enabled, &mut hw_ingested_state);
@@ -1636,8 +1631,8 @@ where
         // 2. Detect DAW automation changes on macro_1..macro_8 -> dynamic Context Bank targets
         let cur_macros = self.params.macro_values();
         let mut macro_changed_any = false;
-        for i in 0..8 {
-            if (cur_macros[i] - self.last_macros[i]).abs() > 1e-5 {
+        for (&cur, &last) in cur_macros.iter().zip(self.last_macros.iter()) {
+            if (cur - last).abs() > 1e-5 {
                 macro_changed_any = true;
                 break;
             }
@@ -1667,11 +1662,11 @@ where
                             self.audio_active_tab,
                             &param_id,
                         );
-                        if !self.worker_param_tx.is_full() {
-                            if self.worker_param_tx.push((param_id.clone(), norm)).is_ok() {
-                                if let Some(t) = &self.worker_thread {
-                                    t.unpark();
-                                }
+                        if !self.worker_param_tx.is_full()
+                            && self.worker_param_tx.push((param_id.clone(), norm)).is_ok()
+                        {
+                            if let Some(t) = &self.worker_thread {
+                                t.unpark();
                             }
                         }
                         if !self.to_gui_tx.is_full() {
@@ -1857,17 +1852,16 @@ where
                                     .get_param_norm(&self.audio_state, &target_param);
                                 if norm_after != norm_before {
                                     if let Some(norm) = norm_after {
-                                        if !self.worker_param_tx.is_full() {
-                                            if self
-                                                .worker_param_tx
-                                                .push((target_param.clone(), norm))
-                                                .is_ok()
-                                            {
-                                                if let Some(t) = &self.worker_thread {
-                                                    t.unpark();
-                                                }
-                                            }
+                                    if !self.worker_param_tx.is_full()
+                                        && self
+                                            .worker_param_tx
+                                            .push((target_param.clone(), norm))
+                                            .is_ok()
+                                    {
+                                        if let Some(t) = &self.worker_thread {
+                                            t.unpark();
                                         }
+                                    }
                                         if !self.to_gui_tx.is_full() {
                                             let _ =
                                                 self.to_gui_tx.push(AudioToUi::ParamNormChanged {
@@ -1973,7 +1967,6 @@ where
         }
 
         let sent_any_midi = io.sent_any;
-        drop(io);
         let snap = self
             .audio_telemetry
             .snapshot(self.audio_queue.sysex_len(), &self.audio_voices);
@@ -2738,41 +2731,38 @@ where
 
         // Sync tab changes
         let tab_after = self.device_ui.active_tab_id();
-        if tab_after != self.last_tab_id {
-            if self
+        if tab_after != self.last_tab_id
+            && self
                 .to_audio_tx
                 .push(UiToAudio::SetActiveTab(tab_after))
                 .is_ok()
-            {
-                self.last_tab_id = tab_after;
-                self.learn.unlatch_context_bank();
-            }
+        {
+            self.last_tab_id = tab_after;
+            self.learn.unlatch_context_bank();
         }
 
         // Sync cooldown changes
-        if self.persisted.sysex_cooldown_ms != self.last_cooldown_ms {
-            if self
+        if self.persisted.sysex_cooldown_ms != self.last_cooldown_ms
+            && self
                 .to_audio_tx
                 .push(UiToAudio::SetCooldownMs(self.persisted.sysex_cooldown_ms))
                 .is_ok()
-            {
-                self.last_cooldown_ms = self.persisted.sysex_cooldown_ms;
-                state_dirty = true;
-            }
+        {
+            self.last_cooldown_ms = self.persisted.sysex_cooldown_ms;
+            state_dirty = true;
         }
 
         // Sync Context Bank enable toggle
-        if self.learn.table.context_bank_enabled != self.last_bank_enabled {
-            if self
+        if self.learn.table.context_bank_enabled != self.last_bank_enabled
+            && self
                 .to_audio_tx
                 .push(UiToAudio::SetContextBankEnabled(
                     self.learn.table.context_bank_enabled,
                 ))
                 .is_ok()
-            {
-                self.last_bank_enabled = self.learn.table.context_bank_enabled;
-                state_dirty = true;
-            }
+        {
+            self.last_bank_enabled = self.learn.table.context_bank_enabled;
+            state_dirty = true;
         }
 
         // Sync MIDI Learn arm / cancel state
@@ -2833,21 +2823,19 @@ where
 
         // Sync scene trigger config + occupancy mask to audio thread (zero RT alloc)
         let scene_populated_now = self.persisted.scene_populated_flags();
-        if self.persisted.scene_trigger != self.last_scene_trigger
-            || scene_populated_now != self.last_scene_populated
-        {
-            if self
+        if (self.persisted.scene_trigger != self.last_scene_trigger
+            || scene_populated_now != self.last_scene_populated)
+            && self
                 .to_audio_tx
                 .push(UiToAudio::SyncSceneMeta {
                     trigger: self.persisted.scene_trigger,
                     populated: scene_populated_now,
                 })
                 .is_ok()
-            {
-                self.last_scene_trigger = self.persisted.scene_trigger;
-                self.last_scene_populated = scene_populated_now;
-                state_dirty = true;
-            }
+        {
+            self.last_scene_trigger = self.persisted.scene_trigger;
+            self.last_scene_populated = scene_populated_now;
+            state_dirty = true;
         }
 
         // Sync full state snapshot & mirror exact soft-takeover unlatches + routing atomics to audio & scene worker

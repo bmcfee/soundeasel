@@ -1,0 +1,1348 @@
+//! Protocol golden-byte, SysEx round-trip, mod matrix, and multi-kit drum tests.
+
+use midi_host_core::{drain_syx_bytes, IngestOutcome, OutboundQueue, SyncScope, SynthDevice};
+
+use crate::data::{catalog, GsDefaultValue, ToneMap};
+use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId, Sc88ProPullScope};
+use crate::protocol::{
+    encode_gs_dt1, encode_gs_rq1, part_ctrl_addr_mid, part_patch_addr_mid,
+};
+use crate::state::{
+    DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, Sc88ProState,
+};
+
+use super::drain_all_packets;
+
+#[test]
+fn golden_gs_reset_bytes_and_no_coalesce_key() {
+    let dev = Sc88Pro;
+    let state = Sc88ProState::default();
+    let mut q = OutboundQueue::default();
+
+    dev.reset_messages(&state, &mut q);
+    let pkt = q.pop_ready().unwrap();
+    assert!(pkt.is_sysex);
+    assert_eq!(pkt.coalesce_key, None);
+    assert_eq!(
+        pkt.as_slice(),
+        &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7F, 0x00, 0x41, 0xF7]
+    );
+}
+
+#[test]
+fn golden_all_16_part_address_mappings() {
+    let expected_mid: [u8; 16] = [
+        0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x10, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E,
+        0x1F,
+    ];
+    let dev = Sc88Pro;
+    let mut state = Sc88ProState::default();
+
+    for (part_idx, &exp_mid) in expected_mid.iter().enumerate() {
+        let p = part_idx as u8;
+        assert_eq!(part_patch_addr_mid(p), exp_mid);
+
+        let mut q = OutboundQueue::default();
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::PartLevel(p),
+                value: 0x50,
+            },
+            &mut q,
+        );
+        let pkt = q.pop_ready().unwrap();
+        let sum = (0x40u32 + u32::from(exp_mid) + 0x19 + 0x50) % 128;
+        let csum = ((128 - sum) % 128) as u8;
+        assert_eq!(
+            pkt.as_slice(),
+            &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, exp_mid, 0x19, 0x50, csum, 0xF7]
+        );
+        assert_eq!(pkt.coalesce_key, Some([0, 0x40, exp_mid, 0x19]));
+    }
+}
+
+#[test]
+fn golden_bank_and_program_across_all_three_maps() {
+    let dev = Sc88Pro;
+    let mut state = Sc88ProState::default();
+    let mut q = OutboundQueue::default();
+
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SelectTone {
+            part: 0,
+            map: ToneMap::Sc88Pro,
+            bank_msb: 16,
+            program: 0,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SelectTone {
+            part: 0,
+            map: ToneMap::Sc88,
+            bank_msb: 16,
+            program: 0,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SelectTone {
+            part: 0,
+            map: ToneMap::Sc55,
+            bank_msb: 0,
+            program: 0,
+        },
+        &mut q,
+    );
+
+    let pkts = drain_all_packets(&mut q);
+    let slices: Vec<&[u8]> = pkts.iter().map(|p| p.as_slice()).collect();
+    assert_eq!(
+        slices,
+        vec![
+            &[0xB0, 0x00, 16][..],
+            &[0xB0, 0x20, 3][..],
+            &[0xC0, 0][..],
+            &[0xB0, 0x00, 16][..],
+            &[0xB0, 0x20, 2][..],
+            &[0xC0, 0][..],
+            &[0xB0, 0x00, 0][..],
+            &[0xB0, 0x20, 1][..],
+            &[0xC0, 0][..],
+        ]
+    );
+}
+
+#[test]
+fn golden_efx_control_source_and_depth_40_03_1b_to_1e() {
+    let dev = Sc88Pro;
+    let mut state = Sc88ProState::default();
+    let mut q = OutboundQueue::default();
+
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::EfxControlSource1,
+            value: 0x10,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::EfxControlDepth1,
+            value: 0x7F,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::EfxControlSource2,
+            value: 0x11,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::EfxControlDepth2,
+            value: 0x00,
+        },
+        &mut q,
+    );
+
+    let pkts = drain_all_packets(&mut q);
+    assert_eq!(pkts.len(), 4);
+    assert_eq!(
+        pkts[0].as_slice(),
+        &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x1B, 0x10, 0x12, 0xF7]
+    );
+    assert_eq!(
+        pkts[1].as_slice(),
+        &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x1C, 0x7F, 0x22, 0xF7]
+    );
+    assert_eq!(
+        pkts[2].as_slice(),
+        &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x1D, 0x11, 0x0F, 0xF7]
+    );
+    assert_eq!(
+        pkts[3].as_slice(),
+        &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x1E, 0x00, 0x1F, 0xF7]
+    );
+}
+
+#[test]
+fn golden_sync_diff_emits_only_changes_in_hardware_safe_order() {
+    let dev = Sc88Pro;
+    let mut state = Sc88ProState::default();
+    let mut scratch = OutboundQueue::default();
+
+    dev.sync_diff(&state, &mut scratch);
+    assert!(scratch.is_empty());
+
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetEfxType {
+            type_msb: 0x01,
+            type_lsb: 0x11,
+        },
+        &mut scratch,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetEfxParam {
+            param_index: 1,
+            value: 0x00,
+        },
+        &mut scratch,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetPartEfxEnabled {
+            part: 0,
+            enabled: true,
+        },
+        &mut scratch,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::EfxControlSource1,
+            value: 0x10,
+        },
+        &mut scratch,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::EfxControlDepth1,
+            value: 0x7F,
+        },
+        &mut scratch,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SelectTone {
+            part: 0,
+            map: ToneMap::Sc88Pro,
+            bank_msb: 16,
+            program: 0,
+        },
+        &mut scratch,
+    );
+
+    let mut sync_q = OutboundQueue::default();
+    dev.sync_diff(&state, &mut sync_q);
+    assert_eq!(sync_q.channel_len(), 0);
+
+    let syx_bytes = drain_syx_bytes(&mut sync_q);
+    let mut expected = Vec::new();
+    expected.extend_from_slice(&[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x00, 0x01, 0x11, 0x2B, 0xF7]);
+    expected.extend_from_slice(&[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x03, 0x00, 0x3A, 0xF7]);
+    expected.extend_from_slice(&[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x1B, 0x10, 0x12, 0xF7]);
+    expected.extend_from_slice(&[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x1C, 0x7F, 0x22, 0xF7]);
+    expected.extend_from_slice(&[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x00, 0x10, 0x00, 0x1F, 0xF7]);
+    expected.extend_from_slice(&[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x41, 0x22, 0x01, 0x5C, 0xF7]);
+    assert_eq!(syx_bytes, expected);
+}
+
+#[test]
+fn off_channel_select_tone_and_sparse_efx_toggles_are_safe() {
+    let dev = Sc88Pro;
+    let mut state = Sc88ProState::default();
+    let mut q = OutboundQueue::default();
+
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::PartRxChannel(1),
+            value: 16,
+        },
+        &mut q,
+    );
+    q.clear();
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SelectTone {
+            part: 1,
+            map: ToneMap::Sc88,
+            bank_msb: 8,
+            program: 5,
+        },
+        &mut q,
+    );
+    assert_eq!(q.channel_len(), 0);
+    assert_eq!(q.sysex_len(), 2);
+
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetEfxType {
+            type_msb: 0x01,
+            type_lsb: 0x22,
+        },
+        &mut q,
+    );
+    q.clear();
+    dev.set_param_norm(&mut state, &Sc88ProParamId::EfxParam(11), 0.6, &mut q);
+    assert_eq!(state.efx.params[10], 127);
+    dev.set_param_norm(&mut state, &Sc88ProParamId::EfxParam(11), 0.4, &mut q);
+    assert_eq!(state.efx.params[10], 0);
+
+    dev.set_param_norm(&mut state, &Sc88ProParamId::EfxControlSource1, 1.0, &mut q);
+    assert_eq!(state.efx.control_source_1, 97);
+    assert_eq!(Sc88Pro::param_bounds(&state, &Sc88ProParamId::EfxParam(10)), None);
+}
+
+#[test]
+fn norm_roundtrip_and_context_bank() {
+    let dev = Sc88Pro;
+    let mut state = Sc88ProState::default();
+    let mut q = OutboundQueue::default();
+
+    assert!((dev.get_param_norm(&state, &Sc88ProParamId::EqLowGain).unwrap() - 0.5).abs() < 1e-6);
+    dev.set_param_norm(&mut state, &Sc88ProParamId::EqLowGain, 1.0, &mut q);
+    assert_eq!(state.eq.low_gain, 0x4C);
+    assert!((dev.get_param_norm(&state, &Sc88ProParamId::EqLowGain).unwrap() - 1.0).abs() < 1e-6);
+
+    let synth_bank = dev.context_bank(&state, 2);
+    assert_eq!(
+        synth_bank,
+        [
+            Some(Sc88ProParamId::PartCutoff(0)),
+            Some(Sc88ProParamId::PartResonance(0)),
+            Some(Sc88ProParamId::PartAttack(0)),
+            Some(Sc88ProParamId::PartDecay(0)),
+            Some(Sc88ProParamId::PartRelease(0)),
+            Some(Sc88ProParamId::PartReverbSend(0)),
+            Some(Sc88ProParamId::PartChorusSend(0)),
+            Some(Sc88ProParamId::PartDelaySend(0)),
+        ]
+    );
+
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetEfxType {
+            type_msb: 0x01,
+            type_lsb: 0x20,
+        },
+        &mut q,
+    );
+    let bank = dev.context_bank(&state, 3);
+    assert_eq!(bank[0], Some(Sc88ProParamId::EfxParam(1)));
+    assert_eq!(bank[7], Some(Sc88ProParamId::EfxParam(20)));
+}
+
+#[test]
+fn mute_solo_and_part_synth_params_emit_expected_messages() {
+    let dev = Sc88Pro::new();
+    let mut state = Sc88ProState::default();
+    let mut q = OutboundQueue::default();
+
+    dev.apply_edit(&mut state, Sc88ProCmd::SetPartMute { part: 0, muted: true }, &mut q);
+    assert_eq!(state.parts[0].level, 100);
+    let pkt = q.pop_ready().unwrap();
+    assert_eq!(pkt.as_slice()[5..9], [0x40, 0x11, 0x19, 0x00]);
+
+    q.advance_ms(30);
+    dev.apply_edit(&mut state, Sc88ProCmd::SetPartMute { part: 0, muted: false }, &mut q);
+    let pkt = q.pop_ready().unwrap();
+    assert_eq!(pkt.as_slice()[5..9], [0x40, 0x11, 0x19, 0x64]);
+
+    q.advance_ms(30);
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::PartPitchBendRange(0),
+            value: 0x4C,
+        },
+        &mut q,
+    );
+    let pkt = q.pop_ready().unwrap();
+    assert_eq!(pkt.as_slice()[5..9], [0x40, 0x21, 0x10, 0x4C]);
+
+    q.advance_ms(30);
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::PartFineTune(0),
+            value: 0x48,
+        },
+        &mut q,
+    );
+    let pkt = q.pop_ready().unwrap();
+    assert_eq!(pkt.as_slice()[5..10], [0x40, 0x11, 0x2A, 0x48, 0x00]);
+
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::PartPortamentoOn(0),
+            value: 1,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::PartPortamentoTime(0),
+            value: 42,
+        },
+        &mut q,
+    );
+    let p_on = q.pop_ready().unwrap();
+    let p_tm = q.pop_ready().unwrap();
+    assert_eq!(p_on.as_slice(), &[0xB0, 65, 127]);
+    assert_eq!(p_tm.as_slice(), &[0xB0, 5, 42]);
+}
+
+#[test]
+fn diff_states_emits_only_changed_global_efx_and_part_messages() {
+    let dev = Sc88Pro::new();
+    let mut from = Sc88ProState::default();
+    let mut discard = OutboundQueue::default();
+
+    dev.apply_edit(
+        &mut from,
+        Sc88ProCmd::SetEfxType {
+            type_msb: 0x01,
+            type_lsb: 0x11,
+        },
+        &mut discard,
+    );
+    dev.apply_edit(
+        &mut from,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::PartCutoff(0),
+            value: 80,
+        },
+        &mut discard,
+    );
+    dev.apply_edit(
+        &mut from,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::ReverbLevel,
+            value: 90,
+        },
+        &mut discard,
+    );
+
+    let mut q = OutboundQueue::default();
+    dev.diff_states(&from, &from, &mut q);
+    assert!(q.is_empty());
+
+    let mut to = from.clone();
+    to.reverb.time = 100;
+    to.efx.params[0] = to.efx.params[0].wrapping_add(5) & 0x7F;
+    to.parts[1].pan = 0x20;
+
+    dev.diff_states(&from, &to, &mut q);
+    let pkts = drain_all_packets(&mut q);
+    let addrs: Vec<[u8; 3]> = pkts
+        .iter()
+        .filter(|p| p.is_sysex)
+        .map(|p| [p.as_slice()[5], p.as_slice()[6], p.as_slice()[7]])
+        .collect();
+    assert_eq!(
+        addrs,
+        vec![
+            [0x40, 0x01, 0x34],
+            [0x40, 0x03, 0x03],
+            [0x40, 0x12, 0x1C],
+        ]
+    );
+}
+
+#[test]
+fn sync_scope_active_part_and_efx_only_are_strictly_scoped() {
+    let dev = Sc88Pro::new();
+    let mut state = Sc88ProState::default();
+    let mut discard = OutboundQueue::default();
+
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::ReverbLevel,
+            value: 110,
+        },
+        &mut discard,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetEfxType {
+            type_msb: 0x01,
+            type_lsb: 0x11,
+        },
+        &mut discard,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::EfxControlSource1,
+            value: 1,
+        },
+        &mut discard,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::EfxControlDepth1,
+            value: 100,
+        },
+        &mut discard,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::PartCutoff(0),
+            value: 95,
+        },
+        &mut discard,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::PartCutoff(2),
+            value: 40,
+        },
+        &mut discard,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetPartEfxEnabled {
+            part: 2,
+            enabled: true,
+        },
+        &mut discard,
+    );
+    state.selected_part = 2;
+
+    let mut q_part = OutboundQueue::default();
+    dev.sync_scope(&state, SyncScope::ActivePart, &mut q_part);
+    let part_pkts = drain_all_packets(&mut q_part);
+    let part_addrs: Vec<[u8; 3]> = part_pkts
+        .iter()
+        .map(|p| [p.as_slice()[5], p.as_slice()[6], p.as_slice()[7]])
+        .collect();
+    assert!(part_addrs.contains(&[0x40, 0x43, 0x00]));
+    assert!(part_addrs.contains(&[0x40, 0x13, 0x00]));
+    assert!(part_addrs.contains(&[0x40, 0x13, 0x32]));
+    assert!(part_addrs.contains(&[0x40, 0x43, 0x22]));
+    assert!(part_addrs.iter().all(|a| a[1] == 0x13 || a[1] == 0x23 || a[1] == 0x43));
+
+    let mut q_efx = OutboundQueue::default();
+    dev.sync_scope(&state, SyncScope::EfxOnly, &mut q_efx);
+    let efx_pkts = drain_all_packets(&mut q_efx);
+    let efx_addrs: Vec<[u8; 3]> = efx_pkts
+        .iter()
+        .map(|p| [p.as_slice()[5], p.as_slice()[6], p.as_slice()[7]])
+        .collect();
+    assert_eq!(efx_addrs[0], [0x40, 0x03, 0x00]);
+    assert!(efx_addrs.contains(&[0x40, 0x03, 0x1B]));
+    assert!(efx_addrs.contains(&[0x40, 0x03, 0x1C]));
+    assert!(efx_addrs.contains(&[0x40, 0x03, 0x1D]));
+    assert!(efx_addrs.contains(&[0x40, 0x03, 0x1E]));
+    assert!(efx_addrs.contains(&[0x40, 0x43, 0x22]));
+    assert!(efx_addrs
+        .iter()
+        .all(|a| a[1] == 0x03 || ((0x40..=0x4F).contains(&a[1]) && a[2] == 0x22)));
+}
+
+#[test]
+fn golden_rq1_all_and_bulk_scopes() {
+    let all_pkt = encode_gs_rq1(0x10, [0x0C, 0x00, 0x00], [0x00, 0x00, 0x00]);
+    assert_eq!(all_pkt.coalesce_key, None);
+    assert_eq!(
+        all_pkt.as_slice(),
+        &[0xF0, 0x41, 0x10, 0x42, 0x11, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x74, 0xF7]
+    );
+
+    let expected_scopes: &[(Sc88ProPullScope, [u8; 3], u8)] = &[
+        (Sc88ProPullScope::All, [0x00, 0x00, 0x00], 0x74),
+        (Sc88ProPullScope::All1, [0x00, 0x00, 0x01], 0x73),
+        (Sc88ProPullScope::All2, [0x00, 0x00, 0x02], 0x72),
+        (Sc88ProPullScope::PartGroupA, [0x00, 0x00, 0x10], 0x64),
+        (Sc88ProPullScope::ActiveSession, [0x00, 0x00, 0x11], 0x63),
+        (Sc88ProPullScope::UserInstruments, [0x00, 0x01, 0x00], 0x73),
+        (Sc88ProPullScope::UserInstruments64, [0x00, 0x01, 0x40], 0x33),
+        (Sc88ProPullScope::UserInstruments65, [0x00, 0x01, 0x41], 0x32),
+        (Sc88ProPullScope::UserDrumSets, [0x00, 0x02, 0x00], 0x72),
+        (Sc88ProPullScope::UserDrumSet65, [0x00, 0x02, 0x40], 0x32),
+        (Sc88ProPullScope::UserDrumSet66, [0x00, 0x02, 0x41], 0x31),
+        (Sc88ProPullScope::UserEffects, [0x00, 0x03, 0x00], 0x71),
+        (Sc88ProPullScope::UserPatches, [0x00, 0x04, 0x00], 0x70),
+    ];
+
+    for &(scope, size, csum) in expected_scopes {
+        assert_eq!(scope.bulk_size_bytes(), Some(size));
+        let pkt = encode_gs_rq1(0x10, [0x0C, 0x00, 0x00], size);
+        assert_eq!(
+            pkt.as_slice(),
+            &[
+                0xF0, 0x41, 0x10, 0x42, 0x11, 0x0C, 0x00, 0x00, size[0], size[1], size[2], csum,
+                0xF7
+            ]
+        );
+    }
+
+    let dev = Sc88Pro::new();
+    let state = Sc88ProState::default();
+    let mut q = OutboundQueue::default();
+    dev.request_hardware_state(&state, &mut q);
+    let pkts = drain_all_packets(&mut q);
+    assert!(!pkts.is_empty());
+    assert!(!pkts.iter().any(|p| p.as_slice() == all_pkt.as_slice()));
+}
+
+#[test]
+fn multibyte_dt1_ingestion_part_remapping_and_checksum_validation() {
+    let dev = Sc88Pro::new();
+    let mut state = Sc88ProState::default();
+
+    for rt in 0xF8u8..=0xFFu8 {
+        assert_eq!(dev.ingest_hardware_midi(&mut state, 0, &[rt]), IngestOutcome::Ignored);
+    }
+
+    let mut bad_eq = encode_gs_dt1(0, 0x10, [0x40, 0x02, 0x00], &[1, 0x4A, 1, 0x3A], false);
+    let len = bad_eq.as_slice().len();
+    bad_eq.bytes[len - 2] ^= 0x01;
+    let before = state.clone();
+    assert_eq!(
+        dev.ingest_hardware_midi(&mut state, 0, bad_eq.as_slice()),
+        IngestOutcome::Ignored
+    );
+    assert_eq!(state, before);
+
+    let eq_pkt = encode_gs_dt1(0, 0x10, [0x40, 0x02, 0x00], &[1, 0x4A, 1, 0x3A], false);
+    let out = dev.ingest_hardware_midi(&mut state, 0, eq_pkt.as_slice());
+    assert!(out.is_state_changed());
+    assert_eq!(state.eq.low_freq, 1);
+    assert_eq!(state.eq.low_gain, 0x4A);
+    assert_eq!(state.eq.high_freq, 1);
+    assert_eq!(state.eq.high_gain, 0x3A);
+
+    for (mid, expected_idx, level_val) in [(0x10u8, 9usize, 77u8), (0x11, 0, 88), (0x1F, 15, 99)] {
+        let pkt = encode_gs_dt1(0, 0x10, [0x40, mid, 0x19], &[level_val], false);
+        let res = dev.ingest_hardware_midi(&mut state, 0, pkt.as_slice());
+        assert_eq!(
+            res,
+            IngestOutcome::StateChanged {
+                touched_param: Some(Sc88ProParamId::PartLevel(expected_idx as u8)),
+                request_pull: false,
+            }
+        );
+        assert_eq!(state.parts[expected_idx].level, level_val);
+    }
+}
+
+#[test]
+fn full_syx_export_and_ingest_roundtrip_and_raw_archive_capture() {
+    use midi_host_core::split_syx_frames;
+
+    let dev = Sc88Pro::new();
+    let mut src = Sc88ProState::default();
+    let mut discard = OutboundQueue::default();
+
+    src.double_module_mode = true;
+    src.reverb.r#macro = 5;
+    src.reverb.level = 82;
+    src.reverb.predelay_time = 24;
+    src.chorus.r#macro = 4;
+    src.chorus.send_to_reverb = 35;
+    src.chorus.send_to_delay = 18;
+    src.delay.r#macro = 6;
+    src.delay.time_center = 0x5A;
+    src.delay.time_ratio_left = 18;
+    src.delay.time_ratio_right = 30;
+    src.delay.level_left = 90;
+    src.delay.level_right = 75;
+    src.delay.feedback = 44;
+    src.delay.send_to_reverb = 22;
+    src.eq.low_freq = 1;
+    src.eq.low_gain = 0x48;
+    src.eq.high_freq = 1;
+    src.eq.high_gain = 0x3A;
+
+    dev.apply_edit(
+        &mut src,
+        Sc88ProCmd::SetEfxType {
+            type_msb: 0x01,
+            type_lsb: 0x00,
+        },
+        &mut discard,
+    );
+    dev.apply_edit(
+        &mut src,
+        Sc88ProCmd::SetEfxParam {
+            param_index: 5,
+            value: 84,
+        },
+        &mut discard,
+    );
+    src.efx.send_to_reverb = 55;
+    src.efx.send_to_chorus = 25;
+    src.efx.send_to_delay = 15;
+    src.efx.control_source_1 = 16;
+    src.efx.control_depth_1 = 110;
+    src.efx.send_eq_switch = false;
+
+    src.parts[0].map = ToneMap::Sc88;
+    src.parts[0].bank_msb = 8;
+    src.parts[0].program = 24;
+    src.parts[0].level = 112;
+    src.parts[0].pan = 32;
+    src.parts[0].cutoff = 82;
+    src.parts[0].resonance = 76;
+    src.parts[0].attack = 54;
+    src.parts[0].decay = 70;
+    src.parts[0].release = 78;
+    src.parts[0].fine_tune = 72;
+    src.parts[0].pitch_bend_range = 0x4C;
+    src.parts[0].efx_enabled = true;
+    src.parts[0].eq_enabled = false;
+    src.parts[0].output_assign = 2;
+
+    src.parts[9].map = ToneMap::Sc55;
+    src.parts[9].program = 16;
+    src.parts[9].delay_send = 45;
+
+    src.parts[15].midi_channel = 12;
+    src.parts[15].set_rhythm_mode(RhythmMode::DrumMap2);
+    src.parts[15].reverb_send = 95;
+    src.parts[15].chorus_send = 50;
+
+    let syx = Sc88Pro::export_syx(&src, false);
+    assert!(!syx.is_empty());
+
+    let mut dst = Sc88ProState::default();
+    for frame in split_syx_frames(&syx) {
+        let outcome = dev.ingest_hardware_midi(&mut dst, 0, frame);
+        assert!(outcome.is_state_changed());
+    }
+
+    assert_eq!(dst.double_module_mode, src.double_module_mode);
+    assert_eq!(dst.reverb, src.reverb);
+    assert_eq!(dst.chorus, src.chorus);
+    assert_eq!(dst.delay, src.delay);
+    assert_eq!(dst.eq, src.eq);
+    assert_eq!(dst.efx, src.efx);
+    assert_eq!(dst.parts[0].map, src.parts[0].map);
+    assert_eq!(dst.parts[0].bank_msb, src.parts[0].bank_msb);
+    assert_eq!(dst.parts[0].program, src.parts[0].program);
+    assert_eq!(dst.parts[0].level, src.parts[0].level);
+    assert_eq!(dst.parts[0].pan, src.parts[0].pan);
+    assert_eq!(dst.parts[0].cutoff, src.parts[0].cutoff);
+    assert_eq!(dst.parts[0].resonance, src.parts[0].resonance);
+    assert_eq!(dst.parts[0].attack, src.parts[0].attack);
+    assert_eq!(dst.parts[0].decay, src.parts[0].decay);
+    assert_eq!(dst.parts[0].release, src.parts[0].release);
+    assert_eq!(dst.parts[0].fine_tune, src.parts[0].fine_tune);
+    assert_eq!(dst.parts[0].pitch_bend_range, src.parts[0].pitch_bend_range);
+    assert_eq!(dst.parts[0].efx_enabled, src.parts[0].efx_enabled);
+    assert_eq!(dst.parts[0].eq_enabled, src.parts[0].eq_enabled);
+    assert_eq!(dst.parts[0].output_assign, src.parts[0].output_assign);
+    assert_eq!(dst.parts[9], src.parts[9]);
+    assert_eq!(dst.parts[15], src.parts[15]);
+
+    let mut archive_state = Sc88ProState::default();
+    let mut req_q = OutboundQueue::default();
+    dev.apply_edit(
+        &mut archive_state,
+        Sc88ProCmd::StartRawSyxArchive(Sc88ProPullScope::All),
+        &mut req_q,
+    );
+    let bulk1 = encode_gs_dt1(0, 0x10, [0x08, 0x00, 0x00], &[1, 2, 3, 4], false);
+    let bulk2 = encode_gs_dt1(0, 0x10, [0x2A, 0x00, 0x00], &[5, 6, 7, 8], false);
+    assert_eq!(
+        dev.ingest_hardware_midi(&mut archive_state, 0, bulk1.as_slice()),
+        IngestOutcome::Partial
+    );
+    assert_eq!(
+        dev.ingest_hardware_midi(&mut archive_state, 0, bulk2.as_slice()),
+        IngestOutcome::Partial
+    );
+    let snap = archive_state.syx_capture.snapshot();
+    assert_eq!(snap.packet_count, 2);
+    let mut expected_archive = Vec::new();
+    expected_archive.extend_from_slice(bulk1.as_slice());
+    expected_archive.extend_from_slice(bulk2.as_slice());
+    assert_eq!(archive_state.syx_capture.bytes(), expected_archive);
+}
+
+#[test]
+fn golden_mod_matrix_cc1_cc2_eq_and_random_pan_across_parts_1_10_16() {
+    let dev = Sc88Pro::new();
+    let mut state = Sc88ProState::default();
+    let mut q = OutboundQueue::default();
+
+    for (part, exp_mid, src, dst, val) in [
+        (0u8, 0x21u8, ModSource::Mod, ModDest::TvfCutoff, 0x60u8),
+        (9u8, 0x20u8, ModSource::Cc1, ModDest::Lfo1TvaDepth, 0x55u8),
+        (15u8, 0x2Fu8, ModSource::Cc2, ModDest::Pitch, 0x4Cu8),
+    ] {
+        q.clear();
+        let lsb = PartModMatrix::addr_lsb(src, dst);
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::PartModDepth {
+                    part,
+                    source: src,
+                    dest: dst,
+                },
+                value: val,
+            },
+            &mut q,
+        );
+        let pkt = q.pop_ready().unwrap();
+        let sum = (0x40u32 + u32::from(exp_mid) + u32::from(lsb) + u32::from(val)) % 128;
+        let csum = ((128 - sum) % 128) as u8;
+        assert_eq!(
+            pkt.as_slice(),
+            &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, exp_mid, lsb, val, csum, 0xF7]
+        );
+    }
+
+    for (part, exp_mid) in [(0u8, 0x11u8), (9u8, 0x10u8), (15u8, 0x1Fu8)] {
+        q.clear();
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::PartCc1Controller(part),
+                value: 74,
+            },
+            &mut q,
+        );
+        let p1 = q.pop_ready().unwrap();
+        let sum1 = (0x40u32 + u32::from(exp_mid) + 0x1F + 74) % 128;
+        let cs1 = ((128 - sum1) % 128) as u8;
+        assert_eq!(
+            p1.as_slice(),
+            &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, exp_mid, 0x1F, 74, cs1, 0xF7]
+        );
+
+        q.advance_ms(30);
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::PartCc2Controller(part),
+                value: 71,
+            },
+            &mut q,
+        );
+        let p2 = q.pop_ready().unwrap();
+        let sum2 = (0x40u32 + u32::from(exp_mid) + 0x20 + 71) % 128;
+        let cs2 = ((128 - sum2) % 128) as u8;
+        assert_eq!(
+            p2.as_slice(),
+            &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, exp_mid, 0x20, 71, cs2, 0xF7]
+        );
+    }
+
+    for (part, exp_mid) in [(0u8, 0x41u8), (9u8, 0x40u8), (15u8, 0x4Fu8)] {
+        q.clear();
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetPartEqEnabled {
+                part,
+                enabled: false,
+            },
+            &mut q,
+        );
+        let pkt = q.pop_ready().unwrap();
+        let sum = (0x40u32 + u32::from(exp_mid) + 0x20) % 128;
+        let cs = ((128 - sum) % 128) as u8;
+        assert_eq!(
+            pkt.as_slice(),
+            &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, exp_mid, 0x20, 0x00, cs, 0xF7]
+        );
+    }
+
+    q.clear();
+    dev.set_param_norm(&mut state, &Sc88ProParamId::PartPan(0), 0.0, &mut q);
+    assert_eq!(state.parts[0].pan, 1);
+    assert!(!state.parts[0].random_pan);
+    let p_left = q.pop_ready().unwrap();
+    assert_eq!(
+        p_left.as_slice(),
+        &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x1C, 0x01, 0x12, 0xF7]
+    );
+
+    q.advance_ms(30);
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetPartRandomPan {
+            part: 0,
+            enabled: true,
+        },
+        &mut q,
+    );
+    assert!(state.parts[0].random_pan);
+    assert_eq!(state.parts[0].pan, 1);
+    let p_rnd = q.pop_ready().unwrap();
+    assert_eq!(
+        p_rnd.as_slice(),
+        &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x1C, 0x00, 0x13, 0xF7]
+    );
+
+    q.advance_ms(30);
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetPartRandomPan {
+            part: 0,
+            enabled: false,
+        },
+        &mut q,
+    );
+    assert!(!state.parts[0].random_pan);
+    let p_restored = q.pop_ready().unwrap();
+    assert_eq!(
+        p_restored.as_slice(),
+        &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x1C, 0x01, 0x12, 0xF7]
+    );
+}
+
+#[test]
+fn multibyte_dt1_roundtrip_all_mod_matrix_slots_cc1_cc2_eq_and_random_pan() {
+    let dev = Sc88Pro::new();
+
+    for part_idx in [0u8, 9u8, 15u8] {
+        let mut src = Sc88ProState::default();
+        let p = &mut src.parts[usize::from(part_idx)];
+        p.mod_matrix.cc1_num = 74;
+        p.mod_matrix.cc2_num = 71;
+        p.eq_enabled = false;
+        p.pan = 1;
+        p.random_pan = true;
+
+        for (r, &src_kind) in ModSource::ALL.iter().enumerate() {
+            for (c, &dst_kind) in ModDest::ALL.iter().enumerate() {
+                let (min_v, max_v) = PartModMatrix::bounds(src_kind, dst_kind);
+                let mut val = min_v + (((r * 13 + c * 7 + 5) as u8) % (max_v - min_v + 1));
+                if val == PartModMatrix::default_raw(src_kind, dst_kind) {
+                    val = if val < max_v { val + 1 } else { val - 1 };
+                }
+                p.mod_matrix.set(src_kind, dst_kind, val);
+                if src_kind == ModSource::Bend && dst_kind == ModDest::Pitch {
+                    p.pitch_bend_range = val;
+                }
+            }
+        }
+
+        let mut q = OutboundQueue::default();
+        dev.sync_hardware(&src, &mut q);
+        let syx = midi_host_core::drain_syx_bytes(&mut q);
+        let mut dst = Sc88ProState::default();
+        for frame in midi_host_core::split_syx_frames(&syx) {
+            let out = dev.ingest_hardware_midi(&mut dst, 0, frame);
+            assert!(out.is_state_changed());
+        }
+
+        let dp = &dst.parts[usize::from(part_idx)];
+        assert_eq!(dp.mod_matrix, src.parts[usize::from(part_idx)].mod_matrix);
+        assert_eq!(
+            dp.pitch_bend_range,
+            src.parts[usize::from(part_idx)].pitch_bend_range
+        );
+        assert_eq!(dp.mod_matrix.cc1_num, 74);
+        assert_eq!(dp.mod_matrix.cc2_num, 71);
+        assert!(!dp.eq_enabled);
+        assert!(dp.random_pan);
+
+        let mut block_bytes = [0u8; 0x5B];
+        for src_kind in ModSource::ALL {
+            for dst_kind in ModDest::ALL {
+                let lsb = PartModMatrix::addr_lsb(src_kind, dst_kind);
+                block_bytes[usize::from(lsb)] =
+                    src.parts[usize::from(part_idx)].mod_matrix.get(src_kind, dst_kind);
+            }
+        }
+        let bulk_mod = encode_gs_dt1(
+            0,
+            0x10,
+            [0x40, part_ctrl_addr_mid(part_idx), 0x00],
+            &block_bytes,
+            false,
+        );
+        let mut dst_bulk = Sc88ProState::default();
+        let out_bulk = dev.ingest_hardware_midi(&mut dst_bulk, 0, bulk_mod.as_slice());
+        assert!(out_bulk.is_state_changed());
+        assert_eq!(
+            dst_bulk.parts[usize::from(part_idx)].mod_matrix.cells,
+            src.parts[usize::from(part_idx)].mod_matrix.cells
+        );
+        assert_eq!(
+            dst_bulk.parts[usize::from(part_idx)].pitch_bend_range,
+            src.parts[usize::from(part_idx)].pitch_bend_range
+        );
+    }
+
+    let mut s = Sc88ProState::default();
+    let cc_pkt = encode_gs_dt1(0, 0x10, [0x40, 0x11, 0x1F], &[80, 81], false);
+    assert!(dev.ingest_hardware_midi(&mut s, 0, cc_pkt.as_slice()).is_state_changed());
+    assert_eq!(s.parts[0].mod_matrix.cc1_num, 80);
+    assert_eq!(s.parts[0].mod_matrix.cc2_num, 81);
+
+    let ext_pkt = encode_gs_dt1(0, 0x10, [0x40, 0x41, 0x20], &[0x00, 0x02, 0x01], false);
+    assert!(dev.ingest_hardware_midi(&mut s, 0, ext_pkt.as_slice()).is_state_changed());
+    assert!(!s.parts[0].eq_enabled);
+    assert_eq!(s.parts[0].output_assign, 2);
+    assert!(s.parts[0].efx_enabled);
+
+    let rnd_pkt = encode_gs_dt1(0, 0x10, [0x40, 0x11, 0x1C], &[0x00], false);
+    assert_eq!(
+        dev.ingest_hardware_midi(&mut s, 0, rnd_pkt.as_slice()),
+        IngestOutcome::StateChanged {
+            touched_param: Some(Sc88ProParamId::PartRandomPan(0)),
+            request_pull: false,
+        }
+    );
+    assert!(s.parts[0].random_pan);
+    assert_eq!(s.parts[0].pan, 64);
+
+    assert!(dev.ingest_hardware_midi(&mut s, 0, &[0xB0, 10, 0]).is_state_changed());
+    assert!(!s.parts[0].random_pan);
+    assert_eq!(s.parts[0].pan, 1);
+}
+
+#[test]
+fn gs_params_schema_parity_and_param_formatters() {
+    let cat = catalog();
+    let dev = Sc88Pro::new();
+    let state = Sc88ProState::default();
+
+    assert_eq!(cat.gs_params.sections.patch_part_controllers.len(), 66);
+    for entry in &cat.gs_params.sections.patch_part_controllers {
+        let lsb = entry.address_bytes[2];
+        let (src, dst) = PartModMatrix::decode_addr_lsb(lsb)
+            .expect("every gs_params controller entry must map to (ModSource, ModDest)");
+        assert_eq!(
+            PartModMatrix::bounds(src, dst),
+            (entry.min, entry.max),
+            "bounds mismatch for {}",
+            entry.address_hex
+        );
+        let Some(GsDefaultValue::Single(exp_def)) = entry.default else {
+            panic!("expected single default for {}", entry.address_hex);
+        };
+        assert_eq!(
+            PartModMatrix::default_raw(src, dst),
+            exp_def,
+            "default mismatch for {}",
+            entry.address_hex
+        );
+        assert_eq!(
+            PartModMatrix::bipolar_center(src, dst),
+            entry.bipolar_center,
+            "bipolar_center mismatch for {}",
+            entry.address_hex
+        );
+    }
+
+    assert_eq!(
+        dev.default_param_norm(&Sc88ProParamId::PartModDepth {
+            part: 0,
+            source: ModSource::Mod,
+            dest: ModDest::Lfo1PitchDepth,
+        })
+        .map(|n| (n * 127.0).round() as u8),
+        Some(10)
+    );
+    assert_eq!(
+        dev.format_param_value(
+            &state,
+            &Sc88ProParamId::PartModDepth {
+                part: 0,
+                source: ModSource::Bend,
+                dest: ModDest::Pitch,
+            }
+        ),
+        Some("2 st".to_string())
+    );
+    assert_eq!(
+        dev.format_param_value(&state, &Sc88ProParamId::PartCc1Controller(0)),
+        Some("CC#16".to_string())
+    );
+    assert_eq!(
+        dev.format_param_value(&state, &Sc88ProParamId::PartCc2Controller(0)),
+        Some("CC#17".to_string())
+    );
+    assert_eq!(
+        dev.format_param_value(&state, &Sc88ProParamId::PartEqEnabled(0)),
+        Some("ON".to_string())
+    );
+    assert_eq!(
+        dev.format_param_value(&state, &Sc88ProParamId::PartPan(0)),
+        Some("C".to_string())
+    );
+    assert_eq!(
+        dev.format_param_value(&state, &Sc88ProParamId::PartRandomPan(0)),
+        Some("Normal".to_string())
+    );
+}
+
+#[test]
+fn golden_rhythm_mode_and_all_drum_setup_41_m1_to_m9_bytes() {
+    let dev = Sc88Pro::new();
+    let mut state = Sc88ProState::default();
+    let mut q = OutboundQueue::default();
+
+    for (part, exp_mid, mode) in [
+        (0u8, 0x11u8, RhythmMode::DrumMap2),
+        (9u8, 0x10u8, RhythmMode::Normal),
+        (15u8, 0x1Fu8, RhythmMode::DrumMap1),
+    ] {
+        q.clear();
+        dev.apply_edit(&mut state, Sc88ProCmd::SetPartRhythmMode { part, mode }, &mut q);
+        let pkt = q.pop_ready().unwrap();
+        let val = mode.as_u8();
+        let sum = (0x40u32 + u32::from(exp_mid) + 0x15 + u32::from(val)) % 128;
+        let csum = ((128 - sum) % 128) as u8;
+        assert_eq!(
+            pkt.as_slice(),
+            &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, exp_mid, 0x15, val, csum, 0xF7]
+        );
+        assert_eq!(pkt.coalesce_key, None);
+    }
+
+    let test_vals: [(DrumNoteField, u8, u8); 9] = [
+        (DrumNoteField::PitchCoarse, 1, 48),
+        (DrumNoteField::Level, 2, 110),
+        (DrumNoteField::AssignGroup, 3, 7),
+        (DrumNoteField::Pan, 4, 0x00),
+        (DrumNoteField::ReverbSend, 5, 80),
+        (DrumNoteField::ChorusSend, 6, 32),
+        (DrumNoteField::RxNoteOff, 7, 1),
+        (DrumNoteField::RxNoteOn, 8, 0),
+        (DrumNoteField::DelaySend, 9, 45),
+    ];
+    let note = 36u8;
+    for map in [0u8, 1u8] {
+        for (field, nibble, val) in test_vals {
+            q.clear();
+            dev.apply_edit(
+                &mut state,
+                Sc88ProCmd::SetParamRaw {
+                    id: Sc88ProParamId::DrumNote { map, note, field },
+                    value: val,
+                },
+                &mut q,
+            );
+            let pkt = q.pop_ready().unwrap();
+            let mid = (map << 4) | nibble;
+            let sum = (0x41u32 + u32::from(mid) + u32::from(note) + u32::from(val)) % 128;
+            let csum = ((128 - sum) % 128) as u8;
+            assert_eq!(
+                pkt.as_slice(),
+                &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x41, mid, note, val, csum, 0xF7]
+            );
+        }
+    }
+}
+
+#[test]
+fn sparse_drum_diff_reset_sync_scope_and_context_bank() {
+    let dev = Sc88Pro::new();
+    let mut state = Sc88ProState::default();
+    let mut q = OutboundQueue::default();
+
+    dev.sync_hardware(&state, &mut q);
+    let pkts = drain_all_packets(&mut q);
+    assert!(!pkts.iter().any(|p| p.is_sysex && p.as_slice()[5] == 0x41));
+
+    let mut discard = OutboundQueue::default();
+    let id_pitch = Sc88ProParamId::DrumNote {
+        map: 0,
+        note: 36,
+        field: DrumNoteField::PitchCoarse,
+    };
+    let id_level = Sc88ProParamId::DrumNote {
+        map: 0,
+        note: 36,
+        field: DrumNoteField::Level,
+    };
+    let id_rev = Sc88ProParamId::DrumNote {
+        map: 0,
+        note: 36,
+        field: DrumNoteField::ReverbSend,
+    };
+    assert!(!dev.is_param_dirty(&state, &id_pitch));
+
+    dev.apply_edit(&mut state, Sc88ProCmd::SetParamRaw { id: id_pitch, value: 40 }, &mut discard);
+    dev.apply_edit(&mut state, Sc88ProCmd::SetParamRaw { id: id_level, value: 105 }, &mut discard);
+    assert!(dev.is_param_dirty(&state, &id_pitch));
+    assert!(dev.is_param_dirty(&state, &id_level));
+    assert!(!dev.is_param_dirty(&state, &id_rev));
+
+    q.clear();
+    dev.sync_hardware(&state, &mut q);
+    let drum_addrs: Vec<[u8; 3]> = drain_all_packets(&mut q)
+        .into_iter()
+        .filter(|p| p.is_sysex && p.as_slice()[5] == 0x41)
+        .map(|p| [p.as_slice()[5], p.as_slice()[6], p.as_slice()[7]])
+        .collect();
+    assert_eq!(drum_addrs, vec![[0x41, 0x01, 36], [0x41, 0x02, 36]]);
+
+    state.selected_part = 9;
+    q.clear();
+    dev.sync_scope(&state, SyncScope::ActivePart, &mut q);
+    let scope_addrs: Vec<[u8; 3]> = drain_all_packets(&mut q)
+        .into_iter()
+        .filter(|p| p.is_sysex)
+        .map(|p| [p.as_slice()[5], p.as_slice()[6], p.as_slice()[7]])
+        .collect();
+    assert!(scope_addrs.contains(&[0x41, 0x01, 36]));
+    assert!(scope_addrs.contains(&[0x41, 0x02, 36]));
+
+    q.clear();
+    dev.apply_edit(&mut state, Sc88ProCmd::ResetDrumNote { map: 0, note: 36 }, &mut q);
+    assert!(!state.drum_maps[0].contains_key(&36));
+    assert!(!dev.is_param_dirty(&state, &id_pitch));
+    let reset_addrs: Vec<[u8; 3]> = drain_all_packets(&mut q)
+        .into_iter()
+        .map(|p| [p.as_slice()[5], p.as_slice()[6], p.as_slice()[7]])
+        .collect();
+    assert_eq!(reset_addrs, vec![[0x41, 0x01, 36], [0x41, 0x02, 36]]);
+
+    q.clear();
+    dev.sync_hardware(&state, &mut q);
+    assert!(!drain_all_packets(&mut q)
+        .iter()
+        .any(|p| p.is_sysex && p.as_slice()[5] == 0x41));
+
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::DrumNote {
+                map: 1,
+                note: 38,
+                field: DrumNoteField::Pan,
+            },
+            value: 20,
+        },
+        &mut discard,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::DrumNote {
+                map: 1,
+                note: 42,
+                field: DrumNoteField::DelaySend,
+            },
+            value: 55,
+        },
+        &mut discard,
+    );
+    assert_eq!(state.drum_maps[1].len(), 2);
+    q.clear();
+    dev.apply_edit(&mut state, Sc88ProCmd::ResetDrumMap(1), &mut q);
+    assert!(state.drum_maps[1].is_empty());
+    assert_eq!(drain_all_packets(&mut q).len(), 2);
+
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SelectDrumNote { map: 1, note: 42 },
+        &mut discard,
+    );
+    let bank = dev.context_bank(&state, 6);
+    assert_eq!(
+        bank,
+        [
+            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::PitchCoarse }),
+            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::Level }),
+            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::Pan }),
+            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::ReverbSend }),
+            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::ChorusSend }),
+            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::DelaySend }),
+            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::AssignGroup }),
+            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::RxNoteOff }),
+        ]
+    );
+}
+
+#[test]
+fn multibyte_drum_dt1_ingest_syx_roundtrip_and_gs_params_parity() {
+    let dev = Sc88Pro::new();
+    let mut src = Sc88ProState::default();
+    let mut discard = OutboundQueue::default();
+
+    dev.apply_edit(
+        &mut src,
+        Sc88ProCmd::SetPartRhythmMode {
+            part: 10,
+            mode: RhythmMode::DrumMap2,
+        },
+        &mut discard,
+    );
+    dev.apply_edit(
+        &mut src,
+        Sc88ProCmd::SelectDrumSet {
+            part: 10,
+            map: ToneMap::Sc88Pro,
+            program: 25,
+        },
+        &mut discard,
+    );
+
+    let multi1 = encode_gs_dt1(0, 0x10, [0x41, 0x02, 35], &[90, 120, 85, 115], false);
+    let multi2 = encode_gs_dt1(0, 0x10, [0x41, 0x19, 36], &[40, 0, 55], false);
+    let mut ing = Sc88ProState::default();
+    assert!(dev.ingest_hardware_midi(&mut ing, 0, multi1.as_slice()).is_state_changed());
+    assert!(dev.ingest_hardware_midi(&mut ing, 0, multi2.as_slice()).is_state_changed());
+    assert_eq!(ing.drum_maps[0].get(&35).and_then(|d| d.level), Some(90));
+    assert_eq!(ing.drum_maps[0].get(&36).and_then(|d| d.level), Some(120));
+    assert_eq!(ing.drum_maps[0].get(&37).and_then(|d| d.level), Some(85));
+    assert_eq!(ing.drum_maps[0].get(&38).and_then(|d| d.level), Some(115));
+    assert_eq!(ing.drum_maps[1].get(&36).and_then(|d| d.delay_send), Some(40));
+    assert_eq!(ing.drum_maps[1].get(&37).and_then(|d| d.delay_send), Some(0));
+    assert_eq!(ing.drum_maps[1].get(&38).and_then(|d| d.delay_send), Some(55));
+
+    for (map, note, field, val) in [
+        (0u8, 36u8, DrumNoteField::PitchCoarse, 42u8),
+        (0, 36, DrumNoteField::Pan, 0),
+        (0, 38, DrumNoteField::RxNoteOff, 1),
+        (0, 42, DrumNoteField::AssignGroup, 9),
+        (1, 36, DrumNoteField::Level, 118),
+        (1, 39, DrumNoteField::DelaySend, 64),
+        (1, 40, DrumNoteField::RxNoteOn, 0),
+    ] {
+        dev.apply_edit(
+            &mut src,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::DrumNote { map, note, field },
+                value: val,
+            },
+            &mut discard,
+        );
+    }
+
+    let syx = Sc88Pro::export_syx(&src, false);
+    let mut dst = Sc88ProState::default();
+    for frame in midi_host_core::split_syx_frames(&syx) {
+        assert!(dev.ingest_hardware_midi(&mut dst, 0, frame).is_state_changed());
+    }
+    assert_eq!(dst.parts[9].effective_rhythm_mode(), RhythmMode::DrumMap1);
+    assert_eq!(dst.parts[10].effective_rhythm_mode(), RhythmMode::DrumMap2);
+    assert_eq!(dst.parts[10].program, 25);
+    assert_eq!(dst.drum_maps, src.drum_maps);
+
+    let cat = catalog();
+    for entry in &cat.gs_params.sections.drum_part {
+        let nibble = entry.address_bytes[1] & 0x0F;
+        if nibble == 0 {
+            continue;
+        }
+        let field = DrumNoteField::from_addr_nibble(nibble)
+            .expect("every 41 m1..m9 entry must decode to DrumNoteField");
+        assert_eq!(
+            field.bounds(),
+            (entry.min, entry.max),
+            "drum_part bounds mismatch for {}",
+            entry.address_hex
+        );
+    }
+}

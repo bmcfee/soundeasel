@@ -108,7 +108,7 @@ pub fn export_paced_smf(
         }
 
         let (kind, next_delay_us) = if pkt.is_sysex || raw[0] == 0xF0 {
-            if raw.len() < 2 || raw[0] != 0xF0 || *raw.last().unwrap() != 0xF7 {
+            if raw.len() < 2 || raw[0] != 0xF0 || raw.last() != Some(&0xF7) {
                 continue;
             }
             // Strip ONLY the leading 0xF0 byte; midly expects the trailing 0xF7 in the slice.
@@ -156,8 +156,9 @@ pub fn export_paced_smf(
     };
 
     let mut out = Vec::new();
-    smf.write_std(&mut out)
-        .expect("writing SMF to an in-memory Vec<u8> is infallible");
+    if smf.write_std(&mut out).is_err() {
+        return Vec::new();
+    }
     out
 }
 

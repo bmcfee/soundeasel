@@ -1,0 +1,641 @@
+//! Single authoritative parameter descriptor & GS address map for [`Sc88Pro`].
+//!
+//! Every GS address (`40 01`, `40 02`, `40 03`, `40 1x`, `40 2x`, `40 4x`, `41 mx`),
+//! range, barrier behavior, label, raw getter/setter, and value formatter resolves
+//! through the tables defined here.
+
+use midi_host_core::{OutboundQueue};
+
+use crate::data::catalog;
+use crate::protocol::{
+    drum_setup_addr, encode_cc, encode_gs_dt1, gs_block_to_part, part_ctrl_addr_mid,
+    part_ext_addr_mid, part_patch_addr_mid,
+};
+use crate::state::{
+    DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, Sc88ProState,
+};
+
+use super::{Sc88Pro, Sc88ProParamId};
+
+/// Descriptor for a global single-byte GS system parameter (`40 01/02/03 xx`).
+#[derive(Clone, Copy)]
+pub(super) struct GlobalParamSpec {
+    pub(super) id: Sc88ProParamId,
+    pub(super) addr: [u8; 3],
+    pub(super) min: u8,
+    pub(super) max: u8,
+    pub(super) label: &'static str,
+    pub(super) is_barrier: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PartGsSection {
+    /// `40 1x <lsb>` (`part_patch_addr_mid`).
+    Patch,
+    /// `40 4x <lsb>` (`part_ext_addr_mid`).
+    Ext,
+}
+
+/// Descriptor for a single-byte per-part GS parameter (`40 1x xx` or `40 4x xx`).
+#[derive(Clone, Copy)]
+pub(super) struct PartParamSpec {
+    pub(super) make_id: fn(u8) -> Sc88ProParamId,
+    pub(super) section: PartGsSection,
+    pub(super) lsb: u8,
+    pub(super) min: u8,
+    pub(super) max: u8,
+    pub(super) label: &'static str,
+    pub(super) is_barrier: bool,
+}
+
+pub(super) const REVERB_SPECS: &[GlobalParamSpec] = &[
+    GlobalParamSpec { id: Sc88ProParamId::ReverbMacro, addr: [0x40, 0x01, 0x30], min: 0, max: 7, label: "Reverb Macro", is_barrier: true },
+    GlobalParamSpec { id: Sc88ProParamId::ReverbCharacter, addr: [0x40, 0x01, 0x31], min: 0, max: 7, label: "Reverb Character", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::ReverbPreLpf, addr: [0x40, 0x01, 0x32], min: 0, max: 7, label: "Reverb Pre-LPF", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::ReverbLevel, addr: [0x40, 0x01, 0x33], min: 0, max: 127, label: "Reverb Level", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::ReverbTime, addr: [0x40, 0x01, 0x34], min: 0, max: 127, label: "Reverb Time", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::ReverbDelayFeedback, addr: [0x40, 0x01, 0x35], min: 0, max: 127, label: "Reverb Delay Feedback", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::ReverbPredelayTime, addr: [0x40, 0x01, 0x37], min: 0, max: 127, label: "Reverb Pre-Delay Time", is_barrier: false },
+];
+
+pub(super) const CHORUS_SPECS: &[GlobalParamSpec] = &[
+    GlobalParamSpec { id: Sc88ProParamId::ChorusMacro, addr: [0x40, 0x01, 0x38], min: 0, max: 7, label: "Chorus Macro", is_barrier: true },
+    GlobalParamSpec { id: Sc88ProParamId::ChorusPreLpf, addr: [0x40, 0x01, 0x39], min: 0, max: 7, label: "Chorus Pre-LPF", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::ChorusLevel, addr: [0x40, 0x01, 0x3A], min: 0, max: 127, label: "Chorus Level", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::ChorusFeedback, addr: [0x40, 0x01, 0x3B], min: 0, max: 127, label: "Chorus Feedback", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::ChorusDelay, addr: [0x40, 0x01, 0x3C], min: 0, max: 127, label: "Chorus Delay", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::ChorusRate, addr: [0x40, 0x01, 0x3D], min: 0, max: 127, label: "Chorus Rate", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::ChorusDepth, addr: [0x40, 0x01, 0x3E], min: 0, max: 127, label: "Chorus Depth", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::ChorusSendToReverb, addr: [0x40, 0x01, 0x3F], min: 0, max: 127, label: "Chorus Send To Reverb", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::ChorusSendToDelay, addr: [0x40, 0x01, 0x40], min: 0, max: 127, label: "Chorus Send To Delay", is_barrier: false },
+];
+
+pub(super) const DELAY_SPECS: &[GlobalParamSpec] = &[
+    GlobalParamSpec { id: Sc88ProParamId::DelayMacro, addr: [0x40, 0x01, 0x50], min: 0, max: 9, label: "Delay Macro", is_barrier: true },
+    GlobalParamSpec { id: Sc88ProParamId::DelayPreLpf, addr: [0x40, 0x01, 0x51], min: 0, max: 7, label: "Delay Pre-LPF", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::DelayTimeCenter, addr: [0x40, 0x01, 0x52], min: 0x01, max: 0x73, label: "Delay Time Center", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::DelayTimeRatioLeft, addr: [0x40, 0x01, 0x53], min: 0x01, max: 0x78, label: "Delay Time Ratio Left", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::DelayTimeRatioRight, addr: [0x40, 0x01, 0x54], min: 0x01, max: 0x78, label: "Delay Time Ratio Right", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::DelayLevelCenter, addr: [0x40, 0x01, 0x55], min: 0, max: 127, label: "Delay Level Center", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::DelayLevelLeft, addr: [0x40, 0x01, 0x56], min: 0, max: 127, label: "Delay Level Left", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::DelayLevelRight, addr: [0x40, 0x01, 0x57], min: 0, max: 127, label: "Delay Level Right", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::DelayLevel, addr: [0x40, 0x01, 0x58], min: 0, max: 127, label: "Delay Level", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::DelayFeedback, addr: [0x40, 0x01, 0x59], min: 0, max: 127, label: "Delay Feedback", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::DelaySendToReverb, addr: [0x40, 0x01, 0x5A], min: 0, max: 127, label: "Delay Send To Reverb", is_barrier: false },
+];
+
+pub(super) const EQ_SPECS: &[GlobalParamSpec] = &[
+    GlobalParamSpec { id: Sc88ProParamId::EqLowFreq, addr: [0x40, 0x02, 0x00], min: 0, max: 1, label: "EQ Low Freq", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::EqLowGain, addr: [0x40, 0x02, 0x01], min: 0x34, max: 0x4C, label: "EQ Low Gain", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::EqHighFreq, addr: [0x40, 0x02, 0x02], min: 0, max: 1, label: "EQ High Freq", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::EqHighGain, addr: [0x40, 0x02, 0x03], min: 0x34, max: 0x4C, label: "EQ High Gain", is_barrier: false },
+];
+
+pub(super) const EFX_FIXED_SPECS: &[GlobalParamSpec] = &[
+    GlobalParamSpec { id: Sc88ProParamId::EfxSendToReverb, addr: [0x40, 0x03, 0x17], min: 0, max: 127, label: "EFX Send To Reverb", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::EfxSendToChorus, addr: [0x40, 0x03, 0x18], min: 0, max: 127, label: "EFX Send To Chorus", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::EfxSendToDelay, addr: [0x40, 0x03, 0x19], min: 0, max: 127, label: "EFX Send To Delay", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::EfxControlSource1, addr: [0x40, 0x03, 0x1B], min: 0, max: 97, label: "EFX Control Source 1", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::EfxControlDepth1, addr: [0x40, 0x03, 0x1C], min: 0, max: 127, label: "EFX Control Depth 1", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::EfxControlSource2, addr: [0x40, 0x03, 0x1D], min: 0, max: 97, label: "EFX Control Source 2", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::EfxControlDepth2, addr: [0x40, 0x03, 0x1E], min: 0, max: 127, label: "EFX Control Depth 2", is_barrier: false },
+    GlobalParamSpec { id: Sc88ProParamId::EfxSendEqSwitch, addr: [0x40, 0x03, 0x1F], min: 0, max: 1, label: "EFX Send EQ Switch", is_barrier: false },
+];
+
+const GLOBAL_SPEC_GROUPS: &[&[GlobalParamSpec]] = &[
+    REVERB_SPECS,
+    CHORUS_SPECS,
+    DELAY_SPECS,
+    EQ_SPECS,
+    EFX_FIXED_SPECS,
+];
+
+pub(super) const PART_PARAM_SPECS: &[PartParamSpec] = &[
+    PartParamSpec { make_id: Sc88ProParamId::PartRxChannel, section: PartGsSection::Patch, lsb: 0x02, min: 0, max: 16, label: "Rx Channel", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartRhythmMap, section: PartGsSection::Patch, lsb: 0x15, min: 0, max: 2, label: "Rhythm Mode", is_barrier: true },
+    PartParamSpec { make_id: Sc88ProParamId::PartKeyShift, section: PartGsSection::Patch, lsb: 0x16, min: 0x28, max: 0x58, label: "Key Shift", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartLevel, section: PartGsSection::Patch, lsb: 0x19, min: 0, max: 127, label: "Level", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartCc1Controller, section: PartGsSection::Patch, lsb: 0x1F, min: 0, max: 95, label: "CC1 Controller", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartCc2Controller, section: PartGsSection::Patch, lsb: 0x20, min: 0, max: 95, label: "CC2 Controller", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartChorusSend, section: PartGsSection::Patch, lsb: 0x21, min: 0, max: 127, label: "Chorus Send", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartReverbSend, section: PartGsSection::Patch, lsb: 0x22, min: 0, max: 127, label: "Reverb Send", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartDelaySend, section: PartGsSection::Patch, lsb: 0x2C, min: 0, max: 127, label: "Delay Send", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartVibratoRate, section: PartGsSection::Patch, lsb: 0x30, min: 0, max: 127, label: "Vibrato Rate", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartVibratoDepth, section: PartGsSection::Patch, lsb: 0x31, min: 0, max: 127, label: "Vibrato Depth", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartCutoff, section: PartGsSection::Patch, lsb: 0x32, min: 0, max: 127, label: "TVF Cutoff", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartResonance, section: PartGsSection::Patch, lsb: 0x33, min: 0, max: 127, label: "TVF Resonance", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartAttack, section: PartGsSection::Patch, lsb: 0x34, min: 0, max: 127, label: "Env Attack", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartDecay, section: PartGsSection::Patch, lsb: 0x35, min: 0, max: 127, label: "Env Decay", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartRelease, section: PartGsSection::Patch, lsb: 0x36, min: 0, max: 127, label: "Env Release", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartVibratoDelay, section: PartGsSection::Patch, lsb: 0x37, min: 0, max: 127, label: "Vibrato Delay", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartEqEnabled, section: PartGsSection::Ext, lsb: 0x20, min: 0, max: 1, label: "EQ On/Off", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartOutputAssign, section: PartGsSection::Ext, lsb: 0x21, min: 0, max: 3, label: "Output Assign", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartEfxEnabled, section: PartGsSection::Ext, lsb: 0x22, min: 0, max: 1, label: "EFX Assign", is_barrier: false },
+];
+
+pub(super) fn global_spec_by_id(id: &Sc88ProParamId) -> Option<&'static GlobalParamSpec> {
+    for group in GLOBAL_SPEC_GROUPS {
+        if let Some(spec) = group.iter().find(|s| s.id == *id) {
+            return Some(spec);
+        }
+    }
+    None
+}
+
+pub(super) fn global_spec_by_addr(addr: [u8; 3]) -> Option<&'static GlobalParamSpec> {
+    for group in GLOBAL_SPEC_GROUPS {
+        if let Some(spec) = group.iter().find(|s| s.addr == addr) {
+            return Some(spec);
+        }
+    }
+    None
+}
+
+pub(super) fn part_spec_by_id(id: &Sc88ProParamId) -> Option<(u8, &'static PartParamSpec)> {
+    let part = id_part_index(id)?;
+    if part >= 16 {
+        return None;
+    }
+    let spec = PART_PARAM_SPECS.iter().find(|s| (s.make_id)(part) == *id)?;
+    Some((part, spec))
+}
+
+pub(super) fn part_spec_by_addr(section: PartGsSection, lsb: u8) -> Option<&'static PartParamSpec> {
+    PART_PARAM_SPECS
+        .iter()
+        .find(|s| s.section == section && s.lsb == lsb)
+}
+
+fn id_part_index(id: &Sc88ProParamId) -> Option<u8> {
+    use Sc88ProParamId::*;
+    match *id {
+        PartRxChannel(p)
+        | PartLevel(p)
+        | PartPan(p)
+        | PartRandomPan(p)
+        | PartReverbSend(p)
+        | PartChorusSend(p)
+        | PartDelaySend(p)
+        | PartKeyShift(p)
+        | PartPitchBendRange(p)
+        | PartFineTune(p)
+        | PartPortamentoOn(p)
+        | PartPortamentoTime(p)
+        | PartVibratoRate(p)
+        | PartVibratoDepth(p)
+        | PartCutoff(p)
+        | PartResonance(p)
+        | PartAttack(p)
+        | PartDecay(p)
+        | PartRelease(p)
+        | PartVibratoDelay(p)
+        | PartRhythmMap(p)
+        | PartEqEnabled(p)
+        | PartOutputAssign(p)
+        | PartEfxEnabled(p)
+        | PartCc1Controller(p)
+        | PartCc2Controller(p)
+        | PartModDepth { part: p, .. } => Some(p),
+        _ => None,
+    }
+}
+
+impl Sc88Pro {
+    /// Computes the effective hardware Part Level (`0` when muted or silenced by another part's solo).
+    #[inline]
+    pub fn effective_part_level(state: &Sc88ProState, part: u8) -> u8 {
+        if part >= 16 {
+            return 0;
+        }
+        let any_solo = state.parts.iter().any(|p| p.soloed);
+        let p = &state.parts[usize::from(part)];
+        if p.muted || (any_solo && !p.soloed) {
+            0
+        } else {
+            p.level
+        }
+    }
+
+    /// Returns the valid `(min, max)` 7-bit MIDI byte range for `id` in `state`.
+    pub fn param_bounds(state: &Sc88ProState, id: &Sc88ProParamId) -> Option<(u8, u8)> {
+        if let Some((_, spec)) = part_spec_by_id(id) {
+            return Some((spec.min, spec.max));
+        }
+        if let Some(spec) = global_spec_by_id(id) {
+            return Some((spec.min, spec.max));
+        }
+        use Sc88ProParamId::*;
+        match *id {
+            PartPan(p) if p < 16 => Some((1, 127)),
+            PartRandomPan(p) | PartPortamentoOn(p) if p < 16 => Some((0, 1)),
+            PartFineTune(p) | PartPortamentoTime(p) if p < 16 => Some((0, 127)),
+            PartPitchBendRange(p) if p < 16 => Some((0x40, 0x58)),
+            PartModDepth { part, source, dest } if part < 16 => {
+                Some(PartModMatrix::bounds(source, dest))
+            }
+            DrumNote { map, note, field } if map < 2 && note < 128 => Some(field.bounds()),
+            EfxParam(slot) if (1..=20).contains(&slot) => {
+                let algo = catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)?;
+                let param = algo.parameters.iter().find(|p| p.param_index == slot)?;
+                Some((param.min, param.max))
+            }
+            _ => None,
+        }
+    }
+
+    /// Maps a [`Sc88ProParamId`] to its 3-byte Roland GS SysEx parameter address.
+    pub fn param_gs_address(id: &Sc88ProParamId) -> Option<[u8; 3]> {
+        if let Some((part, spec)) = part_spec_by_id(id) {
+            let mid = match spec.section {
+                PartGsSection::Patch => part_patch_addr_mid(part),
+                PartGsSection::Ext => part_ext_addr_mid(part),
+            };
+            return Some([0x40, mid, spec.lsb]);
+        }
+        if let Some(spec) = global_spec_by_id(id) {
+            return Some(spec.addr);
+        }
+        use Sc88ProParamId::*;
+        match *id {
+            PartPan(p) | PartRandomPan(p) if p < 16 => Some([0x40, part_patch_addr_mid(p), 0x1C]),
+            PartFineTune(p) if p < 16 => Some([0x40, part_patch_addr_mid(p), 0x2A]),
+            PartPitchBendRange(p) if p < 16 => Some([0x40, part_ctrl_addr_mid(p), 0x10]),
+            PartModDepth { part, source, dest } if part < 16 => Some([
+                0x40,
+                part_ctrl_addr_mid(part),
+                PartModMatrix::addr_lsb(source, dest),
+            ]),
+            DrumNote { map, note, field } if map < 2 && note < 128 => {
+                Some(drum_setup_addr(map, field.addr_nibble(), note))
+            }
+            EfxParam(slot) if (1..=20).contains(&slot) => Some([0x40, 0x03, slot + 2]),
+            _ => None,
+        }
+    }
+
+    /// Inverse of [`Self::param_gs_address`]: maps a 3-byte GS address + wire byte to [`Sc88ProParamId`].
+    pub fn param_from_gs_address(addr: [u8; 3], wire_val: u8) -> Option<Sc88ProParamId> {
+        if let Some(spec) = global_spec_by_addr(addr) {
+            return Some(spec.id);
+        }
+        match addr {
+            [0x40, 0x03, cc @ 0x03..=0x16] => Some(Sc88ProParamId::EfxParam(cc - 2)),
+            [0x40, bb @ 0x10..=0x1F, cc] => {
+                let part = gs_block_to_part(bb & 0x0F)?;
+                match cc {
+                    0x1C => Some(if wire_val == 0 {
+                        Sc88ProParamId::PartRandomPan(part)
+                    } else {
+                        Sc88ProParamId::PartPan(part)
+                    }),
+                    0x2A => Some(Sc88ProParamId::PartFineTune(part)),
+                    _ => part_spec_by_addr(PartGsSection::Patch, cc).map(|s| (s.make_id)(part)),
+                }
+            }
+            [0x40, bb @ 0x20..=0x2F, cc] => {
+                let part = gs_block_to_part(bb & 0x0F)?;
+                let (source, dest) = PartModMatrix::decode_addr_lsb(cc)?;
+                Some(Sc88ProParamId::PartModDepth { part, source, dest })
+            }
+            [0x40, bb @ 0x40..=0x4F, cc] => {
+                let part = gs_block_to_part(bb & 0x0F)?;
+                part_spec_by_addr(PartGsSection::Ext, cc).map(|s| (s.make_id)(part))
+            }
+            [0x41, bb @ 0x00..=0x1F, rr] if rr < 128 => {
+                let field = DrumNoteField::from_addr_nibble(bb & 0x0F)?;
+                Some(Sc88ProParamId::DrumNote {
+                    map: (bb >> 4) & 0x01,
+                    note: rr,
+                    field,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns a non-empty human-readable label for every valid [`Sc88ProParamId`] in `state`.
+    pub fn param_label(&self, state: &Sc88ProState, id: &Sc88ProParamId) -> Option<String> {
+        if let Some((part, spec)) = part_spec_by_id(id) {
+            return Some(format!("Part {} {}", part + 1, spec.label));
+        }
+        if let Some(spec) = global_spec_by_id(id) {
+            return Some(spec.label.to_string());
+        }
+        use Sc88ProParamId::*;
+        match *id {
+            PartPan(p) if p < 16 => Some(format!("Part {} Pan", p + 1)),
+            PartRandomPan(p) if p < 16 => Some(format!("Part {} Random Pan", p + 1)),
+            PartPitchBendRange(p) if p < 16 => Some(format!("Part {} Pitch Bend Range", p + 1)),
+            PartFineTune(p) if p < 16 => Some(format!("Part {} Fine Tune", p + 1)),
+            PartPortamentoOn(p) if p < 16 => Some(format!("Part {} Portamento Switch", p + 1)),
+            PartPortamentoTime(p) if p < 16 => Some(format!("Part {} Portamento Time", p + 1)),
+            PartModDepth { part, source, dest } if part < 16 => Some(format!(
+                "Part {} {} -> {}",
+                part + 1,
+                source.short_label(),
+                dest.full_label()
+            )),
+            DrumNote { map, note, field } if map < 2 && note < 128 => {
+                let inst = catalog()
+                    .find_drum_note(note)
+                    .map(|e| e.name.as_str())
+                    .unwrap_or("Drum");
+                Some(format!(
+                    "Drum Map {} Note {} ({}) {}",
+                    map + 1,
+                    note,
+                    inst,
+                    field.label()
+                ))
+            }
+            EfxParam(slot) if (1..=20).contains(&slot) => {
+                let algo = catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)?;
+                let param = algo.parameters.iter().find(|p| p.param_index == slot)?;
+                Some(format!("EFX {} ({})", param.param_index, param.name))
+            }
+            _ => None,
+        }
+    }
+
+    /// Reads the raw 7-bit MIDI byte value of `id` from `state`.
+    pub fn get_param_raw(state: &Sc88ProState, id: &Sc88ProParamId) -> Option<u8> {
+        use Sc88ProParamId::*;
+        let val = match *id {
+            PartRxChannel(p) => state.parts.get(usize::from(p))?.midi_channel,
+            PartLevel(p) => state.parts.get(usize::from(p))?.level,
+            PartPan(p) => state.parts.get(usize::from(p))?.pan.clamp(1, 127),
+            PartRandomPan(p) => u8::from(state.parts.get(usize::from(p))?.random_pan),
+            PartReverbSend(p) => state.parts.get(usize::from(p))?.reverb_send,
+            PartChorusSend(p) => state.parts.get(usize::from(p))?.chorus_send,
+            PartDelaySend(p) => state.parts.get(usize::from(p))?.delay_send,
+            PartKeyShift(p) => state.parts.get(usize::from(p))?.key_shift,
+            PartPitchBendRange(p) => state.parts.get(usize::from(p))?.effective_bend_pitch(),
+            PartFineTune(p) => state.parts.get(usize::from(p))?.fine_tune,
+            PartPortamentoOn(p) => u8::from(state.parts.get(usize::from(p))?.portamento_on),
+            PartPortamentoTime(p) => state.parts.get(usize::from(p))?.portamento_time,
+            PartVibratoRate(p) => state.parts.get(usize::from(p))?.vibrato_rate,
+            PartVibratoDepth(p) => state.parts.get(usize::from(p))?.vibrato_depth,
+            PartCutoff(p) => state.parts.get(usize::from(p))?.cutoff,
+            PartResonance(p) => state.parts.get(usize::from(p))?.resonance,
+            PartAttack(p) => state.parts.get(usize::from(p))?.attack,
+            PartDecay(p) => state.parts.get(usize::from(p))?.decay,
+            PartRelease(p) => state.parts.get(usize::from(p))?.release,
+            PartVibratoDelay(p) => state.parts.get(usize::from(p))?.vibrato_delay,
+            PartRhythmMap(p) => state.parts.get(usize::from(p))?.effective_rhythm_mode().as_u8(),
+            PartEqEnabled(p) => u8::from(state.parts.get(usize::from(p))?.eq_enabled),
+            PartOutputAssign(p) => state.parts.get(usize::from(p))?.output_assign,
+            PartEfxEnabled(p) => u8::from(state.parts.get(usize::from(p))?.efx_enabled),
+            PartCc1Controller(p) => state.parts.get(usize::from(p))?.mod_matrix.cc1_num,
+            PartCc2Controller(p) => state.parts.get(usize::from(p))?.mod_matrix.cc2_num,
+            PartModDepth { part, source, dest } => {
+                let p = state.parts.get(usize::from(part))?;
+                if source == ModSource::Bend && dest == ModDest::Pitch {
+                    p.effective_bend_pitch()
+                } else {
+                    p.mod_matrix.get(source, dest)
+                }
+            }
+            DrumNote { map, note, field } if map < 2 && note < 128 => state
+                .drum_maps
+                .get(usize::from(map))?
+                .get(&note)
+                .and_then(|d| d.get(field))
+                .unwrap_or_else(|| field.default_raw(note)),
+            DrumNote { .. } => return None,
+
+            ReverbMacro => state.reverb.r#macro,
+            ReverbCharacter => state.reverb.character,
+            ReverbPreLpf => state.reverb.pre_lpf,
+            ReverbLevel => state.reverb.level,
+            ReverbTime => state.reverb.time,
+            ReverbDelayFeedback => state.reverb.delay_feedback,
+            ReverbPredelayTime => state.reverb.predelay_time,
+
+            ChorusMacro => state.chorus.r#macro,
+            ChorusPreLpf => state.chorus.pre_lpf,
+            ChorusLevel => state.chorus.level,
+            ChorusFeedback => state.chorus.feedback,
+            ChorusDelay => state.chorus.delay,
+            ChorusRate => state.chorus.rate,
+            ChorusDepth => state.chorus.depth,
+            ChorusSendToReverb => state.chorus.send_to_reverb,
+            ChorusSendToDelay => state.chorus.send_to_delay,
+
+            DelayMacro => state.delay.r#macro,
+            DelayPreLpf => state.delay.pre_lpf,
+            DelayTimeCenter => state.delay.time_center,
+            DelayTimeRatioLeft => state.delay.time_ratio_left,
+            DelayTimeRatioRight => state.delay.time_ratio_right,
+            DelayLevelCenter => state.delay.level_center,
+            DelayLevelLeft => state.delay.level_left,
+            DelayLevelRight => state.delay.level_right,
+            DelayLevel => state.delay.level,
+            DelayFeedback => state.delay.feedback,
+            DelaySendToReverb => state.delay.send_to_reverb,
+
+            EqLowFreq => state.eq.low_freq,
+            EqLowGain => state.eq.low_gain,
+            EqHighFreq => state.eq.high_freq,
+            EqHighGain => state.eq.high_gain,
+
+            EfxParam(slot) if (1..=20).contains(&slot) => state.efx.params[usize::from(slot - 1)],
+            EfxParam(_) => return None,
+            EfxSendToReverb => state.efx.send_to_reverb,
+            EfxSendToChorus => state.efx.send_to_chorus,
+            EfxSendToDelay => state.efx.send_to_delay,
+            EfxControlSource1 => state.efx.control_source_1,
+            EfxControlDepth1 => state.efx.control_depth_1,
+            EfxControlSource2 => state.efx.control_source_2,
+            EfxControlDepth2 => state.efx.control_depth_2,
+            EfxSendEqSwitch => u8::from(state.efx.send_eq_switch),
+        };
+        Some(val)
+    }
+
+    /// Mutates `state` for `id` with `clamped` raw value (no outbound MIDI emitted).
+    pub(super) fn write_param_state(state: &mut Sc88ProState, id: Sc88ProParamId, clamped: u8) {
+        use Sc88ProParamId::*;
+        match id {
+            PartRxChannel(p) => state.parts[usize::from(p)].midi_channel = clamped,
+            PartLevel(p) => state.parts[usize::from(p)].level = clamped,
+            PartPan(p) => {
+                let part = &mut state.parts[usize::from(p)];
+                part.pan = clamped;
+                part.random_pan = false;
+            }
+            PartRandomPan(p) => {
+                let part = &mut state.parts[usize::from(p)];
+                part.random_pan = clamped != 0;
+                part.pan = part.pan.clamp(1, 127);
+            }
+            PartReverbSend(p) => state.parts[usize::from(p)].reverb_send = clamped,
+            PartChorusSend(p) => state.parts[usize::from(p)].chorus_send = clamped,
+            PartDelaySend(p) => state.parts[usize::from(p)].delay_send = clamped,
+            PartKeyShift(p) => state.parts[usize::from(p)].key_shift = clamped,
+            PartPitchBendRange(p) => {
+                let part = &mut state.parts[usize::from(p)];
+                part.pitch_bend_range = clamped;
+                part.mod_matrix.set(ModSource::Bend, ModDest::Pitch, clamped);
+            }
+            PartCc1Controller(p) => state.parts[usize::from(p)].mod_matrix.cc1_num = clamped,
+            PartCc2Controller(p) => state.parts[usize::from(p)].mod_matrix.cc2_num = clamped,
+            PartModDepth { part, source, dest } => {
+                let p_state = &mut state.parts[usize::from(part)];
+                p_state.mod_matrix.set(source, dest, clamped);
+                if source == ModSource::Bend && dest == ModDest::Pitch {
+                    p_state.pitch_bend_range = clamped;
+                }
+            }
+            PartFineTune(p) => state.parts[usize::from(p)].fine_tune = clamped,
+            PartPortamentoOn(p) => state.parts[usize::from(p)].portamento_on = clamped != 0,
+            PartPortamentoTime(p) => state.parts[usize::from(p)].portamento_time = clamped,
+            PartVibratoRate(p) => state.parts[usize::from(p)].vibrato_rate = clamped,
+            PartVibratoDepth(p) => state.parts[usize::from(p)].vibrato_depth = clamped,
+            PartCutoff(p) => state.parts[usize::from(p)].cutoff = clamped,
+            PartResonance(p) => state.parts[usize::from(p)].resonance = clamped,
+            PartAttack(p) => state.parts[usize::from(p)].attack = clamped,
+            PartDecay(p) => state.parts[usize::from(p)].decay = clamped,
+            PartRelease(p) => state.parts[usize::from(p)].release = clamped,
+            PartVibratoDelay(p) => state.parts[usize::from(p)].vibrato_delay = clamped,
+            PartRhythmMap(p) => {
+                state.parts[usize::from(p)].set_rhythm_mode(RhythmMode::from_u8(clamped));
+            }
+            PartEqEnabled(p) => state.parts[usize::from(p)].eq_enabled = clamped != 0,
+            PartOutputAssign(p) => state.parts[usize::from(p)].output_assign = clamped,
+            PartEfxEnabled(p) => state.parts[usize::from(p)].efx_enabled = clamped != 0,
+            DrumNote { map, note, field } => {
+                state.drum_maps[usize::from(map)]
+                    .entry(note)
+                    .or_default()
+                    .set(field, clamped);
+            }
+
+            ReverbMacro => state.reverb.r#macro = clamped,
+            ReverbCharacter => state.reverb.character = clamped,
+            ReverbPreLpf => state.reverb.pre_lpf = clamped,
+            ReverbLevel => state.reverb.level = clamped,
+            ReverbTime => state.reverb.time = clamped,
+            ReverbDelayFeedback => state.reverb.delay_feedback = clamped,
+            ReverbPredelayTime => state.reverb.predelay_time = clamped,
+
+            ChorusMacro => state.chorus.r#macro = clamped,
+            ChorusPreLpf => state.chorus.pre_lpf = clamped,
+            ChorusLevel => state.chorus.level = clamped,
+            ChorusFeedback => state.chorus.feedback = clamped,
+            ChorusDelay => state.chorus.delay = clamped,
+            ChorusRate => state.chorus.rate = clamped,
+            ChorusDepth => state.chorus.depth = clamped,
+            ChorusSendToReverb => state.chorus.send_to_reverb = clamped,
+            ChorusSendToDelay => state.chorus.send_to_delay = clamped,
+
+            DelayMacro => state.delay.r#macro = clamped,
+            DelayPreLpf => state.delay.pre_lpf = clamped,
+            DelayTimeCenter => state.delay.time_center = clamped,
+            DelayTimeRatioLeft => state.delay.time_ratio_left = clamped,
+            DelayTimeRatioRight => state.delay.time_ratio_right = clamped,
+            DelayLevelCenter => state.delay.level_center = clamped,
+            DelayLevelLeft => state.delay.level_left = clamped,
+            DelayLevelRight => state.delay.level_right = clamped,
+            DelayLevel => state.delay.level = clamped,
+            DelayFeedback => state.delay.feedback = clamped,
+            DelaySendToReverb => state.delay.send_to_reverb = clamped,
+
+            EqLowFreq => state.eq.low_freq = clamped,
+            EqLowGain => state.eq.low_gain = clamped,
+            EqHighFreq => state.eq.high_freq = clamped,
+            EqHighGain => state.eq.high_gain = clamped,
+
+            EfxParam(slot) => state.efx.params[usize::from(slot - 1)] = clamped,
+            EfxSendToReverb => state.efx.send_to_reverb = clamped,
+            EfxSendToChorus => state.efx.send_to_chorus = clamped,
+            EfxSendToDelay => state.efx.send_to_delay = clamped,
+            EfxControlSource1 => state.efx.control_source_1 = clamped,
+            EfxControlDepth1 => state.efx.control_depth_1 = clamped,
+            EfxControlSource2 => state.efx.control_source_2 = clamped,
+            EfxControlDepth2 => state.efx.control_depth_2 = clamped,
+            EfxSendEqSwitch => state.efx.send_eq_switch = clamped != 0,
+        }
+    }
+
+    pub(super) fn set_param_raw_internal(
+        state: &mut Sc88ProState,
+        id: Sc88ProParamId,
+        raw: u8,
+        out: &mut OutboundQueue,
+    ) {
+        let Some((min_v, max_v)) = Self::param_bounds(state, &id) else {
+            return;
+        };
+        let clamped = raw.clamp(min_v, max_v);
+
+        use Sc88ProParamId::*;
+        match id {
+            PartLevel(p) => {
+                let prev_eff = Self::effective_part_level(state, p);
+                Self::write_param_state(state, id, clamped);
+                let eff = Self::effective_part_level(state, p);
+                if eff != prev_eff {
+                    if let Some(addr) = Self::param_gs_address(&id) {
+                        out.push(encode_gs_dt1(state.port, state.device_id, addr, &[eff], true));
+                    }
+                }
+                return;
+            }
+            PartRandomPan(p) => {
+                Self::write_param_state(state, id, clamped);
+                let eff = state.parts[usize::from(p)].effective_pan_byte();
+                if let Some(addr) = Self::param_gs_address(&id) {
+                    out.push(encode_gs_dt1(state.port, state.device_id, addr, &[eff], true));
+                }
+                return;
+            }
+            PartFineTune(_) => {
+                Self::write_param_state(state, id, clamped);
+                if let Some(addr) = Self::param_gs_address(&id) {
+                    out.push(encode_gs_dt1(
+                        state.port,
+                        state.device_id,
+                        addr,
+                        &[clamped, 0x00],
+                        true,
+                    ));
+                }
+                return;
+            }
+            PartPortamentoOn(p) => {
+                Self::write_param_state(state, id, clamped);
+                let ch = state.parts[usize::from(p)].midi_channel;
+                if ch < 16 {
+                    out.push(encode_cc(
+                        state.port,
+                        ch,
+                        65,
+                        if clamped != 0 { 127 } else { 0 },
+                    ));
+                }
+                return;
+            }
+            PartPortamentoTime(p) => {
+                Self::write_param_state(state, id, clamped);
+                let ch = state.parts[usize::from(p)].midi_channel;
+                if ch < 16 {
+                    out.push(encode_cc(state.port, ch, 5, clamped));
+                }
+                return;
+            }
+            _ => Self::write_param_state(state, id, clamped),
+        }
+
+        if let Some(addr) = Self::param_gs_address(&id) {
+            let is_barrier = global_spec_by_id(&id).is_some_and(|s| s.is_barrier)
+                || part_spec_by_id(&id).is_some_and(|(_, s)| s.is_barrier);
+            out.push(encode_gs_dt1(
+                state.port,
+                state.device_id,
+                addr,
+                &[clamped],
+                !is_barrier,
+            ));
+        }
+    }
+}

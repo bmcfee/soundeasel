@@ -1,0 +1,366 @@
+//! 16-part Mixer tab for [`Sc88ProUi`].
+
+use egui::{Color32, RichText, Vec2};
+use midi_host_ui::HostUiContext;
+
+use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId};
+use crate::state::RhythmMode;
+
+use super::{
+    current_part_voice_label, format_pan_gs, render_activity_led, viz_ui, Sc88ProTab, Sc88ProUi,
+};
+
+impl Sc88ProUi {
+    pub(super) fn render_mixer_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        device: &Sc88Pro,
+        ctx: &mut HostUiContext<'_, Sc88Pro>,
+    ) {
+        let state = ctx.device_state().clone();
+        let any_solo = state.parts.iter().any(|p| p.soloed);
+        let viewport_w = (ui.available_width() - 14.0).max(240.0);
+
+        egui::ScrollArea::both()
+            .id_salt("mixer_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add(egui::Button::new("2D Mix Stage").selected(self.show_mix_stage))
+                        .on_hover_text("Toggle interactive Pan × Wet Send stereo mix stage")
+                        .clicked()
+                    {
+                        self.show_mix_stage = !self.show_mix_stage;
+                    }
+                    if self.show_mix_stage {
+                        ui.label(RichText::new("Y-Axis:").size(11.0).weak());
+                        for axis in [
+                            viz_ui::MixStageYAxis::Reverb,
+                            viz_ui::MixStageYAxis::Chorus,
+                            viz_ui::MixStageYAxis::Delay,
+                            viz_ui::MixStageYAxis::MaxWet,
+                        ] {
+                            if ui
+                                .selectable_label(self.mix_stage_y == axis, axis.label())
+                                .clicked()
+                            {
+                                self.mix_stage_y = axis;
+                            }
+                        }
+                    }
+                });
+
+                if self.show_mix_stage {
+                    ui.add_space(4.0);
+                    viz_ui::render_mix_stage(
+                        ui,
+                        device,
+                        &state,
+                        self.mix_stage_y,
+                        viewport_w,
+                        ctx,
+                    );
+                    ui.add_space(6.0);
+                }
+
+                egui::Grid::new("sc88pro_mixer_grid")
+                    .striped(true)
+                    .spacing([8.0, 4.0])
+                    .show(ui, |ui| {
+                        for h in [
+                            "Part", "Ch", "Mode", "Tone / Drum Set", "Level", "Pan", "Rnd", "Rev",
+                            "Cho", "Dly", "EQ", "EFX", "M", "S",
+                        ] {
+                            ui.label(
+                                RichText::new(h)
+                                    .strong()
+                                    .size(11.5)
+                                    .color(Color32::from_gray(205)),
+                            );
+                        }
+                        ui.end_row();
+
+                        for part_idx in 0u8..16u8 {
+                            let p = &state.parts[usize::from(part_idx)];
+                            let is_selected = state.selected_part == part_idx;
+                            let is_silenced = p.muted || (any_solo && !p.soloed);
+                            let rmode = p.effective_rhythm_mode();
+
+                            let part_lbl = if rmode.is_drum() {
+                                format!("P{:02}*", part_idx + 1)
+                            } else {
+                                format!("P{:02}", part_idx + 1)
+                            };
+                            let part_btn = if is_selected {
+                                RichText::new(part_lbl)
+                                    .monospace()
+                                    .strong()
+                                    .color(Color32::WHITE)
+                            } else {
+                                RichText::new(part_lbl).monospace()
+                            };
+                            let led_intensity = if p.midi_channel < 16 {
+                                ctx.telemetry.channel_led[usize::from(p.midi_channel)]
+                            } else {
+                                0.0
+                            };
+                            ui.horizontal(|ui| {
+                                render_activity_led(ui, led_intensity, is_silenced);
+                                if ui
+                                    .add(
+                                        egui::Button::new(part_btn)
+                                            .min_size(Vec2::new(40.0, 22.0))
+                                            .selected(is_selected),
+                                    )
+                                    .on_hover_text("Select active part")
+                                    .clicked()
+                                    && state.selected_part != part_idx
+                                {
+                                    ctx.push_cmd(Sc88ProCmd::SelectPart { part: part_idx });
+                                    ctx.unlatch_context_bank();
+                                }
+                            });
+
+                            let ch_text = if p.midi_channel < 16 {
+                                format!("{}", p.midi_channel + 1)
+                            } else {
+                                "OFF".to_string()
+                            };
+                            egui::ComboBox::from_id_salt(("mixer_ch", part_idx))
+                                .selected_text(ch_text)
+                                .width(48.0)
+                                .show_ui(ui, |ui| {
+                                    for ch in 0u8..=16u8 {
+                                        let lbl = if ch < 16 {
+                                            format!("{}", ch + 1)
+                                        } else {
+                                            "OFF".to_string()
+                                        };
+                                        if ui.selectable_label(p.midi_channel == ch, lbl).clicked()
+                                            && p.midi_channel != ch
+                                        {
+                                            ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                                id: Sc88ProParamId::PartRxChannel(part_idx),
+                                                value: ch,
+                                            });
+                                        }
+                                    }
+                                });
+
+                            let mut rm_val = rmode.as_u8();
+                            if ctx.learnable_combo(
+                                ui,
+                                device,
+                                ("mixer_rhythm_mode", part_idx),
+                                Sc88ProParamId::PartRhythmMap(part_idx),
+                                &mut rm_val,
+                                &[(0, "Normal"), (1, "Drum 1"), (2, "Drum 2")],
+                                if part_idx == 9 { 1 } else { 0 },
+                                68.0,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetPartRhythmMode {
+                                    part: part_idx,
+                                    mode: RhythmMode::from_u8(rm_val),
+                                });
+                            }
+
+                            let voice_label = current_part_voice_label(&state, part_idx);
+                            let mut voice_text = RichText::new(voice_label).size(11.5);
+                            if is_silenced {
+                                voice_text = voice_text.weak();
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(voice_text)
+                                        .min_size(Vec2::new(170.0, 22.0))
+                                        .selected(is_selected),
+                                )
+                                .on_hover_text("Click to browse tones/drums for this part")
+                                .clicked()
+                            {
+                                if state.selected_part != part_idx {
+                                    ctx.push_cmd(Sc88ProCmd::SelectPart { part: part_idx });
+                                }
+                                self.focus_browser_on_part(&state, part_idx);
+                                self.active_tab = Sc88ProTab::Browser;
+                                ctx.unlatch_context_bank();
+                            }
+
+                            let mut level = p.level;
+                            ui.scope(|ui| {
+                                ui.spacing_mut().slider_width = 96.0;
+                                if ctx.learnable_slider::<fn(u8) -> String>(
+                                    ui,
+                                    device,
+                                    Sc88ProParamId::PartLevel(part_idx),
+                                    &mut level,
+                                    0..=127,
+                                    100,
+                                    None,
+                                ) {
+                                    ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                        id: Sc88ProParamId::PartLevel(part_idx),
+                                        value: level,
+                                    });
+                                }
+                            });
+
+                            let mut pan = p.pan.clamp(1, 127);
+                            ui.scope(|ui| {
+                                ui.spacing_mut().slider_width = 82.0;
+                                if ctx.learnable_slider(
+                                    ui,
+                                    device,
+                                    Sc88ProParamId::PartPan(part_idx),
+                                    &mut pan,
+                                    1..=127,
+                                    64,
+                                    Some(format_pan_gs),
+                                ) {
+                                    ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                        id: Sc88ProParamId::PartPan(part_idx),
+                                        value: pan,
+                                    });
+                                }
+                            });
+
+                            let mut rnd_pan = p.random_pan;
+                            if ctx.learnable_toggle_button(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartRandomPan(part_idx),
+                                &mut rnd_pan,
+                                "Rnd",
+                                false,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetPartRandomPan {
+                                    part: part_idx,
+                                    enabled: rnd_pan,
+                                });
+                            }
+
+                            let mut rev = p.reverb_send;
+                            if ctx.learnable_drag(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartReverbSend(part_idx),
+                                &mut rev,
+                                0..=127,
+                                40,
+                                0.5,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::PartReverbSend(part_idx),
+                                    value: rev,
+                                });
+                            }
+
+                            let mut cho = p.chorus_send;
+                            if ctx.learnable_drag(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartChorusSend(part_idx),
+                                &mut cho,
+                                0..=127,
+                                0,
+                                0.5,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::PartChorusSend(part_idx),
+                                    value: cho,
+                                });
+                            }
+
+                            let mut dly = p.delay_send;
+                            if ctx.learnable_drag(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartDelaySend(part_idx),
+                                &mut dly,
+                                0..=127,
+                                0,
+                                0.5,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::PartDelaySend(part_idx),
+                                    value: dly,
+                                });
+                            }
+
+                            let mut eq_on = p.eq_enabled;
+                            if ctx.learnable_toggle_button(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartEqEnabled(part_idx),
+                                &mut eq_on,
+                                "EQ",
+                                true,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetPartEqEnabled {
+                                    part: part_idx,
+                                    enabled: eq_on,
+                                });
+                            }
+
+                            let mut efx_on = p.efx_enabled;
+                            if ctx.learnable_toggle_button(
+                                ui,
+                                device,
+                                Sc88ProParamId::PartEfxEnabled(part_idx),
+                                &mut efx_on,
+                                "EFX",
+                                false,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetPartEfxEnabled {
+                                    part: part_idx,
+                                    enabled: efx_on,
+                                });
+                            }
+
+                            let mute_btn = egui::Button::new(
+                                RichText::new("M").strong().color(if p.muted {
+                                    Color32::WHITE
+                                } else {
+                                    Color32::from_gray(190)
+                                }),
+                            )
+                            .min_size(Vec2::new(24.0, 22.0))
+                            .fill(if p.muted {
+                                Color32::from_rgb(170, 50, 45)
+                            } else {
+                                Color32::from_rgb(33, 37, 45)
+                            });
+                            if ui.add(mute_btn).on_hover_text("Mute part").clicked() {
+                                ctx.push_cmd(Sc88ProCmd::SetPartMute {
+                                    part: part_idx,
+                                    muted: !p.muted,
+                                });
+                            }
+
+                            let solo_btn = egui::Button::new(
+                                RichText::new("S").strong().color(if p.soloed {
+                                    Color32::BLACK
+                                } else {
+                                    Color32::from_gray(190)
+                                }),
+                            )
+                            .min_size(Vec2::new(24.0, 22.0))
+                            .fill(if p.soloed {
+                                Color32::from_rgb(235, 185, 55)
+                            } else {
+                                Color32::from_rgb(33, 37, 45)
+                            });
+                            if ui.add(solo_btn).on_hover_text("Solo part").clicked() {
+                                ctx.push_cmd(Sc88ProCmd::SetPartSolo {
+                                    part: part_idx,
+                                    soloed: !p.soloed,
+                                });
+                            }
+
+                            ui.end_row();
+                        }
+                    });
+            });
+    }
+}

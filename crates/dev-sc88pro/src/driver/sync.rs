@@ -1,0 +1,531 @@
+//! Hardware state diffing, scoped synchronization, and state sanitization for [`Sc88Pro`].
+
+use std::collections::BTreeSet;
+
+use midi_host_core::{OutboundQueue, SyncScope, SynthDevice};
+
+use crate::data::catalog;
+use crate::protocol::{
+    drum_setup_addr, encode_cc, encode_gs_dt1, part_ctrl_addr_mid, part_ext_addr_mid,
+    part_patch_addr_mid,
+};
+use crate::state::{
+    DrumNoteField, DrumNoteParams, ModDest, ModSource, PartModMatrix, Sc88ProState,
+};
+
+use super::params::{
+    GlobalParamSpec, CHORUS_SPECS, DELAY_SPECS, EFX_FIXED_SPECS, EQ_SPECS, PART_PARAM_SPECS,
+    REVERB_SPECS,
+};
+use super::{Sc88Pro, Sc88ProParamId};
+
+fn emit_dt1_if_diff(
+    state: &Sc88ProState,
+    addr: [u8; 3],
+    val: u8,
+    default_val: u8,
+    out: &mut OutboundQueue,
+) {
+    if val != default_val {
+        out.push(encode_gs_dt1(state.port, state.device_id, addr, &[val], true));
+    }
+}
+
+fn emit_dt1_always(
+    state: &Sc88ProState,
+    addr: [u8; 3],
+    val: u8,
+    coalesce: bool,
+    out: &mut OutboundQueue,
+) {
+    out.push(encode_gs_dt1(
+        state.port,
+        state.device_id,
+        addr,
+        &[val],
+        coalesce,
+    ));
+}
+
+pub(super) fn emit_reset_drum_note(
+    state: &Sc88ProState,
+    map: u8,
+    note: u8,
+    removed: &DrumNoteParams,
+    out: &mut OutboundQueue,
+) {
+    for &field in &DrumNoteField::ALL {
+        if removed.get(field).is_some() {
+            emit_dt1_always(
+                state,
+                drum_setup_addr(map, field.addr_nibble(), note),
+                field.default_raw(note),
+                true,
+                out,
+            );
+        }
+    }
+}
+
+fn emit_macro_group_diff(
+    from: &Sc88ProState,
+    to: &Sc88ProState,
+    macro_spec: &GlobalParamSpec,
+    sub_specs: &[GlobalParamSpec],
+    out: &mut OutboundQueue,
+) {
+    let to_macro = Sc88Pro::get_param_raw(to, &macro_spec.id).unwrap_or(0);
+    let from_macro = Sc88Pro::get_param_raw(from, &macro_spec.id).unwrap_or(0);
+    let macro_changed = to_macro != from_macro;
+    if macro_changed {
+        emit_dt1_always(to, macro_spec.addr, to_macro, !macro_spec.is_barrier, out);
+    }
+    for spec in sub_specs {
+        let tv = Sc88Pro::get_param_raw(to, &spec.id).unwrap_or(0);
+        let fv = Sc88Pro::get_param_raw(from, &spec.id).unwrap_or(0);
+        if macro_changed || tv != fv {
+            emit_dt1_always(to, spec.addr, tv, true, out);
+        }
+    }
+}
+
+fn emit_part_diff(
+    from: &Sc88ProState,
+    to: &Sc88ProState,
+    part_idx: u8,
+    force_tone: bool,
+    force_efx_toggle: bool,
+    out: &mut OutboundQueue,
+) {
+    let p = &to.parts[usize::from(part_idx)];
+    let fp = &from.parts[usize::from(part_idx)];
+    let mid = part_patch_addr_mid(part_idx);
+    let ctrl = part_ctrl_addr_mid(part_idx);
+    let ext = part_ext_addr_mid(part_idx);
+
+    emit_dt1_if_diff(to, [0x40, mid, 0x02], p.midi_channel, fp.midi_channel, out);
+    let rhythm_changed = p.effective_rhythm_mode() != fp.effective_rhythm_mode();
+    if rhythm_changed {
+        emit_dt1_always(
+            to,
+            [0x40, mid, 0x15],
+            p.effective_rhythm_mode().as_u8(),
+            false,
+            out,
+        );
+    }
+
+    if force_tone
+        || rhythm_changed
+        || p.map != fp.map
+        || p.bank_msb != fp.bank_msb
+        || p.program != fp.program
+    {
+        if force_tone || p.map != fp.map {
+            emit_dt1_always(to, [0x40, ext, 0x00], p.map.bank_lsb(), true, out);
+        }
+        out.push(encode_gs_dt1(
+            to.port,
+            to.device_id,
+            [0x40, mid, 0x00],
+            &[p.bank_msb, p.program],
+            true,
+        ));
+    }
+
+    emit_dt1_if_diff(to, [0x40, mid, 0x16], p.key_shift, fp.key_shift, out);
+    if p.fine_tune != fp.fine_tune {
+        out.push(encode_gs_dt1(
+            to.port,
+            to.device_id,
+            [0x40, mid, 0x2A],
+            &[p.fine_tune, 0x00],
+            true,
+        ));
+    }
+    if p.midi_channel < 16 {
+        let ch_changed = p.midi_channel != fp.midi_channel;
+        if p.portamento_on != fp.portamento_on || (ch_changed && p.portamento_on) {
+            out.push_ordered(encode_cc(
+                to.port,
+                p.midi_channel,
+                65,
+                if p.portamento_on { 127 } else { 0 },
+            ));
+        }
+        if p.portamento_time != fp.portamento_time || (ch_changed && p.portamento_time > 0) {
+            out.push_ordered(encode_cc(to.port, p.midi_channel, 5, p.portamento_time));
+        }
+    }
+    let to_eff_level = Sc88Pro::effective_part_level(to, part_idx);
+    let from_eff_level = Sc88Pro::effective_part_level(from, part_idx);
+    emit_dt1_if_diff(to, [0x40, mid, 0x19], to_eff_level, from_eff_level, out);
+    emit_dt1_if_diff(
+        to,
+        [0x40, mid, 0x1C],
+        p.effective_pan_byte(),
+        fp.effective_pan_byte(),
+        out,
+    );
+    for spec in PART_PARAM_SPECS {
+        let id = (spec.make_id)(part_idx);
+        // RxChannel, RhythmMap, Level, and EfxEnabled have dedicated ordering/routing logic above or below.
+        if matches!(
+            id,
+            Sc88ProParamId::PartRxChannel(_)
+                | Sc88ProParamId::PartRhythmMap(_)
+                | Sc88ProParamId::PartLevel(_)
+                | Sc88ProParamId::PartEfxEnabled(_)
+        ) {
+            continue;
+        }
+        if let Some(addr) = Sc88Pro::param_gs_address(&id) {
+            let tv = Sc88Pro::get_param_raw(to, &id).unwrap_or(0);
+            let fv = Sc88Pro::get_param_raw(from, &id).unwrap_or(0);
+            emit_dt1_if_diff(to, addr, tv, fv, out);
+        }
+    }
+    for src in ModSource::ALL {
+        for dst in ModDest::ALL {
+            let to_v = if src == ModSource::Bend && dst == ModDest::Pitch {
+                p.effective_bend_pitch()
+            } else {
+                p.mod_matrix.get(src, dst)
+            };
+            let from_v = if src == ModSource::Bend && dst == ModDest::Pitch {
+                fp.effective_bend_pitch()
+            } else {
+                fp.mod_matrix.get(src, dst)
+            };
+            emit_dt1_if_diff(
+                to,
+                [0x40, ctrl, PartModMatrix::addr_lsb(src, dst)],
+                to_v,
+                from_v,
+                out,
+            );
+        }
+    }
+    if force_efx_toggle || p.efx_enabled != fp.efx_enabled {
+        if let Some(addr) = Sc88Pro::param_gs_address(&Sc88ProParamId::PartEfxEnabled(part_idx)) {
+            emit_dt1_always(to, addr, u8::from(p.efx_enabled), true, out);
+        }
+    }
+}
+
+pub(super) fn sanitize_state_impl(state: &mut Sc88ProState) {
+    state.device_id = state.device_id.min(0x1F);
+    state.port = state.port.min(1);
+    state.selected_part = state.selected_part.min(15);
+
+    for p in &mut state.parts {
+        p.midi_channel = p.midi_channel.min(16);
+        p.bank_msb &= 0x7F;
+        p.program &= 0x7F;
+        p.level &= 0x7F;
+        if p.pan == 0 {
+            p.random_pan = true;
+            p.pan = 64;
+        } else {
+            p.pan = p.pan.clamp(1, 127);
+        }
+        p.reverb_send &= 0x7F;
+        p.chorus_send &= 0x7F;
+        p.delay_send &= 0x7F;
+        p.key_shift = p.key_shift.clamp(0x28, 0x58);
+        p.vibrato_rate &= 0x7F;
+        p.vibrato_depth &= 0x7F;
+        p.cutoff &= 0x7F;
+        p.resonance &= 0x7F;
+        p.attack &= 0x7F;
+        p.decay &= 0x7F;
+        p.release &= 0x7F;
+        p.vibrato_delay &= 0x7F;
+        let eff_rhythm = p.effective_rhythm_mode();
+        p.set_rhythm_mode(eff_rhythm);
+        p.output_assign = p.output_assign.min(3);
+        p.mod_matrix.sanitize();
+        let bend_pitch = p.effective_bend_pitch().clamp(0x40, 0x58);
+        p.pitch_bend_range = bend_pitch;
+        p.mod_matrix.set(ModSource::Bend, ModDest::Pitch, bend_pitch);
+        p.fine_tune &= 0x7F;
+        p.portamento_time &= 0x7F;
+    }
+
+    state.reverb.r#macro = state.reverb.r#macro.min(7);
+    state.reverb.character = state.reverb.character.min(7);
+    state.reverb.pre_lpf = state.reverb.pre_lpf.min(7);
+    state.reverb.level &= 0x7F;
+    state.reverb.time &= 0x7F;
+    state.reverb.delay_feedback &= 0x7F;
+    state.reverb.predelay_time &= 0x7F;
+
+    state.chorus.r#macro = state.chorus.r#macro.min(7);
+    state.chorus.pre_lpf = state.chorus.pre_lpf.min(7);
+    state.chorus.level &= 0x7F;
+    state.chorus.feedback &= 0x7F;
+    state.chorus.delay &= 0x7F;
+    state.chorus.rate &= 0x7F;
+    state.chorus.depth &= 0x7F;
+    state.chorus.send_to_reverb &= 0x7F;
+    state.chorus.send_to_delay &= 0x7F;
+
+    state.delay.r#macro = state.delay.r#macro.min(9);
+    state.delay.pre_lpf = state.delay.pre_lpf.min(7);
+    state.delay.time_center = state.delay.time_center.clamp(0x01, 0x73);
+    state.delay.time_ratio_left = state.delay.time_ratio_left.clamp(0x01, 0x78);
+    state.delay.time_ratio_right = state.delay.time_ratio_right.clamp(0x01, 0x78);
+    state.delay.level_center &= 0x7F;
+    state.delay.level_left &= 0x7F;
+    state.delay.level_right &= 0x7F;
+    state.delay.level &= 0x7F;
+    state.delay.feedback &= 0x7F;
+    state.delay.send_to_reverb &= 0x7F;
+
+    state.eq.low_freq = state.eq.low_freq.min(1);
+    state.eq.low_gain = state.eq.low_gain.clamp(0x34, 0x4C);
+    state.eq.high_freq = state.eq.high_freq.min(1);
+    state.eq.high_gain = state.eq.high_gain.clamp(0x34, 0x4C);
+
+    state.efx.type_msb &= 0x7F;
+    state.efx.type_lsb &= 0x7F;
+    for v in &mut state.efx.params {
+        *v &= 0x7F;
+    }
+    if let Some(algo) = catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb) {
+        for param in &algo.parameters {
+            if (1..=20).contains(&param.param_index) {
+                let slot = &mut state.efx.params[usize::from(param.param_index - 1)];
+                *slot = (*slot).clamp(param.min, param.max);
+            }
+        }
+    }
+    state.efx.send_to_reverb &= 0x7F;
+    state.efx.send_to_chorus &= 0x7F;
+    state.efx.send_to_delay &= 0x7F;
+    state.efx.control_source_1 = state.efx.control_source_1.min(97);
+    state.efx.control_depth_1 &= 0x7F;
+    state.efx.control_source_2 = state.efx.control_source_2.min(97);
+    state.efx.control_depth_2 &= 0x7F;
+
+    state.selected_drum_map = state.selected_drum_map.min(1);
+    state.selected_drum_note &= 0x7F;
+    for dm in &mut state.drum_maps {
+        dm.retain(|&note, _| note < 128);
+        for params in dm.values_mut() {
+            params.sanitize();
+        }
+        dm.retain(|_, params| !params.is_empty());
+    }
+}
+
+pub(super) fn diff_states_impl(
+    from: &Sc88ProState,
+    to: &Sc88ProState,
+    out: &mut OutboundQueue,
+) {
+    if to.double_module_mode != from.double_module_mode {
+        out.push_sysex_with_min_cooldown(
+            encode_gs_dt1(
+                to.port,
+                to.device_id,
+                [0x00, 0x00, 0x7F],
+                &[u8::from(to.double_module_mode)],
+                false,
+            ),
+            50,
+        );
+    }
+
+    emit_macro_group_diff(from, to, &REVERB_SPECS[0], &REVERB_SPECS[1..], out);
+    emit_macro_group_diff(from, to, &CHORUS_SPECS[0], &CHORUS_SPECS[1..], out);
+    emit_macro_group_diff(from, to, &DELAY_SPECS[0], &DELAY_SPECS[1..], out);
+
+    for spec in EQ_SPECS {
+        let tv = Sc88Pro::get_param_raw(to, &spec.id).unwrap_or(0);
+        let fv = Sc88Pro::get_param_raw(from, &spec.id).unwrap_or(0);
+        emit_dt1_if_diff(to, spec.addr, tv, fv, out);
+    }
+
+    let efx_type_changed =
+        to.efx.type_msb != from.efx.type_msb || to.efx.type_lsb != from.efx.type_lsb;
+    if efx_type_changed {
+        out.push(encode_gs_dt1(
+            to.port,
+            to.device_id,
+            [0x40, 0x03, 0x00],
+            &[to.efx.type_msb, to.efx.type_lsb],
+            false,
+        ));
+    }
+    if let Some(algo) = catalog().find_efx_by_type(to.efx.type_msb, to.efx.type_lsb) {
+        for param in &algo.parameters {
+            if (1..=20).contains(&param.param_index) {
+                let idx = usize::from(param.param_index - 1);
+                let val = to.efx.params[idx];
+                let baseline = if efx_type_changed {
+                    param.default
+                } else {
+                    from.efx.params[idx]
+                };
+                if val != baseline {
+                    out.push(encode_gs_dt1(
+                        to.port,
+                        to.device_id,
+                        [0x40, 0x03, param.roland_address_lsb],
+                        &[val],
+                        true,
+                    ));
+                }
+            }
+        }
+    }
+    for spec in EFX_FIXED_SPECS {
+        let tv = Sc88Pro::get_param_raw(to, &spec.id).unwrap_or(0);
+        let fv = Sc88Pro::get_param_raw(from, &spec.id).unwrap_or(0);
+        emit_dt1_if_diff(to, spec.addr, tv, fv, out);
+    }
+
+    for part_idx in 0u8..16u8 {
+        emit_part_diff(from, to, part_idx, false, false, out);
+    }
+
+    for map in 0u8..2u8 {
+        let map_idx = usize::from(map);
+        let kit_reinitialized = (0..16usize).any(|i| {
+            let tp = &to.parts[i];
+            let fp = &from.parts[i];
+            tp.effective_rhythm_mode().drum_map_index() == Some(map)
+                && (tp.effective_rhythm_mode() != fp.effective_rhythm_mode()
+                    || tp.map != fp.map
+                    || tp.program != fp.program)
+        });
+
+        if kit_reinitialized {
+            for (&note, params) in &to.drum_maps[map_idx] {
+                for &field in &DrumNoteField::ALL {
+                    if let Some(val) = params.get(field) {
+                        emit_dt1_always(
+                            to,
+                            drum_setup_addr(map, field.addr_nibble(), note),
+                            val,
+                            true,
+                            out,
+                        );
+                    }
+                }
+            }
+        } else {
+            let mut notes = BTreeSet::new();
+            notes.extend(from.drum_maps[map_idx].keys().copied());
+            notes.extend(to.drum_maps[map_idx].keys().copied());
+            for note in notes {
+                let from_p = from.drum_maps[map_idx].get(&note);
+                let to_p = to.drum_maps[map_idx].get(&note);
+                for &field in &DrumNoteField::ALL {
+                    let fv = from_p.and_then(|d| d.get(field));
+                    let tv = to_p.and_then(|d| d.get(field));
+                    match (fv, tv) {
+                        (_, Some(v)) if fv != Some(v) => {
+                            emit_dt1_always(
+                                to,
+                                drum_setup_addr(map, field.addr_nibble(), note),
+                                v,
+                                true,
+                                out,
+                            );
+                        }
+                        (Some(_), None) => {
+                            emit_dt1_always(
+                                to,
+                                drum_setup_addr(map, field.addr_nibble(), note),
+                                field.default_raw(note),
+                                true,
+                                out,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn sync_scope_impl(
+    device: &Sc88Pro,
+    state: &Sc88ProState,
+    scope: SyncScope,
+    out: &mut OutboundQueue,
+) {
+    match scope {
+        SyncScope::Full => device.sync_hardware(state, out),
+        SyncScope::ActivePart => {
+            let def = Sc88ProState::default();
+            let part_idx = state.selected_part.min(15);
+            emit_part_diff(&def, state, part_idx, true, true, out);
+            if let Some(map) = state.parts[usize::from(part_idx)]
+                .effective_rhythm_mode()
+                .drum_map_index()
+            {
+                for (&note, params) in &state.drum_maps[usize::from(map)] {
+                    for &field in &DrumNoteField::ALL {
+                        if let Some(val) = params.get(field) {
+                            emit_dt1_always(
+                                state,
+                                drum_setup_addr(map, field.addr_nibble(), note),
+                                val,
+                                true,
+                                out,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        SyncScope::EfxOnly => {
+            out.push(encode_gs_dt1(
+                state.port,
+                state.device_id,
+                [0x40, 0x03, 0x00],
+                &[state.efx.type_msb, state.efx.type_lsb],
+                false,
+            ));
+            if let Some(algo) = catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)
+            {
+                for param in &algo.parameters {
+                    if (1..=20).contains(&param.param_index) {
+                        let val = state.efx.params[usize::from(param.param_index - 1)];
+                        if val != param.default {
+                            out.push(encode_gs_dt1(
+                                state.port,
+                                state.device_id,
+                                [0x40, 0x03, param.roland_address_lsb],
+                                &[val],
+                                true,
+                            ));
+                        }
+                    }
+                }
+            }
+            for spec in EFX_FIXED_SPECS {
+                let v = Sc88Pro::get_param_raw(state, &spec.id).unwrap_or(0);
+                emit_dt1_always(state, spec.addr, v, true, out);
+            }
+            for part_idx in 0u8..16u8 {
+                if let Some(addr) =
+                    Sc88Pro::param_gs_address(&Sc88ProParamId::PartEfxEnabled(part_idx))
+                {
+                    emit_dt1_always(
+                        state,
+                        addr,
+                        u8::from(state.parts[usize::from(part_idx)].efx_enabled),
+                        true,
+                        out,
+                    );
+                }
+            }
+        }
+        SyncScope::DeviceSpecific(_) => {}
+    }
+}

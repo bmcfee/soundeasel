@@ -1,0 +1,219 @@
+//! Responsive viewport and matcher tests for [`crate::ui`].
+
+use egui::{Pos2, Vec2};
+use midi_host_core::{HostPersistedState, MidiLearnEngine, OutboundQueue};
+use midi_host_ui::{render_host_toolbar, HostToolbarState, HostUiContext, SynthUi};
+
+use crate::data::catalog;
+use crate::driver::Sc88Pro;
+use crate::state::Sc88ProState;
+
+use super::{fuzzy_score, PartSynthSubTab, Sc88ProTab, Sc88ProUi};
+
+#[test]
+fn fuzzy_matcher_ranks_exact_and_subsequence() {
+    assert!(fuzzy_score("", "Piano 1").is_some());
+    let s_exact = fuzzy_score("euro pf", "European Pf Piano 88Pro").unwrap();
+    let s_subseq = fuzzy_score("epf", "European Pf Piano 88Pro").unwrap();
+    assert!(s_exact > s_subseq);
+    assert!(fuzzy_score("zzzz", "European Pf").is_none());
+}
+
+/// Runs a full headless `egui` frame (toolbar + central panel) and asserts that
+/// the central panel's outer layout stays strictly within the viewport bounds.
+fn assert_fits_viewport(
+    label: &str,
+    viewport: Vec2,
+    dev_ui: &mut Sc88ProUi,
+    persisted: &mut HostPersistedState<Sc88Pro>,
+) {
+    let egui_ctx = egui::Context::default();
+    midi_host_ui::apply_host_theme(&egui_ctx);
+    let device = Sc88Pro::new();
+    let mut learn = MidiLearnEngine::new(persisted.midi_learn.clone());
+    let mut queue = OutboundQueue::new(30);
+    let mut toolbar = HostToolbarState::for_device_slug("sc88pro");
+    let mut status = "Ready".to_string();
+
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, viewport);
+    let mut central_min_rect = egui::Rect::NOTHING;
+    let mut top_min_rect = egui::Rect::NOTHING;
+
+    for _ in 0..3 {
+        let raw = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let mut out = egui_ctx.run_ui(raw, |ui| {
+            egui::Panel::top("test_toolbar").show(ui, |ui| {
+                let tab = dev_ui.active_tab_id();
+                let mut hctx = HostUiContext::new(persisted, &mut learn, tab, &mut status);
+                render_host_toolbar(ui, &device, &mut hctx, &mut queue, &mut toolbar, |ui| {
+                    let mut dummy_virt = false;
+                    egui::ComboBox::from_id_salt("test_out")
+                        .selected_text("Out: Roland SC-88Pro MIDI 1")
+                        .width(180.0)
+                        .show_ui(ui, |_| {});
+                    egui::ComboBox::from_id_salt("test_in")
+                        .selected_text("In: Launchkey Mini MK3")
+                        .width(150.0)
+                        .show_ui(ui, |_| {});
+                    ui.checkbox(&mut dummy_virt, "Virtual \"Roland SC-88Pro In\"");
+                    let _ = ui.button("Refresh");
+                });
+                top_min_rect = ui.min_rect();
+            });
+
+            egui::CentralPanel::default().show(ui, |ui| {
+                let tab = dev_ui.active_tab_id();
+                let mut hctx = HostUiContext::new(persisted, &mut learn, tab, &mut status);
+                dev_ui.ui(ui, &device, &mut hctx);
+                central_min_rect = ui.min_rect();
+            });
+        });
+        out.textures_delta.clear();
+    }
+
+    assert!(
+        top_min_rect.right() <= viewport.x + 2.0,
+        "{label} @ {}x{}: toolbar min_rect overflowed right ({:.1} > {:.1})",
+        viewport.x,
+        viewport.y,
+        top_min_rect.right(),
+        viewport.x
+    );
+    assert!(
+        central_min_rect.right() <= viewport.x + 2.0,
+        "{label} @ {}x{}: central panel min_rect overflowed right ({:.1} > {:.1})",
+        viewport.x,
+        viewport.y,
+        central_min_rect.right(),
+        viewport.x
+    );
+    assert!(
+        central_min_rect.bottom() <= viewport.y + 2.0,
+        "{label} @ {}x{}: central panel min_rect overflowed bottom ({:.1} > {:.1})",
+        viewport.x,
+        viewport.y,
+        central_min_rect.bottom(),
+        viewport.y
+    );
+
+    if dev_ui.active_tab == Sc88ProTab::Efx {
+        let key = (
+            persisted.device_state.efx.type_msb,
+            persisted.device_state.efx.type_lsb,
+        );
+        if let Some(board) = dev_ui.efx_board.layouts.get(&key) {
+            for i in 0..board.positions.len() {
+                let ri = egui::Rect::from_min_size(board.positions[i], board.measured_sizes[i]);
+                for j in (i + 1)..board.positions.len() {
+                    let rj =
+                        egui::Rect::from_min_size(board.positions[j], board.measured_sizes[j]);
+                    assert!(
+                        !ri.shrink(1.0).intersects(rj.shrink(1.0)),
+                        "{label} @ {}x{}: EFX panels {i} ({ri:?}) and {j} ({rj:?}) overlap",
+                        viewport.x,
+                        viewport.y
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn all_tabs_and_efx_topologies_fit_wide_medium_and_compact_viewports() {
+    let device = Sc88Pro::new();
+    let viewports = [
+        Vec2::new(1280.0, 800.0),
+        Vec2::new(900.0, 600.0),
+        Vec2::new(640.0, 440.0),
+        Vec2::new(500.0, 360.0),
+    ];
+
+    for vp in viewports {
+        let mut persisted = HostPersistedState::for_device(&device, Sc88ProState::default());
+        let mut ui = Sc88ProUi {
+            active_tab: Sc88ProTab::Mixer,
+            ..Default::default()
+        };
+
+        assert_fits_viewport("Mixer", vp, &mut ui, &mut persisted);
+
+        ui.active_tab = Sc88ProTab::Browser;
+        ui.browser_query.clear();
+        persisted.device_state.selected_part = 0;
+        assert_fits_viewport("Browser-Tone", vp, &mut ui, &mut persisted);
+
+        ui.browser_query = "piano".to_string();
+        assert_fits_viewport("Browser-Search", vp, &mut ui, &mut persisted);
+
+        ui.browser_query.clear();
+        persisted.device_state.selected_part = 9;
+        assert_fits_viewport("Browser-Drum", vp, &mut ui, &mut persisted);
+        persisted.device_state.selected_part = 0;
+
+        ui.active_tab = Sc88ProTab::PartSynth;
+        ui.part_synth_subtab = PartSynthSubTab::TonePitch;
+        assert_fits_viewport("PartSynth", vp, &mut ui, &mut persisted);
+
+        ui.part_synth_subtab = PartSynthSubTab::ModMatrix;
+        assert_fits_viewport("PartSynth-ModMatrix", vp, &mut ui, &mut persisted);
+        ui.part_synth_subtab = PartSynthSubTab::TonePitch;
+
+        ui.active_tab = Sc88ProTab::GlobalRevCho;
+        assert_fits_viewport("GlobalRevCho", vp, &mut ui, &mut persisted);
+
+        ui.active_tab = Sc88ProTab::GlobalDelayEq;
+        assert_fits_viewport("GlobalDelayEq", vp, &mut ui, &mut persisted);
+
+        ui.active_tab = Sc88ProTab::DrumEditor;
+        ui.drum_show_all_128 = false;
+        assert_fits_viewport("DrumEditor", vp, &mut ui, &mut persisted);
+
+        ui.active_tab = Sc88ProTab::Efx;
+        for (name, msb, lsb) in [
+            ("EFX-Thru", 0x00, 0x00),
+            ("EFX-StereoEQ", 0x01, 0x00),
+            ("EFX-Spectrum", 0x01, 0x01),
+            ("EFX-Enhancer", 0x01, 0x02),
+            ("EFX-Overdrive", 0x01, 0x10),
+            ("EFX-AutoWah", 0x01, 0x21),
+            ("EFX-Rotary", 0x01, 0x22),
+            ("EFX-HexaChorus", 0x01, 0x40),
+            ("EFX-TremChorus", 0x01, 0x41),
+            ("EFX-ModDelay", 0x01, 0x51),
+            ("EFX-4TapDelay", 0x01, 0x53),
+            ("EFX-2Pitch", 0x01, 0x60),
+            ("EFX-LoFi2", 0x01, 0x73),
+            ("EFX-RotaryMulti", 0x02, 0x0C),
+            ("EFX-GtrMulti1", 0x04, 0x00),
+            ("EFX-ParallelODRotary", 0x11, 0x04),
+        ] {
+            persisted.device_state.efx.type_msb = msb;
+            persisted.device_state.efx.type_lsb = lsb;
+            ui.efx_search.clear();
+            assert_fits_viewport(name, vp, &mut ui, &mut persisted);
+        }
+        ui.efx_search = "a".to_string();
+        assert_fits_viewport("EFX-BroadSearch", vp, &mut ui, &mut persisted);
+    }
+
+    let mut persisted = HostPersistedState::for_device(&device, Sc88ProState::default());
+    let mut ui = Sc88ProUi {
+        active_tab: Sc88ProTab::Efx,
+        ..Default::default()
+    };
+    let compact = Vec2::new(640.0, 440.0);
+    for algo in &catalog().efx.algorithms {
+        persisted.device_state.efx.type_msb = algo.type_msb;
+        persisted.device_state.efx.type_lsb = algo.type_lsb;
+        assert_fits_viewport(
+            &format!("EFX-{:02}-{}", algo.index, algo.name),
+            compact,
+            &mut ui,
+            &mut persisted,
+        );
+    }
+}

@@ -890,8 +890,13 @@ impl SynthDevice for RefaceDx {
                             }
                         }
                         sanitize_dx_common(&mut candidate);
-                        for off in 0..DX_COMMON_LEN {
-                            if candidate[off] != state.common_bytes[off] {
+                        for (off, (&cand, &cur)) in candidate
+                            .iter()
+                            .zip(state.common_bytes.iter())
+                            .enumerate()
+                            .take(DX_COMMON_LEN)
+                        {
+                            if cand != cur {
                                 touched_count += 1;
                                 touched = RefaceDxParamId::from_address([0x30, 0x00, off as u8]);
                             }
@@ -916,8 +921,13 @@ impl SynthDevice for RefaceDx {
                             }
                         }
                         sanitize_dx_op(&mut candidate);
-                        for off in 0..DX_OP_LEN {
-                            if candidate[off] != state.op_bytes[op_idx][off] {
+                        for (off, (&cand, &cur)) in candidate
+                            .iter()
+                            .zip(state.op_bytes[op_idx].iter())
+                            .enumerate()
+                            .take(DX_OP_LEN)
+                        {
+                            if cand != cur {
                                 touched_count += 1;
                                 touched =
                                     RefaceDxParamId::from_address([0x31, addr[1], off as u8]);
