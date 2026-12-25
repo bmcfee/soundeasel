@@ -4,6 +4,8 @@
 //! Zero MIDI I/O or host framework dependencies: compiles identically for both
 //! standalone (`eframe`) and CLAP (`nice-plug-egui` / `egui-baseview`) targets.
 
+pub mod viz;
+
 use std::f32::consts::PI;
 use std::fs;
 use std::hash::Hash;
@@ -1730,9 +1732,13 @@ pub fn render_host_toolbar<D: SynthDevice>(
             }
 
             let sync_on = ctx.persisted.hardware_sync_enabled;
-            let mut sync_tip =
+            let mut sync_tip = if device.clap_id().contains("sc88pro") {
+                "Mirrors incoming Roland GS DT1 SysEx & mixer CCs into UI (requires SC-88Pro MIDI OUT cable and MIDI OUT/THRU set to OUT; power cycle required)"
+                    .to_string()
+            } else {
                 "Mirrors physical synth controls into UI (requires MIDI Control = ON on hardware)"
-                    .to_string();
+                    .to_string()
+            };
             if device.clap_id().contains("reface-dx") {
                 sync_tip.push_str(
                     "\nNote: Menu params (EG / LFO / Effects) sync on Preset Change or manual Pull.",

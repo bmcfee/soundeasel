@@ -16,12 +16,14 @@ use egui::{
     Color32, CornerRadius, CursorIcon, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2,
 };
 use midi_host_core::{subdivision_ms, NoteSubdivision};
+use midi_host_ui::viz::draw_arrowhead;
 use midi_host_ui::HostUiContext;
 
 use crate::data::{catalog, EfxAlgorithm, EfxControlKind, EfxParameter};
 use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId};
+use crate::sc88pro_viz::{compute_efx_delay_taps, evaluate_efx_bode_db};
 use crate::state::Sc88ProState;
-use crate::ui::{fuzzy_score, hardware_module_frame, Sc88ProUi};
+use crate::ui::{fuzzy_score, hardware_module_frame, viz_ui, Sc88ProUi};
 
 const SPECTRUM_BAND_LABELS: [&str; 8] = [
     "250", "500", "1k", "1.25k", "2k", "3.15k", "4k", "8k",
@@ -670,6 +672,28 @@ fn render_draggable_rack(
 
             ui.add_space(4.0);
             top_banner(ui);
+            if evaluate_efx_bode_db(algo, &state.efx.params, 1000.0).is_some() {
+                viz_ui::render_efx_bode_plot(
+                    ui,
+                    algo,
+                    &state.efx.params,
+                    rack_w.min(720.0),
+                    88.0,
+                );
+                ui.add_space(6.0);
+            }
+            if let Some(taps) = compute_efx_delay_taps(algo, &state.efx.params) {
+                viz_ui::render_delay_impulse_plot(
+                    ui,
+                    &taps,
+                    ctx.host_bpm,
+                    rack_w.min(720.0),
+                    88.0,
+                    &algo.name,
+                    false,
+                );
+                ui.add_space(6.0);
+            }
 
             // Compute canvas bounding rect enclosing all panels
             let mut max_x = if panels.len() > 1 {
@@ -717,7 +741,7 @@ fn render_draggable_rack(
                         if (start.y - end.y).abs() < 40.0 && end.x >= start.x - 4.0 {
                             // Same row, left-to-right: crisp straight arrow
                             painter.line_segment([start, end], cable_stroke);
-                            draw_arrowhead(&painter, end, Vec2::new(1.0, 0.0), cable_stroke.color);
+                            draw_arrowhead(&painter, end, Vec2::new(1.0, 0.0), 6.0, cable_stroke.color);
                         } else {
                             // Wrapped or dragged out of order: route cleanly around panel boxes
                             let mid_y = if (start.y - end.y).abs() < 40.0 {
@@ -734,7 +758,7 @@ fn render_draggable_rack(
                                 vec![start, p1, p2, p3, p4, end],
                                 cable_stroke,
                             ));
-                            draw_arrowhead(&painter, end, Vec2::new(1.0, 0.0), cable_stroke.color);
+                            draw_arrowhead(&painter, end, Vec2::new(1.0, 0.0), 6.0, cable_stroke.color);
                         }
                     }
                 }
@@ -821,18 +845,6 @@ fn render_draggable_rack(
                 ui.ctx().request_repaint();
             }
         });
-}
-
-fn draw_arrowhead(painter: &egui::Painter, tip: Pos2, dir: Vec2, color: Color32) {
-    let d = dir.normalized();
-    let perp = Vec2::new(-d.y, d.x);
-    let p1 = tip - d * 6.0 + perp * 3.5;
-    let p2 = tip - d * 6.0 - perp * 3.5;
-    painter.add(egui::Shape::convex_polygon(
-        vec![tip, p1, p2],
-        color,
-        Stroke::NONE,
-    ));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1330,16 +1342,6 @@ fn render_stereo_eq_rack(
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     let find = |name: &str| algo.parameters.iter().find(|p| p.name == name);
-    let low_f = state.efx.params[0];
-    let low_g = state.efx.params[1];
-    let hi_f = state.efx.params[2];
-    let hi_g = state.efx.params[3];
-    let m1_f = state.efx.params[4];
-    let m1_q = state.efx.params[5];
-    let m1_g = state.efx.params[6];
-    let m2_f = state.efx.params[7];
-    let m2_q = state.efx.params[8];
-    let m2_g = state.efx.params[9];
 
     let panels = vec![
         BoardPanel {
@@ -1418,8 +1420,6 @@ fn render_stereo_eq_rack(
         },
     ];
 
-    // Match EQ plot width cleanly to the compact EQ band strip (~720px max, never full 1200px)
-    let curve_w = rack_w.min(720.0);
     render_draggable_rack(
         ui,
         device,
@@ -1431,12 +1431,7 @@ fn render_stereo_eq_rack(
         false,
         board,
         panels,
-        |ui| {
-            draw_parametric_eq_curve(
-                ui, curve_w, low_f, low_g, m1_f, m1_q, m1_g, m2_f, m2_q, m2_g, hi_f, hi_g,
-            );
-            ui.add_space(6.0);
-        },
+        |_| {},
         ctx,
     );
 }
@@ -2882,80 +2877,6 @@ fn render_efx_control_slot(
 // ---------------------------------------------------------------------------
 // EQ Plot, Module Grouping & BOSS Color Palette Helpers
 // ---------------------------------------------------------------------------
-
-#[allow(clippy::too_many_arguments)]
-fn draw_parametric_eq_curve(
-    ui: &mut egui::Ui,
-    target_w: f32,
-    low_f: u8,
-    low_g: u8,
-    m1_f: u8,
-    m1_q: u8,
-    m1_g: u8,
-    m2_f: u8,
-    m2_q: u8,
-    m2_g: u8,
-    hi_f: u8,
-    hi_g: u8,
-) {
-    let plot_w = ui.available_width().min(target_w).max(160.0);
-    let desired = Vec2::new(plot_w, 66.0);
-    let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
-    let painter = ui.painter_at(rect);
-
-    painter.rect_filled(rect, CornerRadius::same(4), Color32::from_gray(18));
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(4),
-        Stroke::new(1.0, Color32::from_gray(58)),
-        egui::StrokeKind::Inside,
-    );
-
-    let inner = rect.shrink(8.0);
-    let mid_y = inner.center().y;
-    painter.line_segment(
-        [Pos2::new(inner.left(), mid_y), Pos2::new(inner.right(), mid_y)],
-        Stroke::new(1.0, Color32::from_gray(68)),
-    );
-
-    let db = |v: u8| ((f32::from(v) - 64.0) / 12.0).clamp(-1.0, 1.0);
-    let q_sigma = |q_idx: u8| match q_idx {
-        0 => 0.16, // Q 0.5 (wide)
-        1 => 0.12, // Q 1.0
-        2 => 0.085, // Q 2.0
-        3 => 0.055, // Q 4.0
-        _ => 0.035, // Q 8.0 (narrow)
-    };
-    let g_lo = db(low_g);
-    let g_m1 = db(m1_g);
-    let g_m2 = db(m2_g);
-    let g_hi = db(hi_g);
-    let x_lo = if low_f == 0 { 0.15 } else { 0.24 };
-    let x_hi = if hi_f == 0 { 0.74 } else { 0.85 };
-    let x_m1 = 0.16 + (f32::from(m1_f) / 127.0) * 0.66;
-    let x_m2 = 0.16 + (f32::from(m2_f) / 127.0) * 0.66;
-    let s1 = q_sigma(m1_q);
-    let s2 = q_sigma(m2_q);
-
-    let steps = 80;
-    let mut pts = Vec::with_capacity(steps + 1);
-    for i in 0..=steps {
-        let x = (i as f32) / (steps as f32);
-        let lo_shelf = g_lo * (1.0 / (1.0 + ((x - x_lo) * 14.0).exp()));
-        let hi_shelf = g_hi * (1.0 / (1.0 + ((x_hi - x) * 14.0).exp()));
-        let bell1 = g_m1 * (-((x - x_m1) / s1).powi(2)).exp();
-        let bell2 = g_m2 * (-((x - x_m2) / s2).powi(2)).exp();
-        let y_norm = (lo_shelf + hi_shelf + bell1 + bell2).clamp(-1.0, 1.0);
-        let px = inner.left() + x * inner.width();
-        let py = mid_y - y_norm * (inner.height() * 0.45);
-        pts.push(Pos2::new(px, py));
-    }
-
-    painter.add(egui::Shape::line(
-        pts,
-        Stroke::new(2.0, Color32::from_rgb(125, 224, 175)),
-    ));
-}
 
 fn group_params_by_module_prefix<'a>(
     params: &'a [EfxParameter],

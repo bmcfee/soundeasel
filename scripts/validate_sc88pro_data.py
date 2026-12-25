@@ -376,7 +376,32 @@ def validate_gs_params(data: dict[str, Any]) -> None:
         assert_midi_byte(row["min_byte"], "delay_time_center_table.min_byte")
         assert_midi_byte(row["max_byte"], "delay_time_center_table.max_byte")
 
-    print(f"OK gs_params.json: {total} parameter entries across {len(sections)} sections + {len(dtc)} delay-time ranges")
+    # Verify Bulk Dump Request (RQ1 0C 00 00) table
+    bdr = data.get("bulk_dump_requests", [])
+    if len(bdr) != 13:
+        raise AssertionError(f"gs_params.json: expected 13 bulk_dump_requests entries, got {len(bdr)}")
+    seen_sizes: set[tuple[int, int, int]] = set()
+    for entry in bdr:
+        ctx = f"bulk_dump_requests[{entry.get('id', '?')}]"
+        addr = entry.get("address_bytes")
+        size = entry.get("size_bytes")
+        if addr != [0x0C, 0x00, 0x00]:
+            raise AssertionError(f"{ctx}: expected address_bytes [12, 0, 0], got {addr!r}")
+        if not isinstance(size, list) or len(size) != 3:
+            raise AssertionError(f"{ctx}: size_bytes must be 3 bytes")
+        for bi, b in enumerate(size):
+            assert_midi_byte(b, f"{ctx}.size_bytes[{bi}]")
+        key = (size[0], size[1], size[2])
+        if key in seen_sizes:
+            raise AssertionError(f"{ctx}: duplicate size_bytes {key}")
+        seen_sizes.add(key)
+        if not isinstance(entry.get("packet_count"), int) or entry["packet_count"] <= 0:
+            raise AssertionError(f"{ctx}: packet_count must be positive int")
+
+    print(
+        f"OK gs_params.json: {total} parameter entries across {len(sections)} sections + "
+        f"{len(dtc)} delay-time ranges + {len(bdr)} bulk-dump RQ1 scopes"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -57,7 +57,7 @@ impl Sc88ProUi {
             // vertical ScrollArea so controls never clip off the bottom of the window.
             egui::ScrollArea::vertical()
                 .id_salt("browser_compact_tab_scroll")
-                .min_scrolled_height(48.0)
+                .min_scrolled_height(0.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     self.render_browser_controls(ui, &state, part_idx, part.rhythm_map, ctx);

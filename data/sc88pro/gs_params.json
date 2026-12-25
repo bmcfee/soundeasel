@@ -4813,5 +4813,111 @@
       "max_ms": 1000.0,
       "resolution_ms": 50.0
     }
+  ],
+  "bulk_dump_requests": [
+    {
+      "id": "all",
+      "name": "ALL",
+      "address_bytes": [12, 0, 0],
+      "size_bytes": [0, 0, 0],
+      "packet_count": 301,
+      "description": "Request a dump of all parameters (~25s)"
+    },
+    {
+      "id": "all_1",
+      "name": "ALL 1",
+      "address_bytes": [12, 0, 0],
+      "size_bytes": [0, 0, 1],
+      "packet_count": 143,
+      "description": "Use when not using USER TONE BANK or USER DRUM SET"
+    },
+    {
+      "id": "all_2",
+      "name": "ALL 2",
+      "address_bytes": [12, 0, 0],
+      "size_bytes": [0, 0, 2],
+      "packet_count": 79,
+      "description": "Use when USER TONE BANK, USER DRUM SET, and DRUM SETUP settings have not been modified"
+    },
+    {
+      "id": "gs_16part_1",
+      "name": "16-part GS 1",
+      "address_bytes": [12, 0, 0],
+      "size_bytes": [0, 0, 16],
+      "packet_count": 72,
+      "description": "Use when using only 16 Parts (Group A + Setup + Drum Setup A)"
+    },
+    {
+      "id": "gs_16part_2",
+      "name": "16-part GS 2",
+      "address_bytes": [12, 0, 0],
+      "size_bytes": [0, 0, 17],
+      "packet_count": 40,
+      "description": "Use when using only 16 Parts, and DRUM SETUP settings have not been modified"
+    },
+    {
+      "id": "user_tone_bank_all",
+      "name": "USER TONE BANK (ALL)",
+      "address_bytes": [12, 0, 0],
+      "size_bytes": [0, 1, 0],
+      "packet_count": 22,
+      "description": "Request a dump of all USER TONE BANK data (#64 and #65)"
+    },
+    {
+      "id": "user_tone_bank_64",
+      "name": "USER TONE BANK #64",
+      "address_bytes": [12, 0, 0],
+      "size_bytes": [0, 1, 64],
+      "packet_count": 11,
+      "description": "Request a dump of USER TONE BANK #64 data (128 sounds)"
+    },
+    {
+      "id": "user_tone_bank_65",
+      "name": "USER TONE BANK #65",
+      "address_bytes": [12, 0, 0],
+      "size_bytes": [0, 1, 65],
+      "packet_count": 11,
+      "description": "Request a dump of USER TONE BANK #65 data (128 sounds)"
+    },
+    {
+      "id": "user_drum_set_all",
+      "name": "USER DRUM SET (ALL)",
+      "address_bytes": [12, 0, 0],
+      "size_bytes": [0, 2, 0],
+      "packet_count": 24,
+      "description": "Request a dump of all USER DRUM SET data (#65 and #66)"
+    },
+    {
+      "id": "user_drum_set_65",
+      "name": "USER DRUM SET #65",
+      "address_bytes": [12, 0, 0],
+      "size_bytes": [0, 2, 64],
+      "packet_count": 12,
+      "description": "Request a dump of USER DRUM SET #65 data"
+    },
+    {
+      "id": "user_drum_set_66",
+      "name": "USER DRUM SET #66",
+      "address_bytes": [12, 0, 0],
+      "size_bytes": [0, 2, 65],
+      "packet_count": 12,
+      "description": "Request a dump of USER DRUM SET #66 data"
+    },
+    {
+      "id": "user_efx",
+      "name": "USER EFX",
+      "address_bytes": [12, 0, 0],
+      "size_bytes": [0, 3, 0],
+      "packet_count": 16,
+      "description": "Request a dump of USER EFX data (#1-64)"
+    },
+    {
+      "id": "user_patch",
+      "name": "USER PATCH",
+      "address_bytes": [12, 0, 0],
+      "size_bytes": [0, 4, 0],
+      "packet_count": 96,
+      "description": "Request a dump of USER PATCH data (#1-16)"
+    }
   ]
 }

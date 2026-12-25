@@ -1,4 +1,4 @@
-//! Roland GS MIDI & SysEx (DT1) protocol encoders for the SC-88Pro.
+//! Roland GS MIDI & SysEx (DT1 / RQ1) protocol encoders and decoders for the SC-88Pro.
 
 use midi_host_core::checksum::roland_7bit;
 use midi_host_core::{OutboundPacket, OutboundQueue};
@@ -7,6 +7,8 @@ use midi_host_core::{OutboundPacket, OutboundQueue};
 pub const ROLAND_MANUFACTURER_ID: u8 = 0x41;
 /// Roland GS model ID (`42H`).
 pub const GS_MODEL_ID: u8 = 0x42;
+/// Data Request 1 (RQ1) command ID (`11H`).
+pub const RQ1_COMMAND_ID: u8 = 0x11;
 /// Data Set 1 (DT1) command ID (`12H`).
 pub const DT1_COMMAND_ID: u8 = 0x12;
 /// Factory default Roland Device ID (`10H`, displayed as "17").
@@ -30,6 +32,118 @@ pub const fn part_to_gs_block(part: u8) -> u8 {
     } else {
         part
     }
+}
+
+/// Maps a Roland GS block nibble (`0x0..=0xF`) back to a 0-indexed part (`0..=15`):
+/// - `0x0` -> Part 10 (`Some(9)`)
+/// - `0x1..=0x9` -> Parts 1..=9 (`Some(block - 1)`)
+/// - `0xA..=0xF` -> Parts 11..=16 (`Some(block)`)
+#[inline]
+pub const fn gs_block_to_part(block: u8) -> Option<u8> {
+    match block {
+        0x00 => Some(9),
+        0x01..=0x09 => Some(block - 1),
+        0x0A..=0x0F => Some(block),
+        _ => None,
+    }
+}
+
+/// Advances a 3-byte 7-bit Roland GS address `[aa, bb, cc]` by `offset` bytes
+/// with 7-bit (`0x00..=0x7F`) carry across `cc -> bb -> aa`.
+#[inline]
+pub const fn advance_gs_address(addr: [u8; 3], offset: usize) -> Option<[u8; 3]> {
+    let linear = ((addr[0] as usize & 0x7F) << 14)
+        | ((addr[1] as usize & 0x7F) << 7)
+        | (addr[2] as usize & 0x7F);
+    let next = match linear.checked_add(offset) {
+        Some(v) => v,
+        None => return None,
+    };
+    if next > 0x1F_FFFF {
+        return None;
+    }
+    Some([
+        ((next >> 14) & 0x7F) as u8,
+        ((next >> 7) & 0x7F) as u8,
+        (next & 0x7F) as u8,
+    ])
+}
+
+/// Encodes a Roland GS RQ1 (Data Request 1) SysEx message on logical port `0`:
+/// `F0 41 <dev> 42 11 <aa> <bb> <cc> <ss> <tt> <uu> <checksum> F7`
+/// with `coalesce_key = None`.
+pub fn encode_gs_rq1(device_id: u8, addr: [u8; 3], size: [u8; 3]) -> OutboundPacket {
+    encode_gs_rq1_on_port(0, device_id, addr, size)
+}
+
+/// Encodes a Roland GS RQ1 (Data Request 1) SysEx message on `port`:
+/// `F0 41 <dev> 42 11 <aa> <bb> <cc> <ss> <tt> <uu> <checksum> F7`
+/// with `coalesce_key = None`.
+pub fn encode_gs_rq1_on_port(
+    port: u8,
+    device_id: u8,
+    addr: [u8; 3],
+    size: [u8; 3],
+) -> OutboundPacket {
+    let aa = addr[0] & 0x7F;
+    let bb = addr[1] & 0x7F;
+    let cc = addr[2] & 0x7F;
+    let ss = size[0] & 0x7F;
+    let tt = size[1] & 0x7F;
+    let uu = size[2] & 0x7F;
+    let checksum = roland_7bit(&[aa, bb, cc, ss, tt, uu]);
+    let bytes = [
+        0xF0,
+        ROLAND_MANUFACTURER_ID,
+        device_id & 0x7F,
+        GS_MODEL_ID,
+        RQ1_COMMAND_ID,
+        aa,
+        bb,
+        cc,
+        ss,
+        tt,
+        uu,
+        checksum,
+        0xF7,
+    ];
+    OutboundPacket::sysex(port, &bytes, None)
+}
+
+/// Decoded Roland GS `DT1` (`12H`) SysEx message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParsedGsDt1<'a> {
+    pub device_id: u8,
+    pub addr: [u8; 3],
+    pub data: &'a [u8],
+}
+
+/// Parses and checksum-verifies an incoming Roland GS `DT1` (`12H`) frame:
+/// `F0 41 <dev> 42 12 <aa> <bb> <cc> <data...> <checksum> F7`.
+pub fn parse_gs_dt1(raw: &[u8]) -> Option<ParsedGsDt1<'_>> {
+    // Minimum 1-byte DT1 frame: F0 41 dev 42 12 aa bb cc dd sum F7 (11 bytes)
+    if raw.len() < 11
+        || raw[0] != 0xF0
+        || *raw.last()? != 0xF7
+        || raw[1] != ROLAND_MANUFACTURER_ID
+        || raw[3] != GS_MODEL_ID
+        || raw[4] != DT1_COMMAND_ID
+    {
+        return None;
+    }
+    let body = &raw[5..raw.len() - 2];
+    let checksum = raw[raw.len() - 2];
+    if body.iter().any(|&b| b > 0x7F) || checksum > 0x7F {
+        return None;
+    }
+    if roland_7bit(body) != checksum {
+        return None;
+    }
+    Some(ParsedGsDt1 {
+        device_id: raw[2] & 0x7F,
+        addr: [body[0], body[1], body[2]],
+        data: &body[3..],
+    })
 }
 
 /// Returns the GS Patch Part middle address byte (`40 1x xx`) for a 0-indexed

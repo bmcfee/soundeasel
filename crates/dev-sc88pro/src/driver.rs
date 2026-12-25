@@ -1,12 +1,15 @@
 //! [`SynthDevice`] implementation for the Roland SC-88Pro.
 
-use midi_host_core::{OutboundQueue, SyncScope, SynthDevice};
+use midi_host_core::{
+    export_device_sync_syx, is_midi_realtime, IngestOutcome, OutboundQueue, SyncScope, SynthDevice,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::data::{catalog, ToneMap};
 use crate::protocol::{
-    encode_bank_and_program, encode_cc, encode_gs_dt1, encode_gs_reset, part_ctrl_addr_mid,
-    part_ext_addr_mid, part_patch_addr_mid,
+    advance_gs_address, encode_bank_and_program, encode_cc, encode_gs_dt1, encode_gs_reset,
+    encode_gs_rq1_on_port, gs_block_to_part, parse_gs_dt1, part_ctrl_addr_mid, part_ext_addr_mid,
+    part_patch_addr_mid,
 };
 use crate::state::Sc88ProState;
 
@@ -90,11 +93,142 @@ pub enum Sc88ProParamId {
     EfxSendEqSwitch,
 }
 
+/// Scoped hardware pull / bulk-dump backup targets for the Roland SC-88Pro.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Sc88ProPullScope {
+    /// Live `40 xx xx` `RQ1` queries for Global Reverb, Chorus, Delay, 2-Band EQ, and EFX.
+    SystemAndEfx,
+    /// Live `40 xx xx` `RQ1` queries for the currently focused part (`selected_part`).
+    ActivePartParams,
+    /// Fast active-session pull (`SystemAndEfx` + all 16 Part Group A `40 xx xx` queries;
+    /// bulk size `00 00 11` `16-part GS 2` when archiving).
+    ActiveSession,
+    /// 16-part GS 1 (`0C 00 00` / `00 00 10`, 72 packets incl. Drum Setup A).
+    PartGroupA,
+    /// ALL 2 (`0C 00 00` / `00 00 02`, 79 packets).
+    All2,
+    /// ALL 1 (`0C 00 00` / `00 00 01`, 143 packets).
+    All1,
+    /// ALL (`0C 00 00` / `00 00 00`, 301 packets, ~25s).
+    All,
+    /// User Tone Bank ALL (`0C 00 00` / `00 01 00`, 22 packets: #64 + #65).
+    UserInstruments,
+    /// User Tone Bank #64 (`0C 00 00` / `00 01 40`, 11 packets).
+    UserInstruments64,
+    /// User Tone Bank #65 (`0C 00 00` / `00 01 41`, 11 packets).
+    UserInstruments65,
+    /// User Drum Sets ALL (`0C 00 00` / `00 02 00`, 24 packets: #65 + #66).
+    UserDrumSets,
+    /// User Drum Set #65 (`0C 00 00` / `00 02 40`, 12 packets).
+    UserDrumSet65,
+    /// User Drum Set #66 (`0C 00 00` / `00 02 41`, 12 packets).
+    UserDrumSet66,
+    /// User Effects (`0C 00 00` / `00 03 00`, 16 packets).
+    UserEffects,
+    /// User Patches (`0C 00 00` / `00 04 00`, 96 packets).
+    UserPatches,
+}
+
+impl Sc88ProPullScope {
+    /// Returns the exact SC-88Pro manual `0C 00 00` Bulk Dump Request size bytes,
+    /// or `None` for live individual-parameter `40 xx xx` scopes.
+    #[inline]
+    pub const fn bulk_size_bytes(self) -> Option<[u8; 3]> {
+        match self {
+            Self::All => Some([0x00, 0x00, 0x00]),
+            Self::All1 => Some([0x00, 0x00, 0x01]),
+            Self::All2 => Some([0x00, 0x00, 0x02]),
+            Self::PartGroupA => Some([0x00, 0x00, 0x10]),
+            Self::ActiveSession => Some([0x00, 0x00, 0x11]),
+            Self::UserInstruments => Some([0x00, 0x01, 0x00]),
+            Self::UserInstruments64 => Some([0x00, 0x01, 0x40]),
+            Self::UserInstruments65 => Some([0x00, 0x01, 0x41]),
+            Self::UserDrumSets => Some([0x00, 0x02, 0x00]),
+            Self::UserDrumSet65 => Some([0x00, 0x02, 0x40]),
+            Self::UserDrumSet66 => Some([0x00, 0x02, 0x41]),
+            Self::UserEffects => Some([0x00, 0x03, 0x00]),
+            Self::UserPatches => Some([0x00, 0x04, 0x00]),
+            Self::SystemAndEfx | Self::ActivePartParams => None,
+        }
+    }
+
+    /// Expected `DT1` packet count from the SC-88Pro manual Bulk Dump table (p.205).
+    #[inline]
+    pub const fn expected_packets(self) -> Option<usize> {
+        match self {
+            Self::All => Some(301),
+            Self::All1 => Some(143),
+            Self::All2 => Some(79),
+            Self::PartGroupA => Some(72),
+            Self::ActiveSession => Some(40),
+            Self::UserInstruments => Some(22),
+            Self::UserInstruments64 | Self::UserInstruments65 => Some(11),
+            Self::UserDrumSets => Some(24),
+            Self::UserDrumSet65 | Self::UserDrumSet66 => Some(12),
+            Self::UserEffects => Some(16),
+            Self::UserPatches => Some(96),
+            Self::SystemAndEfx | Self::ActivePartParams => None,
+        }
+    }
+
+    /// Human-readable scope label for UI menus and status pills.
+    #[inline]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::SystemAndEfx => "Global FX + EFX",
+            Self::ActivePartParams => "Active Part",
+            Self::ActiveSession => "Active Session (Part A + FX)",
+            Self::PartGroupA => "16-part GS 1 (Part A + Drums)",
+            Self::All2 => "ALL 2 (System + A/B)",
+            Self::All1 => "ALL 1 (System + A/B + Drums)",
+            Self::All => "ALL (Full Backup)",
+            Self::UserInstruments => "User Instruments (256)",
+            Self::UserInstruments64 => "User Instruments #64",
+            Self::UserInstruments65 => "User Instruments #65",
+            Self::UserDrumSets => "User Drum Sets (2)",
+            Self::UserDrumSet65 => "User Drum Set #65",
+            Self::UserDrumSet66 => "User Drum Set #66",
+            Self::UserEffects => "User Effects (64)",
+            Self::UserPatches => "User Patches (16)",
+        }
+    }
+
+    /// Filesystem-safe slug used in `.syx` archive filenames.
+    #[inline]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::SystemAndEfx => "system_efx",
+            Self::ActivePartParams => "active_part",
+            Self::ActiveSession => "active_session",
+            Self::PartGroupA => "part_group_a",
+            Self::All2 => "all2",
+            Self::All1 => "all1",
+            Self::All => "all",
+            Self::UserInstruments => "user_instruments",
+            Self::UserInstruments64 => "user_instruments_64",
+            Self::UserInstruments65 => "user_instruments_65",
+            Self::UserDrumSets => "user_drum_sets",
+            Self::UserDrumSet65 => "user_drum_set_65",
+            Self::UserDrumSet66 => "user_drum_set_66",
+            Self::UserEffects => "user_efx",
+            Self::UserPatches => "user_patches",
+        }
+    }
+}
+
 /// High-level edit commands for the Roland SC-88Pro.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sc88ProCmd {
     /// Emit GS Reset (`F0 41 <dev> 42 12 40 00 7F 00 41 F7`) and reset state to defaults.
     GsReset,
+    /// Request a live hardware pull for `scope` (`40 xx xx` live query or `0C 00 00` bulk request).
+    RequestBulkScope(Sc88ProPullScope),
+    /// Arm raw `.syx` capture and send the `0C 00 00` Bulk Dump Request for `scope`.
+    StartRawSyxArchive(Sc88ProPullScope),
+    /// Toggle System Mode (`00 00 7F`: `false` = MODE-1 Single Module, `true` = MODE-2 Double Module).
+    SetDoubleModuleMode(bool),
+    /// Toggle whether incoming `DT1` SysEx accepts any Roland Device ID (`true`) or only `state.device_id`.
+    SetOmniDeviceRx(bool),
     /// Select a tone on `part` (`0..=15`) using CC#0 (MSB), CC#32 (LSB), and Program Change.
     SelectTone {
         part: u8,
@@ -163,6 +297,103 @@ impl Sc88Pro {
     /// Pre-loads the embedded SC-88Pro JSON catalog (`OnceLock`) off the audio thread.
     pub fn warm_catalog() {
         let _ = catalog();
+    }
+
+    /// Exports `state` as a standard binary `.syx` SysEx buffer (optionally prefixed with GS Reset).
+    pub fn export_syx(state: &Sc88ProState, include_reset: bool) -> Vec<u8> {
+        export_device_sync_syx(&Self, state, include_reset)
+    }
+
+    fn enqueue_rq1(
+        state: &Sc88ProState,
+        addr: [u8; 3],
+        size: [u8; 3],
+        post_delay_ms: u32,
+        out: &mut OutboundQueue,
+    ) {
+        let pkt = encode_gs_rq1_on_port(state.port, state.device_id, addr, size)
+            .with_post_delay_ms(post_delay_ms);
+        out.push(pkt);
+    }
+
+    fn enqueue_system_and_efx_rq1(state: &Sc88ProState, out: &mut OutboundQueue) {
+        Self::enqueue_rq1(state, [0x40, 0x01, 0x30], [0x00, 0x00, 0x06], 15, out);
+        Self::enqueue_rq1(state, [0x40, 0x01, 0x37], [0x00, 0x00, 0x01], 15, out);
+        Self::enqueue_rq1(state, [0x40, 0x01, 0x38], [0x00, 0x00, 0x09], 15, out);
+        Self::enqueue_rq1(state, [0x40, 0x01, 0x50], [0x00, 0x00, 0x0B], 15, out);
+        Self::enqueue_rq1(state, [0x40, 0x02, 0x00], [0x00, 0x00, 0x04], 15, out);
+        Self::enqueue_rq1(state, [0x40, 0x03, 0x00], [0x00, 0x00, 0x02], 15, out);
+        Self::enqueue_rq1(state, [0x40, 0x03, 0x03], [0x00, 0x00, 0x17], 15, out);
+        Self::enqueue_rq1(state, [0x40, 0x03, 0x1B], [0x00, 0x00, 0x05], 15, out);
+    }
+
+    fn enqueue_part_rq1(state: &Sc88ProState, part: u8, out: &mut OutboundQueue) {
+        if part >= 16 {
+            return;
+        }
+        let mid = part_patch_addr_mid(part);
+        let ctrl = part_ctrl_addr_mid(part);
+        let ext = part_ext_addr_mid(part);
+        Self::enqueue_rq1(state, [0x40, mid, 0x00], [0x00, 0x00, 0x03], 15, out);
+        Self::enqueue_rq1(state, [0x40, mid, 0x15], [0x00, 0x00, 0x02], 15, out);
+        Self::enqueue_rq1(state, [0x40, mid, 0x19], [0x00, 0x00, 0x01], 15, out);
+        Self::enqueue_rq1(state, [0x40, mid, 0x1C], [0x00, 0x00, 0x01], 15, out);
+        Self::enqueue_rq1(state, [0x40, mid, 0x21], [0x00, 0x00, 0x02], 15, out);
+        Self::enqueue_rq1(state, [0x40, mid, 0x2A], [0x00, 0x00, 0x03], 15, out);
+        Self::enqueue_rq1(state, [0x40, mid, 0x30], [0x00, 0x00, 0x08], 15, out);
+        Self::enqueue_rq1(state, [0x40, ctrl, 0x10], [0x00, 0x00, 0x01], 15, out);
+        Self::enqueue_rq1(state, [0x40, ext, 0x00], [0x00, 0x00, 0x01], 15, out);
+        Self::enqueue_rq1(state, [0x40, ext, 0x20], [0x00, 0x00, 0x03], 15, out);
+    }
+
+    /// Enqueues `RQ1` (`11H`) messages for the requested [`Sc88ProPullScope`].
+    pub fn request_scope(
+        state: &Sc88ProState,
+        scope: Sc88ProPullScope,
+        archive_capture: bool,
+        out: &mut OutboundQueue,
+    ) {
+        if archive_capture {
+            let size = scope.bulk_size_bytes().unwrap_or([0x00, 0x00, 0x11]);
+            state
+                .syx_capture
+                .arm(scope.label(), scope.expected_packets());
+            out.push(encode_gs_rq1_on_port(
+                state.port,
+                state.device_id,
+                [0x0C, 0x00, 0x00],
+                size,
+            ));
+            return;
+        }
+
+        match scope {
+            Sc88ProPullScope::SystemAndEfx => {
+                Self::enqueue_system_and_efx_rq1(state, out);
+            }
+            Sc88ProPullScope::ActivePartParams => {
+                Self::enqueue_part_rq1(state, state.selected_part.min(15), out);
+            }
+            Sc88ProPullScope::ActiveSession => {
+                Self::enqueue_system_and_efx_rq1(state, out);
+                for p in 0u8..16u8 {
+                    Self::enqueue_part_rq1(state, p, out);
+                }
+            }
+            other => {
+                if let Some(size) = other.bulk_size_bytes() {
+                    state
+                        .syx_capture
+                        .arm(other.label(), other.expected_packets());
+                    out.push(encode_gs_rq1_on_port(
+                        state.port,
+                        state.device_id,
+                        [0x0C, 0x00, 0x00],
+                        size,
+                    ));
+                }
+            }
+        }
     }
 
     /// Computes the effective hardware Part Level (`0` when muted or silenced by another part's solo).
@@ -673,11 +904,570 @@ impl SynthDevice for Sc88Pro {
         30
     }
 
+    fn supports_hardware_pull(&self) -> bool {
+        true
+    }
+
+    fn request_hardware_state(&self, state: &Self::State, out: &mut OutboundQueue) {
+        Self::request_scope(state, Sc88ProPullScope::ActiveSession, false, out);
+    }
+
+    fn ingest_hardware_midi(
+        &self,
+        state: &mut Self::State,
+        _port: u8,
+        raw_msg: &[u8],
+    ) -> IngestOutcome<Self::ParamId> {
+        if raw_msg.is_empty() || is_midi_realtime(raw_msg) || raw_msg[0] >= 0xF8 {
+            return IngestOutcome::Ignored;
+        }
+
+        // 1. Roland GS DT1 SysEx ingestion (strict zero-echo)
+        if raw_msg[0] == 0xF0 {
+            let Some(dt1) = parse_gs_dt1(raw_msg) else {
+                return IngestOutcome::Ignored;
+            };
+            if !state.omni_device_rx && dt1.device_id != state.device_id {
+                return IngestOutcome::Ignored;
+            }
+            let is_bulk_addr = matches!(
+                dt1.addr[0],
+                0x08 | 0x28 | 0x29 | 0x2A | 0x2B | 0x48 | 0x49 | 0x58 | 0x59
+            );
+            state.syx_capture.record_dt1_frame(raw_msg, is_bulk_addr);
+            if is_bulk_addr {
+                return IngestOutcome::Partial;
+            }
+
+            let mut mutated = false;
+            let mut single_touched: Option<Sc88ProParamId> = None;
+            let mut multi_param = dt1.data.len() > 1;
+
+            for (offset, &raw_val) in dt1.data.iter().take(128).enumerate() {
+                let Some(addr) = advance_gs_address(dt1.addr, offset) else {
+                    break;
+                };
+                let val = raw_val & 0x7F;
+                match addr {
+                    // System Mode Set (00 00 7F): 0 = MODE-1, 1 = MODE-2 Double Module
+                    [0x00, 0x00, 0x7F] => {
+                        state.double_module_mode = val != 0;
+                        mutated = true;
+                        multi_param = true;
+                    }
+                    // GS Reset (40 00 7F = 00)
+                    [0x40, 0x00, 0x7F] if val == 0 => {
+                        self.reset_state(state);
+                        mutated = true;
+                        multi_param = true;
+                    }
+                    // Global Reverb (40 01 30..37)
+                    [0x40, 0x01, cc @ 0x30..=0x37] => {
+                        let pid = match cc {
+                            0x30 => {
+                                state.reverb.r#macro = val;
+                                Some(Sc88ProParamId::ReverbMacro)
+                            }
+                            0x31 => {
+                                state.reverb.character = val;
+                                Some(Sc88ProParamId::ReverbCharacter)
+                            }
+                            0x32 => {
+                                state.reverb.pre_lpf = val;
+                                Some(Sc88ProParamId::ReverbPreLpf)
+                            }
+                            0x33 => {
+                                state.reverb.level = val;
+                                Some(Sc88ProParamId::ReverbLevel)
+                            }
+                            0x34 => {
+                                state.reverb.time = val;
+                                Some(Sc88ProParamId::ReverbTime)
+                            }
+                            0x35 => {
+                                state.reverb.delay_feedback = val;
+                                Some(Sc88ProParamId::ReverbDelayFeedback)
+                            }
+                            0x37 => {
+                                state.reverb.predelay_time = val;
+                                Some(Sc88ProParamId::ReverbPredelayTime)
+                            }
+                            _ => None,
+                        };
+                        if let Some(id) = pid {
+                            single_touched = Some(id);
+                            mutated = true;
+                        }
+                    }
+                    // Global Chorus (40 01 38..40)
+                    [0x40, 0x01, cc @ 0x38..=0x40] => {
+                        let id = match cc {
+                            0x38 => {
+                                state.chorus.r#macro = val;
+                                Sc88ProParamId::ChorusMacro
+                            }
+                            0x39 => {
+                                state.chorus.pre_lpf = val;
+                                Sc88ProParamId::ChorusPreLpf
+                            }
+                            0x3A => {
+                                state.chorus.level = val;
+                                Sc88ProParamId::ChorusLevel
+                            }
+                            0x3B => {
+                                state.chorus.feedback = val;
+                                Sc88ProParamId::ChorusFeedback
+                            }
+                            0x3C => {
+                                state.chorus.delay = val;
+                                Sc88ProParamId::ChorusDelay
+                            }
+                            0x3D => {
+                                state.chorus.rate = val;
+                                Sc88ProParamId::ChorusRate
+                            }
+                            0x3E => {
+                                state.chorus.depth = val;
+                                Sc88ProParamId::ChorusDepth
+                            }
+                            0x3F => {
+                                state.chorus.send_to_reverb = val;
+                                Sc88ProParamId::ChorusSendToReverb
+                            }
+                            _ => {
+                                state.chorus.send_to_delay = val;
+                                Sc88ProParamId::ChorusSendToDelay
+                            }
+                        };
+                        single_touched = Some(id);
+                        mutated = true;
+                    }
+                    // Global Delay (40 01 50..5A)
+                    [0x40, 0x01, cc @ 0x50..=0x5A] => {
+                        let id = match cc {
+                            0x50 => {
+                                state.delay.r#macro = val;
+                                Sc88ProParamId::DelayMacro
+                            }
+                            0x51 => {
+                                state.delay.pre_lpf = val;
+                                Sc88ProParamId::DelayPreLpf
+                            }
+                            0x52 => {
+                                state.delay.time_center = val;
+                                Sc88ProParamId::DelayTimeCenter
+                            }
+                            0x53 => {
+                                state.delay.time_ratio_left = val;
+                                Sc88ProParamId::DelayTimeRatioLeft
+                            }
+                            0x54 => {
+                                state.delay.time_ratio_right = val;
+                                Sc88ProParamId::DelayTimeRatioRight
+                            }
+                            0x55 => {
+                                state.delay.level_center = val;
+                                Sc88ProParamId::DelayLevelCenter
+                            }
+                            0x56 => {
+                                state.delay.level_left = val;
+                                Sc88ProParamId::DelayLevelLeft
+                            }
+                            0x57 => {
+                                state.delay.level_right = val;
+                                Sc88ProParamId::DelayLevelRight
+                            }
+                            0x58 => {
+                                state.delay.level = val;
+                                Sc88ProParamId::DelayLevel
+                            }
+                            0x59 => {
+                                state.delay.feedback = val;
+                                Sc88ProParamId::DelayFeedback
+                            }
+                            _ => {
+                                state.delay.send_to_reverb = val;
+                                Sc88ProParamId::DelaySendToReverb
+                            }
+                        };
+                        single_touched = Some(id);
+                        mutated = true;
+                    }
+                    // Global 2-Band EQ (40 02 00..03)
+                    [0x40, 0x02, cc @ 0x00..=0x03] => {
+                        let id = match cc {
+                            0x00 => {
+                                state.eq.low_freq = val;
+                                Sc88ProParamId::EqLowFreq
+                            }
+                            0x01 => {
+                                state.eq.low_gain = val;
+                                Sc88ProParamId::EqLowGain
+                            }
+                            0x02 => {
+                                state.eq.high_freq = val;
+                                Sc88ProParamId::EqHighFreq
+                            }
+                            _ => {
+                                state.eq.high_gain = val;
+                                Sc88ProParamId::EqHighGain
+                            }
+                        };
+                        single_touched = Some(id);
+                        mutated = true;
+                    }
+                    // Insertion Effect (40 03 00..1F)
+                    [0x40, 0x03, cc] => match cc {
+                        0x00 => {
+                            state.efx.type_msb = val;
+                            mutated = true;
+                            multi_param = true;
+                        }
+                        0x01 => {
+                            state.efx.type_lsb = val;
+                            state.efx.params = [0u8; 20];
+                            if let Some(algo) =
+                                catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)
+                            {
+                                for param in &algo.parameters {
+                                    if (1..=20).contains(&param.param_index) {
+                                        state.efx.params[usize::from(param.param_index - 1)] =
+                                            param.default;
+                                    }
+                                }
+                            }
+                            mutated = true;
+                            multi_param = true;
+                        }
+                        0x03..=0x16 => {
+                            let slot = cc - 2;
+                            state.efx.params[usize::from(slot - 1)] = val;
+                            single_touched = Some(Sc88ProParamId::EfxParam(slot));
+                            mutated = true;
+                        }
+                        0x17 => {
+                            state.efx.send_to_reverb = val;
+                            single_touched = Some(Sc88ProParamId::EfxSendToReverb);
+                            mutated = true;
+                        }
+                        0x18 => {
+                            state.efx.send_to_chorus = val;
+                            single_touched = Some(Sc88ProParamId::EfxSendToChorus);
+                            mutated = true;
+                        }
+                        0x19 => {
+                            state.efx.send_to_delay = val;
+                            single_touched = Some(Sc88ProParamId::EfxSendToDelay);
+                            mutated = true;
+                        }
+                        0x1B => {
+                            state.efx.control_source_1 = val;
+                            single_touched = Some(Sc88ProParamId::EfxControlSource1);
+                            mutated = true;
+                        }
+                        0x1C => {
+                            state.efx.control_depth_1 = val;
+                            single_touched = Some(Sc88ProParamId::EfxControlDepth1);
+                            mutated = true;
+                        }
+                        0x1D => {
+                            state.efx.control_source_2 = val;
+                            single_touched = Some(Sc88ProParamId::EfxControlSource2);
+                            mutated = true;
+                        }
+                        0x1E => {
+                            state.efx.control_depth_2 = val;
+                            single_touched = Some(Sc88ProParamId::EfxControlDepth2);
+                            mutated = true;
+                        }
+                        0x1F => {
+                            state.efx.send_eq_switch = val != 0;
+                            single_touched = Some(Sc88ProParamId::EfxSendEqSwitch);
+                            mutated = true;
+                        }
+                        _ => {}
+                    },
+                    // Patch Part Group A (40 1x xx)
+                    [0x40, bb @ 0x10..=0x1F, cc] => {
+                        if let Some(part_idx) = gs_block_to_part(bb & 0x0F) {
+                            let p = &mut state.parts[usize::from(part_idx)];
+                            let pid = match cc {
+                                0x00 => {
+                                    p.bank_msb = val;
+                                    multi_param = true;
+                                    None
+                                }
+                                0x01 => {
+                                    p.program = val;
+                                    multi_param = true;
+                                    None
+                                }
+                                0x02 => {
+                                    p.midi_channel = val.min(16);
+                                    Some(Sc88ProParamId::PartRxChannel(part_idx))
+                                }
+                                0x15 => {
+                                    p.rhythm_map = val.min(2);
+                                    Some(Sc88ProParamId::PartRhythmMap(part_idx))
+                                }
+                                0x16 => {
+                                    p.key_shift = val;
+                                    Some(Sc88ProParamId::PartKeyShift(part_idx))
+                                }
+                                0x19 => {
+                                    p.level = val;
+                                    Some(Sc88ProParamId::PartLevel(part_idx))
+                                }
+                                0x1C => {
+                                    p.pan = val;
+                                    Some(Sc88ProParamId::PartPan(part_idx))
+                                }
+                                0x21 => {
+                                    p.chorus_send = val;
+                                    Some(Sc88ProParamId::PartChorusSend(part_idx))
+                                }
+                                0x22 => {
+                                    p.reverb_send = val;
+                                    Some(Sc88ProParamId::PartReverbSend(part_idx))
+                                }
+                                0x2A => {
+                                    p.fine_tune = val;
+                                    Some(Sc88ProParamId::PartFineTune(part_idx))
+                                }
+                                0x2C => {
+                                    p.delay_send = val;
+                                    Some(Sc88ProParamId::PartDelaySend(part_idx))
+                                }
+                                0x30 => {
+                                    p.vibrato_rate = val;
+                                    Some(Sc88ProParamId::PartVibratoRate(part_idx))
+                                }
+                                0x31 => {
+                                    p.vibrato_depth = val;
+                                    Some(Sc88ProParamId::PartVibratoDepth(part_idx))
+                                }
+                                0x32 => {
+                                    p.cutoff = val;
+                                    Some(Sc88ProParamId::PartCutoff(part_idx))
+                                }
+                                0x33 => {
+                                    p.resonance = val;
+                                    Some(Sc88ProParamId::PartResonance(part_idx))
+                                }
+                                0x34 => {
+                                    p.attack = val;
+                                    Some(Sc88ProParamId::PartAttack(part_idx))
+                                }
+                                0x35 => {
+                                    p.decay = val;
+                                    Some(Sc88ProParamId::PartDecay(part_idx))
+                                }
+                                0x36 => {
+                                    p.release = val;
+                                    Some(Sc88ProParamId::PartRelease(part_idx))
+                                }
+                                0x37 => {
+                                    p.vibrato_delay = val;
+                                    Some(Sc88ProParamId::PartVibratoDelay(part_idx))
+                                }
+                                _ => None,
+                            };
+                            if cc == 0x00 || cc == 0x01 {
+                                mutated = true;
+                            } else if let Some(id) = pid {
+                                single_touched = Some(id);
+                                mutated = true;
+                            }
+                        }
+                    }
+                    // Patch Part Controllers (40 2x 10 = Pitch Bend Range)
+                    [0x40, bb @ 0x20..=0x2F, 0x10] => {
+                        if let Some(part_idx) = gs_block_to_part(bb & 0x0F) {
+                            state.parts[usize::from(part_idx)].pitch_bend_range = val;
+                            single_touched = Some(Sc88ProParamId::PartPitchBendRange(part_idx));
+                            mutated = true;
+                        }
+                    }
+                    // Patch Part Extensions (40 4x xx)
+                    [0x40, bb @ 0x40..=0x4F, cc] => {
+                        if let Some(part_idx) = gs_block_to_part(bb & 0x0F) {
+                            let p = &mut state.parts[usize::from(part_idx)];
+                            match cc {
+                                0x00 => {
+                                    if let Some(m) = ToneMap::from_bank_lsb(val) {
+                                        p.map = m;
+                                        mutated = true;
+                                        multi_param = true;
+                                    }
+                                }
+                                0x20 => {
+                                    p.eq_enabled = val != 0;
+                                    single_touched = Some(Sc88ProParamId::PartEqEnabled(part_idx));
+                                    mutated = true;
+                                }
+                                0x21 => {
+                                    p.output_assign = val.min(3);
+                                    single_touched =
+                                        Some(Sc88ProParamId::PartOutputAssign(part_idx));
+                                    mutated = true;
+                                }
+                                0x22 => {
+                                    p.efx_enabled = val != 0;
+                                    single_touched =
+                                        Some(Sc88ProParamId::PartEfxEnabled(part_idx));
+                                    mutated = true;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    // Drum Map 1/2 setup parameters (41 mx rr) — recognized & logged
+                    [0x41, 0x00..=0x1F, _] => {
+                        mutated = true;
+                        multi_param = true;
+                    }
+                    _ => {}
+                }
+            }
+
+            if mutated {
+                self.sanitize_state(state);
+                return IngestOutcome::StateChanged {
+                    touched_param: if multi_param { None } else { single_touched },
+                    request_pull: false,
+                };
+            }
+            return IngestOutcome::Ignored;
+        }
+
+        // 2. Incoming Channel MIDI (CCs & Program Change on matching part Rx channels)
+        let status = raw_msg[0] & 0xF0;
+        let ch = raw_msg[0] & 0x0F;
+        match status {
+            0xB0 if raw_msg.len() >= 3 => {
+                let cc = raw_msg[1] & 0x7F;
+                let val = raw_msg[2] & 0x7F;
+                let mut mutated = false;
+                let mut touched = None;
+                for part_idx in 0u8..16u8 {
+                    let p = &mut state.parts[usize::from(part_idx)];
+                    if p.midi_channel != ch {
+                        continue;
+                    }
+                    match cc {
+                        0 => {
+                            p.bank_msb = val;
+                            mutated = true;
+                        }
+                        32 => {
+                            if let Some(m) = ToneMap::from_bank_lsb(val) {
+                                p.map = m;
+                                mutated = true;
+                            }
+                        }
+                        5 => {
+                            p.portamento_time = val;
+                            touched = Some(Sc88ProParamId::PartPortamentoTime(part_idx));
+                            mutated = true;
+                        }
+                        7 => {
+                            p.level = val;
+                            touched = Some(Sc88ProParamId::PartLevel(part_idx));
+                            mutated = true;
+                        }
+                        10 => {
+                            p.pan = val;
+                            touched = Some(Sc88ProParamId::PartPan(part_idx));
+                            mutated = true;
+                        }
+                        65 => {
+                            p.portamento_on = val >= 64;
+                            touched = Some(Sc88ProParamId::PartPortamentoOn(part_idx));
+                            mutated = true;
+                        }
+                        91 => {
+                            p.reverb_send = val;
+                            touched = Some(Sc88ProParamId::PartReverbSend(part_idx));
+                            mutated = true;
+                        }
+                        93 => {
+                            p.chorus_send = val;
+                            touched = Some(Sc88ProParamId::PartChorusSend(part_idx));
+                            mutated = true;
+                        }
+                        94 => {
+                            p.delay_send = val;
+                            touched = Some(Sc88ProParamId::PartDelaySend(part_idx));
+                            mutated = true;
+                        }
+                        _ => {}
+                    }
+                }
+                if mutated {
+                    return IngestOutcome::StateChanged {
+                        touched_param: touched,
+                        request_pull: false,
+                    };
+                }
+            }
+            0xC0 if raw_msg.len() >= 2 => {
+                let prog = raw_msg[1] & 0x7F;
+                let mut mutated = false;
+                for p in &mut state.parts {
+                    if p.midi_channel == ch {
+                        p.program = prog;
+                        mutated = true;
+                    }
+                }
+                if mutated {
+                    return IngestOutcome::StateChanged {
+                        touched_param: None,
+                        request_pull: false,
+                    };
+                }
+            }
+            _ => {}
+        }
+
+        IngestOutcome::Ignored
+    }
+
+    fn recognizes_hardware_cc(&self, state: &Self::State, channel: u8, cc: u8) -> bool {
+        matches!(cc, 0 | 5 | 7 | 10 | 32 | 65 | 91 | 93 | 94)
+            && state.parts.iter().any(|p| p.midi_channel == channel)
+    }
+
+    fn recognizes_hardware_pc(&self, state: &Self::State, channel: u8, _program: u8) -> bool {
+        state.parts.iter().any(|p| p.midi_channel == channel)
+    }
+
     fn apply_edit(&self, state: &mut Self::State, cmd: Self::EditCmd, out: &mut OutboundQueue) {
         match cmd {
             Sc88ProCmd::GsReset => {
                 self.reset_state(state);
                 self.reset_messages(state, out);
+            }
+            Sc88ProCmd::RequestBulkScope(scope) => {
+                Self::request_scope(state, scope, false, out);
+            }
+            Sc88ProCmd::StartRawSyxArchive(scope) => {
+                Self::request_scope(state, scope, true, out);
+            }
+            Sc88ProCmd::SetDoubleModuleMode(enabled) => {
+                state.double_module_mode = enabled;
+                out.push_sysex_with_min_cooldown(
+                    encode_gs_dt1(
+                        state.port,
+                        state.device_id,
+                        [0x00, 0x00, 0x7F],
+                        &[u8::from(enabled)],
+                        false,
+                    ),
+                    50,
+                );
+            }
+            Sc88ProCmd::SetOmniDeviceRx(omni) => {
+                state.omni_device_rx = omni;
             }
             Sc88ProCmd::SelectTone {
                 part,
@@ -1021,9 +1811,13 @@ impl SynthDevice for Sc88Pro {
     fn reset_state(&self, state: &mut Self::State) {
         let device_id = state.device_id;
         let port = state.port;
+        let omni_device_rx = state.omni_device_rx;
+        let syx_capture = state.syx_capture.clone();
         *state = Sc88ProState {
             device_id,
             port,
+            omni_device_rx,
+            syx_capture,
             ..Sc88ProState::default()
         };
     }
@@ -1120,6 +1914,20 @@ impl SynthDevice for Sc88Pro {
     }
 
     fn diff_states(&self, from: &Self::State, to: &Self::State, out: &mut OutboundQueue) {
+        // 0. System Mode Set (00 00 7F) if changed (barrier before Global Delay / EQ)
+        if to.double_module_mode != from.double_module_mode {
+            out.push_sysex_with_min_cooldown(
+                encode_gs_dt1(
+                    to.port,
+                    to.device_id,
+                    [0x00, 0x00, 0x7F],
+                    &[u8::from(to.double_module_mode)],
+                    false,
+                ),
+                50,
+            );
+        }
+
         // 1. Global Reverb (if macro changed, emit all sub-params after barrier so macro defaults don't linger)
         let rev_macro_changed = to.reverb.r#macro != from.reverb.r#macro;
         if rev_macro_changed {
@@ -1916,5 +2724,236 @@ mod tests {
         assert!(efx_addrs
             .iter()
             .all(|a| a[1] == 0x03 || ((0x40..=0x4F).contains(&a[1]) && a[2] == 0x22)));
+    }
+
+    #[test]
+    fn golden_rq1_all_and_bulk_scopes() {
+        use crate::protocol::encode_gs_rq1;
+
+        let all_pkt = encode_gs_rq1(0x10, [0x0C, 0x00, 0x00], [0x00, 0x00, 0x00]);
+        assert_eq!(all_pkt.coalesce_key, None);
+        assert_eq!(
+            all_pkt.as_slice(),
+            &[0xF0, 0x41, 0x10, 0x42, 0x11, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x74, 0xF7]
+        );
+
+        let expected_scopes: &[(Sc88ProPullScope, [u8; 3], u8)] = &[
+            (Sc88ProPullScope::All, [0x00, 0x00, 0x00], 0x74),
+            (Sc88ProPullScope::All1, [0x00, 0x00, 0x01], 0x73),
+            (Sc88ProPullScope::All2, [0x00, 0x00, 0x02], 0x72),
+            (Sc88ProPullScope::PartGroupA, [0x00, 0x00, 0x10], 0x64),
+            (Sc88ProPullScope::ActiveSession, [0x00, 0x00, 0x11], 0x63),
+            (Sc88ProPullScope::UserInstruments, [0x00, 0x01, 0x00], 0x73),
+            (Sc88ProPullScope::UserInstruments64, [0x00, 0x01, 0x40], 0x33),
+            (Sc88ProPullScope::UserInstruments65, [0x00, 0x01, 0x41], 0x32),
+            (Sc88ProPullScope::UserDrumSets, [0x00, 0x02, 0x00], 0x72),
+            (Sc88ProPullScope::UserDrumSet65, [0x00, 0x02, 0x40], 0x32),
+            (Sc88ProPullScope::UserDrumSet66, [0x00, 0x02, 0x41], 0x31),
+            (Sc88ProPullScope::UserEffects, [0x00, 0x03, 0x00], 0x71),
+            (Sc88ProPullScope::UserPatches, [0x00, 0x04, 0x00], 0x70),
+        ];
+
+        for &(scope, size, csum) in expected_scopes {
+            assert_eq!(scope.bulk_size_bytes(), Some(size));
+            let pkt = encode_gs_rq1(0x10, [0x0C, 0x00, 0x00], size);
+            assert_eq!(
+                pkt.as_slice(),
+                &[
+                    0xF0, 0x41, 0x10, 0x42, 0x11, 0x0C, 0x00, 0x00, size[0], size[1], size[2],
+                    csum, 0xF7
+                ]
+            );
+        }
+
+        // Default request_hardware_state uses fast ActiveSession scope, NOT 25s ALL dump
+        let dev = Sc88Pro::new();
+        let state = Sc88ProState::default();
+        let mut q = OutboundQueue::default();
+        dev.request_hardware_state(&state, &mut q);
+        let pkts = drain_all_packets(&mut q);
+        assert!(!pkts.is_empty());
+        assert!(!pkts.iter().any(|p| p.as_slice() == all_pkt.as_slice()));
+    }
+
+    #[test]
+    fn multibyte_dt1_ingestion_part_remapping_and_checksum_validation() {
+        let dev = Sc88Pro::new();
+        let mut state = Sc88ProState::default();
+
+        // 1. Realtime messages are ignored cleanly
+        for rt in 0xF8u8..=0xFFu8 {
+            assert_eq!(dev.ingest_hardware_midi(&mut state, 0, &[rt]), IngestOutcome::Ignored);
+        }
+
+        // 2. Corrupted checksum returns Ignored without mutating state
+        let mut bad_eq = encode_gs_dt1(0, 0x10, [0x40, 0x02, 0x00], &[1, 0x4A, 1, 0x3A], false);
+        let len = bad_eq.as_slice().len();
+        bad_eq.bytes[len - 2] ^= 0x01;
+        let before = state.clone();
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut state, 0, bad_eq.as_slice()),
+            IngestOutcome::Ignored
+        );
+        assert_eq!(state, before);
+
+        // 3. Valid 4-byte DT1 at 40 02 00 updates all 4 Global 2-Band EQ fields simultaneously
+        let eq_pkt = encode_gs_dt1(0, 0x10, [0x40, 0x02, 0x00], &[1, 0x4A, 1, 0x3A], false);
+        let out = dev.ingest_hardware_midi(&mut state, 0, eq_pkt.as_slice());
+        assert!(out.is_state_changed());
+        assert_eq!(state.eq.low_freq, 1);
+        assert_eq!(state.eq.low_gain, 0x4A);
+        assert_eq!(state.eq.high_freq, 1);
+        assert_eq!(state.eq.high_gain, 0x3A);
+
+        // 4. GS part remapping: 40 10 -> Part 10 (idx 9), 40 11 -> Part 1 (idx 0), 40 1F -> Part 16 (idx 15)
+        for (mid, expected_idx, level_val) in [(0x10u8, 9usize, 77u8), (0x11, 0, 88), (0x1F, 15, 99)]
+        {
+            let pkt = encode_gs_dt1(0, 0x10, [0x40, mid, 0x19], &[level_val], false);
+            let res = dev.ingest_hardware_midi(&mut state, 0, pkt.as_slice());
+            assert_eq!(
+                res,
+                IngestOutcome::StateChanged {
+                    touched_param: Some(Sc88ProParamId::PartLevel(expected_idx as u8)),
+                    request_pull: false,
+                }
+            );
+            assert_eq!(state.parts[expected_idx].level, level_val);
+        }
+    }
+
+    #[test]
+    fn full_syx_export_and_ingest_roundtrip_and_raw_archive_capture() {
+        use midi_host_core::split_syx_frames;
+
+        let dev = Sc88Pro::new();
+        let mut src = Sc88ProState::default();
+        let mut discard = OutboundQueue::default();
+
+        src.double_module_mode = true;
+        src.reverb.r#macro = 5;
+        src.reverb.level = 82;
+        src.reverb.predelay_time = 24;
+        src.chorus.r#macro = 4;
+        src.chorus.send_to_reverb = 35;
+        src.chorus.send_to_delay = 18;
+        src.delay.r#macro = 6;
+        src.delay.time_center = 0x5A;
+        src.delay.time_ratio_left = 18;
+        src.delay.time_ratio_right = 30;
+        src.delay.level_left = 90;
+        src.delay.level_right = 75;
+        src.delay.feedback = 44;
+        src.delay.send_to_reverb = 22;
+        src.eq.low_freq = 1;
+        src.eq.low_gain = 0x48;
+        src.eq.high_freq = 1;
+        src.eq.high_gain = 0x3A;
+
+        dev.apply_edit(
+            &mut src,
+            Sc88ProCmd::SetEfxType {
+                type_msb: 0x01,
+                type_lsb: 0x00,
+            },
+            &mut discard,
+        );
+        dev.apply_edit(
+            &mut src,
+            Sc88ProCmd::SetEfxParam {
+                param_index: 5,
+                value: 84,
+            },
+            &mut discard,
+        );
+        src.efx.send_to_reverb = 55;
+        src.efx.send_to_chorus = 25;
+        src.efx.send_to_delay = 15;
+        src.efx.control_source_1 = 16;
+        src.efx.control_depth_1 = 110;
+        src.efx.send_eq_switch = false;
+
+        // Modify Part 1 (idx 0), Part 10 (idx 9), and Part 16 (idx 15)
+        src.parts[0].map = ToneMap::Sc88;
+        src.parts[0].bank_msb = 8;
+        src.parts[0].program = 24;
+        src.parts[0].level = 112;
+        src.parts[0].pan = 32;
+        src.parts[0].cutoff = 82;
+        src.parts[0].resonance = 76;
+        src.parts[0].attack = 54;
+        src.parts[0].decay = 70;
+        src.parts[0].release = 78;
+        src.parts[0].fine_tune = 72;
+        src.parts[0].pitch_bend_range = 0x4C;
+        src.parts[0].efx_enabled = true;
+        src.parts[0].eq_enabled = false;
+        src.parts[0].output_assign = 2;
+
+        src.parts[9].map = ToneMap::Sc55;
+        src.parts[9].program = 16;
+        src.parts[9].delay_send = 45;
+
+        src.parts[15].midi_channel = 12;
+        src.parts[15].rhythm_map = 2;
+        src.parts[15].reverb_send = 95;
+        src.parts[15].chorus_send = 50;
+
+        let syx = Sc88Pro::export_syx(&src, false);
+        assert!(!syx.is_empty());
+
+        let mut dst = Sc88ProState::default();
+        for frame in split_syx_frames(&syx) {
+            let outcome = dev.ingest_hardware_midi(&mut dst, 0, frame);
+            assert!(outcome.is_state_changed());
+        }
+
+        assert_eq!(dst.double_module_mode, src.double_module_mode);
+        assert_eq!(dst.reverb, src.reverb);
+        assert_eq!(dst.chorus, src.chorus);
+        assert_eq!(dst.delay, src.delay);
+        assert_eq!(dst.eq, src.eq);
+        assert_eq!(dst.efx, src.efx);
+        assert_eq!(dst.parts[0].map, src.parts[0].map);
+        assert_eq!(dst.parts[0].bank_msb, src.parts[0].bank_msb);
+        assert_eq!(dst.parts[0].program, src.parts[0].program);
+        assert_eq!(dst.parts[0].level, src.parts[0].level);
+        assert_eq!(dst.parts[0].pan, src.parts[0].pan);
+        assert_eq!(dst.parts[0].cutoff, src.parts[0].cutoff);
+        assert_eq!(dst.parts[0].resonance, src.parts[0].resonance);
+        assert_eq!(dst.parts[0].attack, src.parts[0].attack);
+        assert_eq!(dst.parts[0].decay, src.parts[0].decay);
+        assert_eq!(dst.parts[0].release, src.parts[0].release);
+        assert_eq!(dst.parts[0].fine_tune, src.parts[0].fine_tune);
+        assert_eq!(dst.parts[0].pitch_bend_range, src.parts[0].pitch_bend_range);
+        assert_eq!(dst.parts[0].efx_enabled, src.parts[0].efx_enabled);
+        assert_eq!(dst.parts[0].eq_enabled, src.parts[0].eq_enabled);
+        assert_eq!(dst.parts[0].output_assign, src.parts[0].output_assign);
+        assert_eq!(dst.parts[9], src.parts[9]);
+        assert_eq!(dst.parts[15], src.parts[15]);
+
+        // Raw archive capture on bulk dump frames (08 / 2A / 48)
+        let mut archive_state = Sc88ProState::default();
+        let mut req_q = OutboundQueue::default();
+        dev.apply_edit(
+            &mut archive_state,
+            Sc88ProCmd::StartRawSyxArchive(Sc88ProPullScope::All),
+            &mut req_q,
+        );
+        let bulk1 = encode_gs_dt1(0, 0x10, [0x08, 0x00, 0x00], &[1, 2, 3, 4], false);
+        let bulk2 = encode_gs_dt1(0, 0x10, [0x2A, 0x00, 0x00], &[5, 6, 7, 8], false);
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut archive_state, 0, bulk1.as_slice()),
+            IngestOutcome::Partial
+        );
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut archive_state, 0, bulk2.as_slice()),
+            IngestOutcome::Partial
+        );
+        let snap = archive_state.syx_capture.snapshot();
+        assert_eq!(snap.packet_count, 2);
+        let mut expected_archive = Vec::new();
+        expected_archive.extend_from_slice(bulk1.as_slice());
+        expected_archive.extend_from_slice(bulk2.as_slice());
+        assert_eq!(archive_state.syx_capture.bytes(), expected_archive);
     }
 }
