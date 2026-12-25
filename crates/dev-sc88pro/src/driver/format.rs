@@ -3,6 +3,7 @@
 use crate::data::catalog;
 use crate::sc88pro_viz::{global_delay_center_ms, global_delay_ratio_multiplier};
 use crate::state::{DrumNoteField, PartModMatrix, Sc88ProState};
+use crate::ui::midi_note_name;
 
 use super::{Sc88Pro, Sc88ProParamId};
 
@@ -50,18 +51,46 @@ impl Sc88Pro {
                 }
             }
             PartKeyShift(_) => format!("{:+} st", i32::from(raw) - 64),
+            PartMonoPoly(_) => {
+                if raw != 0 {
+                    "Poly".to_string()
+                } else {
+                    "Mono".to_string()
+                }
+            }
             PartPitchBendRange(_) => format!("{} st", i32::from(raw) - 64),
             PartFineTune(_) => {
                 let cents = ((f32::from(raw) - 64.0) * (100.0 / 64.0)).round() as i32;
                 format!("{cents:+} ct")
             }
-            PartPortamentoOn(_) | PartEqEnabled(_) | PartEfxEnabled(_) | EfxSendEqSwitch => {
+            PartPitchOffsetFine(p) => {
+                let hz = state
+                    .parts
+                    .get(usize::from(p))
+                    .map_or(0.0, |part| f32::from(part.pitch_offset_fine_tenths) / 10.0);
+                format!("{hz:+.1} Hz")
+            }
+            PartVelSenseDepth(_) | PartVelSenseOffset(_) => format!("{raw}"),
+            PartKeyRangeLow(_) | PartKeyRangeHigh(_) => {
+                format!("{} ({raw})", midi_note_name(raw))
+            }
+            PartToneMap0Number(_) => match raw {
+                1 => "SC-55".to_string(),
+                2 => "SC-88".to_string(),
+                _ => "SC-88Pro".to_string(),
+            },
+            PartPortamentoOn(_)
+            | PartEqEnabled(_)
+            | PartEfxEnabled(_)
+            | PartRxSwitch { .. }
+            | EfxSendEqSwitch => {
                 if raw != 0 {
                     "ON".to_string()
                 } else {
                     "OFF".to_string()
                 }
             }
+            VoiceReserve(_) => format!("{raw} v"),
             PartVibratoRate(_)
             | PartVibratoDepth(_)
             | PartCutoff(_)

@@ -5,7 +5,7 @@ use midi_host_core::{OutboundQueue, SynthDevice};
 use crate::data::catalog;
 use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId};
 use crate::protocol::parse_gs_dt1;
-use crate::state::{DrumNoteField, ModDest, ModSource, Sc88ProState};
+use crate::state::{DrumNoteField, ModDest, ModSource, RxSwitch, Sc88ProState};
 
 use super::drain_all_packets;
 
@@ -38,6 +38,15 @@ fn assert_variant_covered(id: Sc88ProParamId) -> &'static str {
         Sc88ProParamId::PartEfxEnabled(_) => "PartEfxEnabled",
         Sc88ProParamId::PartCc1Controller(_) => "PartCc1Controller",
         Sc88ProParamId::PartCc2Controller(_) => "PartCc2Controller",
+        Sc88ProParamId::PartMonoPoly(_) => "PartMonoPoly",
+        Sc88ProParamId::PartPitchOffsetFine(_) => "PartPitchOffsetFine",
+        Sc88ProParamId::PartVelSenseDepth(_) => "PartVelSenseDepth",
+        Sc88ProParamId::PartVelSenseOffset(_) => "PartVelSenseOffset",
+        Sc88ProParamId::PartKeyRangeLow(_) => "PartKeyRangeLow",
+        Sc88ProParamId::PartKeyRangeHigh(_) => "PartKeyRangeHigh",
+        Sc88ProParamId::PartToneMap0Number(_) => "PartToneMap0Number",
+        Sc88ProParamId::PartRxSwitch { .. } => "PartRxSwitch",
+        Sc88ProParamId::VoiceReserve(_) => "VoiceReserve",
         Sc88ProParamId::PartModDepth { .. } => "PartModDepth",
         Sc88ProParamId::PartScaleTuning { .. } => "PartScaleTuning",
         Sc88ProParamId::DrumNote { .. } => "DrumNote",
@@ -233,6 +242,9 @@ fn exhaustive_all_param_variants_metadata_bounds_sysex_and_roundtrip() {
         MasterVolume,
         MasterKeyShift,
         MasterPan,
+        VoiceReserve(0),
+        VoiceReserve(9),
+        VoiceReserve(15),
         ReverbMacro,
         ReverbCharacter,
         ReverbPreLpf,
@@ -336,8 +348,19 @@ fn exhaustive_all_param_variants_metadata_bounds_sysex_and_roundtrip() {
             PartEfxEnabled(part),
             PartCc1Controller(part),
             PartCc2Controller(part),
+            PartMonoPoly(part),
+            PartPitchOffsetFine(part),
+            PartVelSenseDepth(part),
+            PartVelSenseOffset(part),
+            PartKeyRangeLow(part),
+            PartKeyRangeHigh(part),
+            PartToneMap0Number(part),
         ] {
             verify_param_id_case(&default_state, id, true);
+        }
+
+        for sw in RxSwitch::ALL {
+            verify_param_id_case(&default_state, PartRxSwitch { part, switch: sw }, true);
         }
 
         for src in ModSource::ALL {

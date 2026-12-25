@@ -13,7 +13,7 @@ use crate::protocol::DEFAULT_DEVICE_ID;
 pub use drum::{DrumMap, DrumNoteField, DrumNoteParams, RhythmMode};
 pub use global::{ChorusState, DelayState, EfxState, EqState, ReverbState, SystemState};
 pub use mod_matrix::{ModDest, ModSource, PartModMatrix};
-pub use part::PartState;
+pub use part::{PartRxFilters, PartState, RxSwitch};
 pub use syx_capture::{SyxCaptureHandle, SyxCaptureSnapshot};
 
 use part::default_true;

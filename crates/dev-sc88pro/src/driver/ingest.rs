@@ -6,7 +6,8 @@ use crate::data::{catalog, ToneMap};
 use crate::protocol::{
     advance_gs_address, encode_gs_rq1_on_port, gs_block_to_part, master_tune_nibbles_to_tenths,
     master_tune_tenths_to_nibbles, parse_gs_dt1, part_ctrl_addr_mid, part_ext_addr_mid,
-    part_patch_addr_mid, sanitize_patch_name_bytes,
+    part_patch_addr_mid, pitch_offset_fine_nibbles_to_tenths,
+    pitch_offset_fine_tenths_to_nibbles, sanitize_patch_name_bytes, sanitize_voice_reserves,
 };
 use crate::state::{ModSource, Sc88ProState};
 
@@ -153,6 +154,7 @@ impl Sc88Pro {
     fn enqueue_system_and_efx_rq1(state: &Sc88ProState, out: &mut OutboundQueue) {
         Self::enqueue_rq1(state, [0x40, 0x00, 0x00], [0x00, 0x00, 0x07], 15, out);
         Self::enqueue_rq1(state, [0x40, 0x01, 0x00], [0x00, 0x00, 0x10], 15, out);
+        Self::enqueue_rq1(state, [0x40, 0x01, 0x10], [0x00, 0x00, 0x10], 15, out);
         Self::enqueue_rq1(state, [0x40, 0x01, 0x30], [0x00, 0x00, 0x06], 15, out);
         Self::enqueue_rq1(state, [0x40, 0x01, 0x37], [0x00, 0x00, 0x01], 15, out);
         Self::enqueue_rq1(state, [0x40, 0x01, 0x38], [0x00, 0x00, 0x09], 15, out);
@@ -170,12 +172,8 @@ impl Sc88Pro {
         let mid = part_patch_addr_mid(part);
         let ctrl = part_ctrl_addr_mid(part);
         let ext = part_ext_addr_mid(part);
-        Self::enqueue_rq1(state, [0x40, mid, 0x00], [0x00, 0x00, 0x03], 15, out);
-        Self::enqueue_rq1(state, [0x40, mid, 0x15], [0x00, 0x00, 0x02], 15, out);
-        Self::enqueue_rq1(state, [0x40, mid, 0x19], [0x00, 0x00, 0x01], 15, out);
-        Self::enqueue_rq1(state, [0x40, mid, 0x1C], [0x00, 0x00, 0x01], 15, out);
-        Self::enqueue_rq1(state, [0x40, mid, 0x1F], [0x00, 0x00, 0x02], 15, out);
-        Self::enqueue_rq1(state, [0x40, mid, 0x21], [0x00, 0x00, 0x02], 15, out);
+        Self::enqueue_rq1(state, [0x40, mid, 0x00], [0x00, 0x00, 0x14], 15, out);
+        Self::enqueue_rq1(state, [0x40, mid, 0x15], [0x00, 0x00, 0x10], 15, out);
         Self::enqueue_rq1(state, [0x40, mid, 0x2A], [0x00, 0x00, 0x03], 15, out);
         Self::enqueue_rq1(state, [0x40, mid, 0x30], [0x00, 0x00, 0x08], 15, out);
         Self::enqueue_rq1(state, [0x40, mid, 0x40], [0x00, 0x00, 0x0C], 15, out);
@@ -188,7 +186,7 @@ impl Sc88Pro {
                 out,
             );
         }
-        Self::enqueue_rq1(state, [0x40, ext, 0x00], [0x00, 0x00, 0x01], 15, out);
+        Self::enqueue_rq1(state, [0x40, ext, 0x00], [0x00, 0x00, 0x02], 15, out);
         Self::enqueue_rq1(state, [0x40, ext, 0x20], [0x00, 0x00, 0x03], 15, out);
     }
 
@@ -287,6 +285,10 @@ fn ingest_gs_sysex(
     let mut tune_touched = false;
     let mut patch_buf = sanitize_patch_name_bytes(&state.system.patch_name);
     let mut patch_touched = false;
+    let mut voice_reserve_buf = state.system.voice_reserve;
+    let mut voice_reserve_touched = false;
+    let mut pof_nibbles = [[0u8; 2]; 16];
+    let mut pof_touched = [false; 16];
 
     for (offset, &raw_val) in dt1.data.iter().take(128).enumerate() {
         let Some(addr) = advance_gs_address(dt1.addr, offset) else {
@@ -315,6 +317,28 @@ fn ingest_gs_sysex(
                 patch_touched = true;
                 mutated = true;
                 multi_param = true;
+            }
+            [0x40, 0x01, sub @ 0x10..=0x1F] => {
+                if let Some(part_idx) = gs_block_to_part(sub - 0x10) {
+                    voice_reserve_buf[usize::from(part_idx)] = val.min(64);
+                    voice_reserve_touched = true;
+                    single_touched = Some(Sc88ProParamId::VoiceReserve(part_idx));
+                    mutated = true;
+                }
+            }
+            [0x40, bb @ 0x10..=0x1F, sub @ 0x17..=0x18] => {
+                if let Some(part_idx) = gs_block_to_part(bb & 0x0F) {
+                    let p = usize::from(part_idx);
+                    if !pof_touched[p] {
+                        pof_nibbles[p] = pitch_offset_fine_tenths_to_nibbles(
+                            state.parts[p].pitch_offset_fine_tenths,
+                        );
+                        pof_touched[p] = true;
+                    }
+                    pof_nibbles[p][usize::from(sub - 0x17)] = val & 0x0F;
+                    single_touched = Some(Sc88ProParamId::PartPitchOffsetFine(part_idx));
+                    mutated = true;
+                }
             }
             [0x40, 0x03, 0x00] => {
                 state.efx.type_msb = val;
@@ -387,6 +411,16 @@ fn ingest_gs_sysex(
             .trim_end_matches(' ')
             .to_string();
     }
+    if voice_reserve_touched {
+        sanitize_voice_reserves(&mut voice_reserve_buf);
+        state.system.voice_reserve = voice_reserve_buf;
+    }
+    for (p, &touched) in pof_touched.iter().enumerate() {
+        if touched {
+            state.parts[p].pitch_offset_fine_tenths =
+                pitch_offset_fine_nibbles_to_tenths(pof_nibbles[p]);
+        }
+    }
 
     if mutated {
         device.sanitize_state(state);
@@ -457,6 +491,16 @@ fn ingest_channel_midi(state: &mut Sc88ProState, raw_msg: &[u8]) -> IngestOutcom
                     94 => {
                         p.delay_send = val;
                         touched = Some(Sc88ProParamId::PartDelaySend(part_idx));
+                        mutated = true;
+                    }
+                    126 => {
+                        p.poly_mode = false;
+                        touched = Some(Sc88ProParamId::PartMonoPoly(part_idx));
+                        mutated = true;
+                    }
+                    127 => {
+                        p.poly_mode = true;
+                        touched = Some(Sc88ProParamId::PartMonoPoly(part_idx));
                         mutated = true;
                     }
                     _ => {}

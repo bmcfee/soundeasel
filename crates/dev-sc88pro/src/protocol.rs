@@ -300,6 +300,94 @@ pub fn encode_patch_name(port: u8, device_id: u8, name: &str) -> OutboundPacket 
     encode_gs_dt1(port, device_id, [0x40, 0x01, 0x00], &bytes, true)
 }
 
+/// Total hardware polyphony ceiling for Roland SC-88Pro Voice Reserve (`40 01 10..1F`).
+pub const MAX_VOICE_RESERVE_TOTAL: u8 = 64;
+
+/// Encodes per-part Pitch Offset Fine in tenths of a Hz (`-120..=+120`, i.e. `-12.0..=+12.0 Hz`)
+/// into 2 Roland 4-bit nibbles (`[0x00, 0x08]` .. `[0x0F, 0x08]`, center `[0x08, 0x00]`).
+#[inline]
+pub const fn pitch_offset_fine_tenths_to_nibbles(tenths: i16) -> [u8; 2] {
+    let clamped = if tenths < -120 {
+        -120
+    } else if tenths > 120 {
+        120
+    } else {
+        tenths
+    };
+    let raw = (128 + clamped) as u8;
+    [(raw >> 4) & 0x0F, raw & 0x0F]
+}
+
+/// Decodes 2 Roland 4-bit nibbles (`40 1x 17..18`) into Pitch Offset Fine tenths of a Hz (`-120..=+120`).
+#[inline]
+pub const fn pitch_offset_fine_nibbles_to_tenths(nibbles: [u8; 2]) -> i16 {
+    let raw = (((nibbles[0] & 0x0F) << 4) | (nibbles[1] & 0x0F)) as i16;
+    let tenths = raw - 128;
+    if tenths < -120 {
+        -120
+    } else if tenths > 120 {
+        120
+    } else {
+        tenths
+    }
+}
+
+/// Encodes per-part Pitch Offset Fine (`40 1x 17..18`) as a 2-byte nibblized `DT1` packet (`coalesce = true`).
+pub fn encode_pitch_offset_fine(port: u8, device_id: u8, part: u8, tenths: i16) -> OutboundPacket {
+    let nibbles = pitch_offset_fine_tenths_to_nibbles(tenths);
+    encode_gs_dt1(
+        port,
+        device_id,
+        [0x40, part_patch_addr_mid(part), 0x17],
+        &nibbles,
+        true,
+    )
+}
+
+/// Enforces `0..=64` bounds and `sum(reserves) <= 64` across all 16 parts.
+pub fn sanitize_voice_reserves(reserves: &mut [u8; 16]) {
+    let mut remaining = u16::from(MAX_VOICE_RESERVE_TOTAL);
+    for slot in reserves.iter_mut() {
+        let clamped = u16::from(*slot).min(remaining);
+        *slot = clamped as u8;
+        remaining -= clamped;
+    }
+}
+
+/// Sets a single part's Voice Reserve clamped to `64 - sum(other parts)` and returns the stored value.
+pub fn set_voice_reserve_clamped(reserves: &mut [u8; 16], part: u8, value: u8) -> u8 {
+    if part >= 16 {
+        return 0;
+    }
+    let idx = usize::from(part);
+    let other_sum: u16 = reserves
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| i != idx)
+        .map(|(_, &v)| u16::from(v))
+        .sum();
+    let max_for_part = MAX_VOICE_RESERVE_TOTAL.saturating_sub(other_sum.min(64) as u8);
+    let clamped = value.min(max_for_part);
+    reserves[idx] = clamped;
+    clamped
+}
+
+/// Encodes Voice Reserve (`40 01 10..1F`) as a single 16-byte GS-block-ordered `DT1` packet
+/// (index `0` = Part 10, `1..=9` = Parts 1..=9, `10..=15` = Parts 11..=16).
+pub fn encode_voice_reserve(
+    port: u8,
+    device_id: u8,
+    reserves_by_part: &[u8; 16],
+) -> OutboundPacket {
+    let mut sanitized = *reserves_by_part;
+    sanitize_voice_reserves(&mut sanitized);
+    let mut wire = [0u8; 16];
+    for (part_idx, &val) in sanitized.iter().enumerate() {
+        wire[usize::from(part_to_gs_block(part_idx as u8))] = val;
+    }
+    encode_gs_dt1(port, device_id, [0x40, 0x01, 0x10], &wire, true)
+}
+
 /// Encodes a 3-byte MIDI Control Change message on `channel` (`0..=15`).
 #[inline]
 pub fn encode_cc(port: u8, channel: u8, cc: u8, value: u8) -> OutboundPacket {

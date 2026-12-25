@@ -1597,3 +1597,272 @@ fn golden_reverb_chorus_deep_params_and_dual_output_assign_roundtrip() {
     assert_eq!(ing_out.parts[9].output_assign, 2);
     assert_eq!(ing_out.parts[15].output_assign, 3);
 }
+
+#[test]
+fn golden_pitch_offset_fine_voice_reserve_tone_map0_and_rx_switches() {
+    let dev = Sc88Pro::new();
+    let mut state = Sc88ProState::default();
+    let mut q = OutboundQueue::default();
+
+    // 1. Pitch Offset Fine (40 1x 17..18): 2-byte nibblized -12.0 Hz (00 08), 0.0 Hz (08 00), +12.0 Hz (0F 08)
+    for (part, tenths, expected_mid, expected_nibbles) in [
+        (0u8, -120i16, 0x11u8, [0x00u8, 0x08u8]),
+        (9u8, 0i16, 0x10u8, [0x08u8, 0x00u8]),
+        (15u8, 120i16, 0x1Fu8, [0x0Fu8, 0x08u8]),
+    ] {
+        q.clear();
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetPartPitchOffsetFineTenths { part, tenths },
+            &mut q,
+        );
+        let pkts = drain_all_packets(&mut q);
+        assert_eq!(pkts.len(), 1);
+        let bytes = pkts[0].as_slice();
+        assert_eq!(bytes[5..10], [0x40, expected_mid, 0x17, expected_nibbles[0], expected_nibbles[1]]);
+
+        let mut ing = Sc88ProState::default();
+        ing.parts[usize::from(part)].pitch_offset_fine_tenths = 45;
+        let out = dev.ingest_hardware_midi(&mut ing, 0, bytes);
+        assert!(out.is_state_changed());
+        assert_eq!(ing.parts[usize::from(part)].pitch_offset_fine_tenths, tenths);
+    }
+
+    // 2. Voice Reserve (40 01 10..1F): Part 10 at index 0, Part 1 at 1, Part 16 at 15, sum <= 64
+    q.clear();
+    dev.apply_edit(&mut state, Sc88ProCmd::SetVoiceReserve { part: 9, voices: 24 }, &mut q);
+    dev.apply_edit(&mut state, Sc88ProCmd::SetVoiceReserve { part: 0, voices: 16 }, &mut q);
+    // Requesting 40 when 40 already used (24+16) clamps strictly to 24 (64 - 40 = 24)
+    dev.apply_edit(&mut state, Sc88ProCmd::SetVoiceReserve { part: 15, voices: 40 }, &mut q);
+    assert_eq!(state.system.voice_reserve[9], 24);
+    assert_eq!(state.system.voice_reserve[0], 16);
+    assert_eq!(state.system.voice_reserve[15], 24);
+    let vr_pkts = drain_all_packets(&mut q);
+    let last_vr = vr_pkts.last().unwrap().as_slice();
+    assert_eq!(last_vr.len(), 26); // F0 41 10 42 12 [40 01 10] [16 bytes] CS F7
+    assert_eq!(last_vr[5..8], [0x40, 0x01, 0x10]);
+    assert_eq!(last_vr[8], 24); // Part 10 at GS wire byte 0
+    assert_eq!(last_vr[9], 16); // Part 1 at GS wire byte 1
+    assert_eq!(last_vr[23], 24); // Part 16 at GS wire byte 15
+
+    let mut ing_vr = Sc88ProState::default();
+    assert!(dev.ingest_hardware_midi(&mut ing_vr, 0, last_vr).is_state_changed());
+    assert_eq!(ing_vr.system.voice_reserve, state.system.voice_reserve);
+
+    // 3. Tone Map-0 Number (40 4x 01) + Rx filters (40 1x 03..12, 23..24)
+    q.clear();
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: Sc88ProParamId::PartToneMap0Number(0),
+            value: 1,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetPartRxPreset {
+            part: Some(0),
+            lock_mixer_and_tones: true,
+        },
+        &mut q,
+    );
+    let rx_pkts = drain_all_packets(&mut q);
+    assert_eq!(rx_pkts[0].as_slice()[5..9], [0x40, 0x41, 0x01, 0x01]);
+    let mut ing_rx = Sc88ProState::default();
+    for pkt in &rx_pkts {
+        assert!(dev.ingest_hardware_midi(&mut ing_rx, 0, pkt.as_slice()).is_state_changed());
+    }
+    assert_eq!(ing_rx.parts[0].tone_map0_number, 1);
+    assert!(!ing_rx.parts[0].rx_filters.program_change);
+    assert!(!ing_rx.parts[0].rx_filters.bank_select);
+    assert!(!ing_rx.parts[0].rx_filters.bank_select_lsb);
+    assert!(!ing_rx.parts[0].rx_filters.volume);
+    assert!(!ing_rx.parts[0].rx_filters.panpot);
+    assert!(ing_rx.parts[0].rx_filters.note_message);
+
+    // 4. Super-Part macros across Parts 1, 2, 3
+    q.clear();
+    let layers = vec![0u8, 1u8, 2u8];
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::ApplySuperPartLink {
+            parts: layers.clone(),
+            channel: 4,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::ApplySuperPartDetuneHzTenths {
+            parts: layers.clone(),
+            max_tenths: 20,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::ApplySuperPartDetuneCents {
+            parts: layers.clone(),
+            max_raw_offset: 16,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::ApplySuperPartPanWidth {
+            parts: layers.clone(),
+            width: 40,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::ApplySuperPartLevelBalance {
+            parts: layers.clone(),
+            base_level: 100,
+            tilt: 64,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::ApplySuperPartTvfTva {
+            parts: layers,
+            cutoff: 78,
+            resonance: 52,
+            attack: 70,
+            release: 82,
+        },
+        &mut q,
+    );
+    assert_eq!(state.parts[0].midi_channel, 4);
+    assert_eq!(state.parts[1].midi_channel, 4);
+    assert_eq!(state.parts[2].midi_channel, 4);
+    assert_eq!(state.parts[0].pitch_offset_fine_tenths, -20);
+    assert_eq!(state.parts[1].pitch_offset_fine_tenths, 0);
+    assert_eq!(state.parts[2].pitch_offset_fine_tenths, 20);
+    assert_eq!(state.parts[0].fine_tune, 48);
+    assert_eq!(state.parts[1].fine_tune, 64);
+    assert_eq!(state.parts[2].fine_tune, 80);
+    assert_eq!(state.parts[0].pan, 24);
+    assert_eq!(state.parts[1].pan, 64);
+    assert_eq!(state.parts[2].pan, 104);
+    assert_eq!(state.parts[0].level, 0);
+    assert_eq!(state.parts[1].level, 50);
+    assert_eq!(state.parts[2].level, 100);
+    assert_eq!(state.parts[1].cutoff, 78);
+    assert!(!drain_all_packets(&mut q).is_empty());
+}
+
+#[test]
+fn end_to_end_smf_setup_roundtrip_and_multitrack_note_on_cutoff() {
+    let dev = Sc88Pro::new();
+    let mut src = Sc88ProState::default();
+    let mut discard = OutboundQueue::default();
+
+    dev.apply_edit(&mut src, Sc88ProCmd::SetMasterTuneTenths(-145), &mut discard);
+    dev.apply_edit(
+        &mut src,
+        Sc88ProCmd::SetPatchName("SplitLead S5".to_string()),
+        &mut discard,
+    );
+    dev.apply_edit(&mut src, Sc88ProCmd::SetVoiceReserve { part: 0, voices: 12 }, &mut discard);
+    dev.apply_edit(&mut src, Sc88ProCmd::SetVoiceReserve { part: 9, voices: 18 }, &mut discard);
+    dev.apply_edit(
+        &mut src,
+        Sc88ProCmd::SelectTone {
+            part: 0,
+            map: ToneMap::Sc88,
+            bank_msb: 8,
+            program: 5,
+        },
+        &mut discard,
+    );
+    dev.apply_edit(
+        &mut src,
+        Sc88ProCmd::SetPartPitchOffsetFineTenths {
+            part: 0,
+            tenths: 35,
+        },
+        &mut discard,
+    );
+    for (id, val) in [
+        (Sc88ProParamId::PartMonoPoly(0), 0u8),
+        (Sc88ProParamId::PartKeyRangeLow(0), 36u8),
+        (Sc88ProParamId::PartKeyRangeHigh(0), 79u8),
+        (Sc88ProParamId::PartVelSenseDepth(0), 88u8),
+        (Sc88ProParamId::PartVelSenseOffset(0), 50u8),
+        (Sc88ProParamId::PartToneMap0Number(0), 2u8),
+        (Sc88ProParamId::PartOutputAssign(15), 2u8),
+    ] {
+        dev.apply_edit(&mut src, Sc88ProCmd::SetParamRaw { id, value: val }, &mut discard);
+    }
+    dev.apply_edit(
+        &mut src,
+        Sc88ProCmd::SetPartRxPreset {
+            part: Some(1),
+            lock_mixer_and_tones: true,
+        },
+        &mut discard,
+    );
+    dev.apply_edit(
+        &mut src,
+        Sc88ProCmd::SetPartScaleTuning {
+            part: 0,
+            offsets: [-12, 0, -5, 0, 8, 0, -14, 0, 5, 0, -8, 0],
+        },
+        &mut discard,
+    );
+
+    let smf_bytes = midi_host_core::export_device_setup_smf(&dev, &src, false, 120.0, 480, 30);
+    let mut dst = Sc88ProState::default();
+    let report = midi_host_core::import_smf_setup(&smf_bytes, &dev, &mut dst, true)
+        .expect("exported setup SMF must import cleanly");
+    assert!(report.events_processed > 0);
+    assert!(report.sysex_applied > 0);
+
+    let mut diff_q = OutboundQueue::default();
+    dev.diff_states(&dst, &src, &mut diff_q);
+    assert!(
+        diff_q.is_empty(),
+        "expected zero hardware diff after export_device_setup_smf -> import_smf_setup"
+    );
+
+    // Format 1 SMF with Track 0 SysEx + Track 1 CC7=110 at tick 50, then NoteOn at tick 120,
+    // followed by post-NoteOn CC7=10 at tick 240: stop_at_first_note_on=true ignores CC7=10.
+    let dt1 = encode_gs_dt1(0, 0x10, [0x40, 0x11, 0x1D], &[48], true);
+    let syx_slice = &dt1.as_slice()[1..]; // strip leading F0 for SMF SysEx event
+
+    let mut t0_data = Vec::new();
+    t0_data.push(0x00); // delta 0
+    t0_data.push(0xF0);
+    t0_data.push(syx_slice.len() as u8);
+    t0_data.extend_from_slice(syx_slice);
+    t0_data.extend_from_slice(&[0x78, 0x90, 60, 100]); // delta 120, NoteOn vel=100
+    t0_data.extend_from_slice(&[0x78, 0xB0, 7, 10]); // delta 120, post-note CC7=10
+    t0_data.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]); // EOT
+
+    let t1_data = vec![
+        0x32, 0xB0, 7, 110, // delta 50, CC7=110
+        0x00, 0xFF, 0x2F, 0x00, // EOT
+    ];
+
+    let mut mid_buf = Vec::new();
+    mid_buf.extend_from_slice(b"MThd");
+    mid_buf.extend_from_slice(&6u32.to_be_bytes());
+    mid_buf.extend_from_slice(&1u16.to_be_bytes()); // Format 1 (parallel tracks)
+    mid_buf.extend_from_slice(&2u16.to_be_bytes()); // 2 tracks
+    mid_buf.extend_from_slice(&480u16.to_be_bytes()); // 480 PPQN
+    for chunk in [&t0_data, &t1_data] {
+        mid_buf.extend_from_slice(b"MTrk");
+        mid_buf.extend_from_slice(&(chunk.len() as u32).to_be_bytes());
+        mid_buf.extend_from_slice(chunk);
+    }
+
+    let mut cut_state = Sc88ProState::default();
+    let rep = midi_host_core::import_smf_setup(&mid_buf, &dev, &mut cut_state, true).unwrap();
+    assert_eq!(rep.stopped_at_tick, 120);
+    assert_eq!(cut_state.parts[0].key_range_low, 48);
+    assert_eq!(cut_state.parts[0].level, 110);
+}

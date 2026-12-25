@@ -10,6 +10,7 @@ mod global_fx;
 mod mix_stage;
 mod mixer;
 mod mod_matrix;
+mod performance;
 mod plots;
 mod scale_tuning_ui;
 mod signal_flow;
@@ -17,6 +18,8 @@ mod synth;
 #[cfg(test)]
 mod tests;
 mod viz_ui;
+
+use performance::PerfSubTab;
 
 use std::path::PathBuf;
 
@@ -42,6 +45,7 @@ pub(crate) enum Sc88ProTab {
     GlobalRevCho = 4,
     GlobalDelayEq = 5,
     DrumEditor = 6,
+    Performance = 7,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -95,6 +99,19 @@ pub struct Sc88ProUi {
     // Global System Patch Name text draft + external sync tracker
     pub(crate) patch_name_draft: String,
     pub(crate) last_synced_patch_name: String,
+    // Performance / Splits & Super-Part UI state
+    pub(crate) perf_subtab: PerfSubTab,
+    pub(crate) super_part_mask: u16,
+    pub(crate) super_link_channel: u8,
+    pub(crate) super_detune_hz_tenths: i16,
+    pub(crate) super_detune_cents: u8,
+    pub(crate) super_pan_width: u8,
+    pub(crate) super_base_level: u8,
+    pub(crate) super_level_tilt: i8,
+    pub(crate) super_cutoff: u8,
+    pub(crate) super_resonance: u8,
+    pub(crate) super_attack: u8,
+    pub(crate) super_release: u8,
     #[cfg(test)]
     pub(crate) last_content_width: f32,
 }
@@ -143,6 +160,18 @@ impl Sc88ProUi {
             scale_loaded_label: None,
             patch_name_draft: String::new(),
             last_synced_patch_name: String::new(),
+            perf_subtab: PerfSubTab::SplitsVoices,
+            super_part_mask: 0b0011,
+            super_link_channel: 0,
+            super_detune_hz_tenths: 15,
+            super_detune_cents: 8,
+            super_pan_width: 36,
+            super_base_level: 100,
+            super_level_tilt: 0,
+            super_cutoff: 64,
+            super_resonance: 64,
+            super_attack: 64,
+            super_release: 64,
             #[cfg(test)]
             last_content_width: 0.0,
         }
@@ -197,6 +226,7 @@ impl SynthUi<Sc88Pro> for Sc88ProUi {
             Sc88ProTab::GlobalRevCho => self.render_global_rev_cho_tab(ui, device, ctx),
             Sc88ProTab::GlobalDelayEq => self.render_global_delay_eq_tab(ui, device, ctx),
             Sc88ProTab::DrumEditor => self.render_drum_editor_tab(ui, device, ctx),
+            Sc88ProTab::Performance => self.render_performance_tab(ui, device, ctx),
         }
     }
 }
@@ -228,6 +258,7 @@ impl Sc88ProUi {
                 (Sc88ProTab::Browser, "Browser"),
                 (Sc88ProTab::PartSynth, "Part Synth"),
                 (Sc88ProTab::DrumEditor, "Drum Editor"),
+                (Sc88ProTab::Performance, "Perf"),
                 (Sc88ProTab::Efx, "EFX"),
                 (Sc88ProTab::GlobalRevCho, "Rev & Cho"),
                 (Sc88ProTab::GlobalDelayEq, "Delay & EQ"),

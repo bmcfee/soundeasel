@@ -31,6 +31,9 @@ pub struct SystemState {
     /// Opt-in preference: automatically write recalled Scene name to `40 01 00`.
     #[serde(default)]
     pub sync_scene_name_to_lcd: bool,
+    /// Per-part Voice Reserve (`40 01 10..1F`, Parts 1..=16, sum invariant `<= 64`).
+    #[serde(default)]
+    pub voice_reserve: [u8; 16],
 }
 
 impl Default for SystemState {
@@ -42,6 +45,7 @@ impl Default for SystemState {
             master_pan: 64,
             patch_name: String::new(),
             sync_scene_name_to_lcd: false,
+            voice_reserve: [0; 16],
         }
     }
 }

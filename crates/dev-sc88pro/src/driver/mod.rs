@@ -17,10 +17,17 @@ use serde::{Deserialize, Serialize};
 use crate::data::{catalog, ToneMap};
 use crate::protocol::{
     encode_bank_and_program, encode_gs_dt1, encode_gs_reset, encode_master_tune,
-    encode_patch_name, part_ext_addr_mid, part_patch_addr_mid, sanitize_patch_name,
+    encode_patch_name, encode_pitch_offset_fine, encode_voice_reserve, part_ext_addr_mid,
+    part_patch_addr_mid, sanitize_patch_name, set_voice_reserve_clamped,
 };
 use crate::scale_tuning::encode_part_scale_tuning;
-use crate::state::{DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, Sc88ProState};
+use crate::state::{
+    DrumNoteField, ModDest, ModSource, PartModMatrix, PartRxFilters, RhythmMode, RxSwitch,
+    Sc88ProState,
+};
+use crate::super_part::{
+    super_part_fine_tune, super_part_hz_tenths, super_part_levels, super_part_pans,
+};
 
 /// Typed parameter identifiers for the Roland SC-88Pro.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -52,6 +59,27 @@ pub enum Sc88ProParamId {
     PartEfxEnabled(u8),
     PartCc1Controller(u8),
     PartCc2Controller(u8),
+    /// Per-part Poly/Mono mode (`40 1x 13`: `0` = Mono, `1` = Poly).
+    PartMonoPoly(u8),
+    /// Per-part linear Pitch Offset Fine (`40 1x 17..18`: `-12.0..=+12.0 Hz`).
+    PartPitchOffsetFine(u8),
+    /// Per-part Velocity Sense Depth (`40 1x 1A`, `0..=127`, default `64`).
+    PartVelSenseDepth(u8),
+    /// Per-part Velocity Sense Offset (`40 1x 1B`, `0..=127`, default `64`).
+    PartVelSenseOffset(u8),
+    /// Per-part Keyboard Range Low (`40 1x 1D`, `0..=127`, default `0`).
+    PartKeyRangeLow(u8),
+    /// Per-part Keyboard Range High (`40 1x 1E`, `0..=127`, default `127`).
+    PartKeyRangeHigh(u8),
+    /// Per-part Tone Map-0 Number (`40 4x 01`: `1`=SC-55, `2`=SC-88, `3`=SC-88Pro Native).
+    PartToneMap0Number(u8),
+    /// Per-part MIDI Receive Switch (`40 1x 03..12` & `40 1x 23..24`).
+    PartRxSwitch {
+        part: u8,
+        switch: RxSwitch,
+    },
+    /// Global System 64-voice allocation reserve for `part` (`40 01 10..1F` GS order).
+    VoiceReserve(u8),
     PartModDepth {
         part: u8,
         source: ModSource,
@@ -185,6 +213,57 @@ pub enum Sc88ProCmd {
     SetPartRhythmMode {
         part: u8,
         mode: RhythmMode,
+    },
+    /// Set per-part linear Pitch Offset Fine (`40 1x 17..18`) in tenths of a Hz (`-120..=+120`).
+    SetPartPitchOffsetFineTenths {
+        part: u8,
+        tenths: i16,
+    },
+    /// Set per-part Voice Reserve (`40 01 10..1F`), clamped so the 16-part total stays `<= 64`.
+    SetVoiceReserve {
+        part: u8,
+        voices: u8,
+    },
+    /// Zero out all 16 per-part Voice Reserve allocations (`40 01 10..1F`).
+    ResetVoiceReserves,
+    /// Apply a preset to `Rx.` switches on `Some(part)` or all 16 parts (`None`).
+    SetPartRxPreset {
+        part: Option<u8>,
+        lock_mixer_and_tones: bool,
+    },
+    /// Link 2–4 Super-Part layers onto a shared `Rx. Channel` (`0..=15`).
+    ApplySuperPartLink {
+        parts: Vec<u8>,
+        channel: u8,
+    },
+    /// Spread linear Hz detune (`40 1x 17..18`) symmetrically across Super-Part layers.
+    ApplySuperPartDetuneHzTenths {
+        parts: Vec<u8>,
+        max_tenths: i16,
+    },
+    /// Spread Pitch Fine Tune (`40 1x 2A`) symmetrically across Super-Part layers.
+    ApplySuperPartDetuneCents {
+        parts: Vec<u8>,
+        max_raw_offset: i16,
+    },
+    /// Spread stereo pan (`40 1x 1C`, clamped `1..=127`) symmetrically across Super-Part layers.
+    ApplySuperPartPanWidth {
+        parts: Vec<u8>,
+        width: u8,
+    },
+    /// Distribute layer volumes (`40 1x 19`) across Super-Part layers with `-64..=+64` tilt.
+    ApplySuperPartLevelBalance {
+        parts: Vec<u8>,
+        base_level: u8,
+        tilt: i8,
+    },
+    /// Apply shared TVF/TVA offsets across all Super-Part layers.
+    ApplySuperPartTvfTva {
+        parts: Vec<u8>,
+        cutoff: u8,
+        resonance: u8,
+        attack: u8,
+        release: u8,
     },
     /// Select the focused `(map, note)` in the Drum Editor and context encoder bank.
     SelectDrumNote {
@@ -444,6 +523,155 @@ impl SynthDevice for Sc88Pro {
                     out,
                 );
             }
+            Sc88ProCmd::SetPartPitchOffsetFineTenths { part, tenths } => {
+                if part >= 16 {
+                    return;
+                }
+                let clamped = tenths.clamp(-120, 120);
+                state.parts[usize::from(part)].pitch_offset_fine_tenths = clamped;
+                out.push(encode_pitch_offset_fine(
+                    state.port,
+                    state.device_id,
+                    part,
+                    clamped,
+                ));
+            }
+            Sc88ProCmd::SetVoiceReserve { part, voices } => {
+                if part >= 16 {
+                    return;
+                }
+                set_voice_reserve_clamped(&mut state.system.voice_reserve, part, voices);
+                out.push(encode_voice_reserve(
+                    state.port,
+                    state.device_id,
+                    &state.system.voice_reserve,
+                ));
+            }
+            Sc88ProCmd::ResetVoiceReserves => {
+                state.system.voice_reserve = [0u8; 16];
+                out.push(encode_voice_reserve(
+                    state.port,
+                    state.device_id,
+                    &state.system.voice_reserve,
+                ));
+            }
+            Sc88ProCmd::SetPartRxPreset {
+                part,
+                lock_mixer_and_tones,
+            } => {
+                let target = if lock_mixer_and_tones {
+                    PartRxFilters::lock_mixer_and_tones()
+                } else {
+                    PartRxFilters::all_on()
+                };
+                let (start, end) = match part {
+                    Some(p) if p < 16 => (p, p + 1),
+                    Some(_) => return,
+                    None => (0, 16),
+                };
+                for p in start..end {
+                    for &sw in &RxSwitch::ALL {
+                        let next = target.get(sw);
+                        if state.parts[usize::from(p)].rx_filters.get(sw) != next {
+                            Self::set_param_raw_internal(
+                                state,
+                                Sc88ProParamId::PartRxSwitch {
+                                    part: p,
+                                    switch: sw,
+                                },
+                                u8::from(next),
+                                out,
+                            );
+                        }
+                    }
+                }
+            }
+            Sc88ProCmd::ApplySuperPartLink { parts, channel } => {
+                let ch = channel.min(15);
+                for p in parts.into_iter().filter(|&p| p < 16) {
+                    Self::set_param_raw_internal(state, Sc88ProParamId::PartRxChannel(p), ch, out);
+                }
+            }
+            Sc88ProCmd::ApplySuperPartDetuneHzTenths { parts, max_tenths } => {
+                let valid: Vec<u8> = parts.into_iter().filter(|&p| p < 16).collect();
+                let spread_hz = f32::from(max_tenths.clamp(0, 120)) / 10.0;
+                for (p, tenths) in valid
+                    .iter()
+                    .copied()
+                    .zip(super_part_hz_tenths(valid.len(), spread_hz))
+                {
+                    state.parts[usize::from(p)].pitch_offset_fine_tenths = tenths;
+                    out.push(encode_pitch_offset_fine(
+                        state.port,
+                        state.device_id,
+                        p,
+                        tenths,
+                    ));
+                }
+            }
+            Sc88ProCmd::ApplySuperPartDetuneCents {
+                parts,
+                max_raw_offset,
+            } => {
+                let valid: Vec<u8> = parts.into_iter().filter(|&p| p < 16).collect();
+                let spread_cents = f32::from(max_raw_offset.clamp(0, 63)) * (100.0 / 64.0);
+                for (p, fine) in valid
+                    .iter()
+                    .copied()
+                    .zip(super_part_fine_tune(valid.len(), spread_cents))
+                {
+                    Self::set_param_raw_internal(state, Sc88ProParamId::PartFineTune(p), fine, out);
+                }
+            }
+            Sc88ProCmd::ApplySuperPartPanWidth { parts, width } => {
+                let valid: Vec<u8> = parts.into_iter().filter(|&p| p < 16).collect();
+                for (p, pan) in valid
+                    .iter()
+                    .copied()
+                    .zip(super_part_pans(valid.len(), width))
+                {
+                    Self::set_param_raw_internal(state, Sc88ProParamId::PartPan(p), pan, out);
+                }
+            }
+            Sc88ProCmd::ApplySuperPartLevelBalance {
+                parts,
+                base_level,
+                tilt,
+            } => {
+                let valid: Vec<u8> = parts.into_iter().filter(|&p| p < 16).collect();
+                let balance = f32::from(tilt.clamp(-64, 64)) / 64.0;
+                for (p, lvl) in valid.iter().copied().zip(super_part_levels(
+                    valid.len(),
+                    base_level,
+                    balance,
+                )) {
+                    Self::set_param_raw_internal(state, Sc88ProParamId::PartLevel(p), lvl, out);
+                }
+            }
+            Sc88ProCmd::ApplySuperPartTvfTva {
+                parts,
+                cutoff,
+                resonance,
+                attack,
+                release,
+            } => {
+                for p in parts.into_iter().filter(|&p| p < 16) {
+                    Self::set_param_raw_internal(state, Sc88ProParamId::PartCutoff(p), cutoff, out);
+                    Self::set_param_raw_internal(
+                        state,
+                        Sc88ProParamId::PartResonance(p),
+                        resonance,
+                        out,
+                    );
+                    Self::set_param_raw_internal(state, Sc88ProParamId::PartAttack(p), attack, out);
+                    Self::set_param_raw_internal(
+                        state,
+                        Sc88ProParamId::PartRelease(p),
+                        release,
+                        out,
+                    );
+                }
+            }
             Sc88ProCmd::SelectDrumNote { map, note } => {
                 state.selected_drum_map = map.min(1);
                 state.selected_drum_note = note & 0x7F;
@@ -557,6 +785,11 @@ impl SynthDevice for Sc88Pro {
             let clamped = state.system.master_tune_tenths.clamp(-1000, 1000);
             return Some(((f32::from(clamped) + 1000.0) / 2000.0).clamp(0.0, 1.0));
         }
+        if let Sc88ProParamId::PartPitchOffsetFine(p) = *id {
+            let part = state.parts.get(usize::from(p))?;
+            let clamped = part.pitch_offset_fine_tenths.clamp(-120, 120);
+            return Some(((f32::from(clamped) + 120.0) / 240.0).clamp(0.0, 1.0));
+        }
         let (min_v, max_v) = Self::param_bounds(state, id)?;
         let raw = Self::get_param_raw(state, id)?;
         if max_v <= min_v {
@@ -612,6 +845,19 @@ impl SynthDevice for Sc88Pro {
             let tenths = ((clamped_norm * 2000.0).round() as i16 - 1000).clamp(-1000, 1000);
             state.system.master_tune_tenths = tenths;
             out.push(encode_master_tune(state.port, state.device_id, tenths));
+            return;
+        }
+        if let Sc88ProParamId::PartPitchOffsetFine(p) = *id {
+            if p < 16 {
+                let tenths = ((clamped_norm * 240.0).round() as i16 - 120).clamp(-120, 120);
+                state.parts[usize::from(p)].pitch_offset_fine_tenths = tenths;
+                out.push(encode_pitch_offset_fine(
+                    state.port,
+                    state.device_id,
+                    p,
+                    tenths,
+                ));
+            }
             return;
         }
         let Some((min_v, max_v)) = Self::param_bounds(state, id) else {
@@ -727,6 +973,16 @@ impl SynthDevice for Sc88Pro {
                     Some(DrumNote { map: m, note: n, field: DrumNoteField::RxNoteOff }),
                 ]
             }
+            7 => [
+                Some(PartRxChannel(p)),
+                Some(PartMonoPoly(p)),
+                Some(PartKeyRangeLow(p)),
+                Some(PartKeyRangeHigh(p)),
+                Some(PartVelSenseDepth(p)),
+                Some(PartVelSenseOffset(p)),
+                Some(PartPitchOffsetFine(p)),
+                Some(VoiceReserve(p)),
+            ],
             _ => [None; 8],
         }
     }

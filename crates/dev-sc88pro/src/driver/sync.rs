@@ -5,12 +5,12 @@ use midi_host_core::{OutboundQueue, SyncScope, SynthDevice};
 use crate::data::catalog;
 use crate::protocol::{
     drum_setup_addr, encode_cc, encode_gs_dt1, encode_master_tune, encode_patch_name,
-    part_ctrl_addr_mid, part_ext_addr_mid, part_patch_addr_mid, sanitize_patch_name,
-    sanitize_patch_name_bytes,
+    encode_pitch_offset_fine, encode_voice_reserve, part_ctrl_addr_mid, part_ext_addr_mid,
+    part_patch_addr_mid, sanitize_patch_name, sanitize_patch_name_bytes, sanitize_voice_reserves,
 };
 use crate::scale_tuning::encode_part_scale_tuning;
 use crate::state::{
-    DrumNoteField, DrumNoteParams, ModDest, ModSource, PartModMatrix, Sc88ProState,
+    DrumNoteField, DrumNoteParams, ModDest, ModSource, PartModMatrix, RxSwitch, Sc88ProState,
 };
 
 use super::params::{
@@ -134,6 +134,14 @@ fn emit_part_diff(
     }
 
     emit_dt1_if_diff(to, [0x40, mid, 0x16], p.key_shift, fp.key_shift, out);
+    if p.pitch_offset_fine_tenths != fp.pitch_offset_fine_tenths {
+        out.push(encode_pitch_offset_fine(
+            to.port,
+            to.device_id,
+            part_idx,
+            p.pitch_offset_fine_tenths,
+        ));
+    }
     if p.fine_tune != fp.fine_tune {
         out.push(encode_gs_dt1(
             to.port,
@@ -211,6 +219,15 @@ fn emit_part_diff(
             emit_dt1_always(to, addr, u8::from(p.efx_enabled), true, out);
         }
     }
+    for &sw in &RxSwitch::ALL {
+        emit_dt1_if_diff(
+            to,
+            [0x40, mid, sw.addr_lsb()],
+            u8::from(p.rx_filters.get(sw)),
+            u8::from(fp.rx_filters.get(sw)),
+            out,
+        );
+    }
     if p.scale_tuning != fp.scale_tuning {
         out.push(encode_part_scale_tuning(
             to.port,
@@ -257,6 +274,16 @@ pub(super) fn sanitize_state_impl(state: &mut Sc88ProState) {
         p.pitch_bend_range = bend_pitch;
         p.mod_matrix.set(ModSource::Bend, ModDest::Pitch, bend_pitch);
         p.fine_tune &= 0x7F;
+        p.pitch_offset_fine_tenths = p.pitch_offset_fine_tenths.clamp(-120, 120);
+        p.vel_sense_depth &= 0x7F;
+        p.vel_sense_offset &= 0x7F;
+        p.key_range_low &= 0x7F;
+        p.key_range_high &= 0x7F;
+        p.tone_map0_number = if p.tone_map0_number == 0 {
+            3
+        } else {
+            p.tone_map0_number.clamp(1, 3)
+        };
         p.portamento_time &= 0x7F;
         for c in &mut p.scale_tuning {
             *c = (*c).clamp(-64, 63);
@@ -268,6 +295,7 @@ pub(super) fn sanitize_state_impl(state: &mut Sc88ProState) {
     state.system.master_key_shift = state.system.master_key_shift.clamp(0x28, 0x58);
     state.system.master_pan = state.system.master_pan.clamp(1, 127);
     state.system.patch_name = sanitize_patch_name(&state.system.patch_name);
+    sanitize_voice_reserves(&mut state.system.voice_reserve);
 
     state.reverb.r#macro = state.reverb.r#macro.min(7);
     state.reverb.character = state.reverb.character.min(7);
@@ -369,6 +397,13 @@ pub(super) fn diff_states_impl(
             to.port,
             to.device_id,
             &to.system.patch_name,
+        ));
+    }
+    if to.system.voice_reserve != from.system.voice_reserve {
+        out.push(encode_voice_reserve(
+            to.port,
+            to.device_id,
+            &to.system.voice_reserve,
         ));
     }
 

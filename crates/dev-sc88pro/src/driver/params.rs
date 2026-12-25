@@ -8,12 +8,13 @@ use midi_host_core::{OutboundQueue};
 
 use crate::data::catalog;
 use crate::protocol::{
-    drum_setup_addr, encode_cc, encode_gs_dt1, encode_master_tune, gs_block_to_part,
-    part_ctrl_addr_mid, part_ext_addr_mid, part_patch_addr_mid,
+    drum_setup_addr, encode_cc, encode_gs_dt1, encode_master_tune, encode_pitch_offset_fine,
+    encode_voice_reserve, gs_block_to_part, part_ctrl_addr_mid, part_ext_addr_mid,
+    part_patch_addr_mid, part_to_gs_block, set_voice_reserve_clamped,
 };
 use crate::scale_tuning::{scale_cent_to_wire, wire_to_scale_cent, NOTE_NAMES};
 use crate::state::{
-    DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, Sc88ProState,
+    DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, RxSwitch, Sc88ProState,
 };
 
 use super::{Sc88Pro, Sc88ProParamId};
@@ -120,9 +121,14 @@ const GLOBAL_SPEC_GROUPS: &[&[GlobalParamSpec]] = &[
 
 pub(super) const PART_PARAM_SPECS: &[PartParamSpec] = &[
     PartParamSpec { make_id: Sc88ProParamId::PartRxChannel, section: PartGsSection::Patch, lsb: 0x02, min: 0, max: 16, label: "Rx Channel", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartMonoPoly, section: PartGsSection::Patch, lsb: 0x13, min: 0, max: 1, label: "Mono/Poly", is_barrier: false },
     PartParamSpec { make_id: Sc88ProParamId::PartRhythmMap, section: PartGsSection::Patch, lsb: 0x15, min: 0, max: 2, label: "Rhythm Mode", is_barrier: true },
     PartParamSpec { make_id: Sc88ProParamId::PartKeyShift, section: PartGsSection::Patch, lsb: 0x16, min: 0x28, max: 0x58, label: "Key Shift", is_barrier: false },
     PartParamSpec { make_id: Sc88ProParamId::PartLevel, section: PartGsSection::Patch, lsb: 0x19, min: 0, max: 127, label: "Level", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartVelSenseDepth, section: PartGsSection::Patch, lsb: 0x1A, min: 0, max: 127, label: "Vel Sense Depth", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartVelSenseOffset, section: PartGsSection::Patch, lsb: 0x1B, min: 0, max: 127, label: "Vel Sense Offset", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartKeyRangeLow, section: PartGsSection::Patch, lsb: 0x1D, min: 0, max: 127, label: "Key Range Low", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartKeyRangeHigh, section: PartGsSection::Patch, lsb: 0x1E, min: 0, max: 127, label: "Key Range High", is_barrier: false },
     PartParamSpec { make_id: Sc88ProParamId::PartCc1Controller, section: PartGsSection::Patch, lsb: 0x1F, min: 0, max: 95, label: "CC1 Controller", is_barrier: false },
     PartParamSpec { make_id: Sc88ProParamId::PartCc2Controller, section: PartGsSection::Patch, lsb: 0x20, min: 0, max: 95, label: "CC2 Controller", is_barrier: false },
     PartParamSpec { make_id: Sc88ProParamId::PartChorusSend, section: PartGsSection::Patch, lsb: 0x21, min: 0, max: 127, label: "Chorus Send", is_barrier: false },
@@ -136,6 +142,7 @@ pub(super) const PART_PARAM_SPECS: &[PartParamSpec] = &[
     PartParamSpec { make_id: Sc88ProParamId::PartDecay, section: PartGsSection::Patch, lsb: 0x35, min: 0, max: 127, label: "Env Decay", is_barrier: false },
     PartParamSpec { make_id: Sc88ProParamId::PartRelease, section: PartGsSection::Patch, lsb: 0x36, min: 0, max: 127, label: "Env Release", is_barrier: false },
     PartParamSpec { make_id: Sc88ProParamId::PartVibratoDelay, section: PartGsSection::Patch, lsb: 0x37, min: 0, max: 127, label: "Vibrato Delay", is_barrier: false },
+    PartParamSpec { make_id: Sc88ProParamId::PartToneMap0Number, section: PartGsSection::Ext, lsb: 0x01, min: 1, max: 3, label: "Tone Map-0 Number", is_barrier: false },
     PartParamSpec { make_id: Sc88ProParamId::PartEqEnabled, section: PartGsSection::Ext, lsb: 0x20, min: 0, max: 1, label: "EQ On/Off", is_barrier: false },
     PartParamSpec { make_id: Sc88ProParamId::PartOutputAssign, section: PartGsSection::Ext, lsb: 0x21, min: 0, max: 3, label: "Output Assign", is_barrier: false },
     PartParamSpec { make_id: Sc88ProParamId::PartEfxEnabled, section: PartGsSection::Ext, lsb: 0x22, min: 0, max: 1, label: "EFX Assign", is_barrier: false },
@@ -203,6 +210,14 @@ fn id_part_index(id: &Sc88ProParamId) -> Option<u8> {
         | PartEfxEnabled(p)
         | PartCc1Controller(p)
         | PartCc2Controller(p)
+        | PartMonoPoly(p)
+        | PartPitchOffsetFine(p)
+        | PartVelSenseDepth(p)
+        | PartVelSenseOffset(p)
+        | PartKeyRangeLow(p)
+        | PartKeyRangeHigh(p)
+        | PartToneMap0Number(p)
+        | PartRxSwitch { part: p, .. }
         | PartModDepth { part: p, .. }
         | PartScaleTuning { part: p, .. } => Some(p),
         _ => None,
@@ -236,9 +251,14 @@ impl Sc88Pro {
         use Sc88ProParamId::*;
         match *id {
             MasterTune => Some((0, 127)),
+            VoiceReserve(p) if p < 16 => Some((0, 64)),
             PartPan(p) if p < 16 => Some((1, 127)),
-            PartRandomPan(p) | PartPortamentoOn(p) if p < 16 => Some((0, 1)),
-            PartFineTune(p) | PartPortamentoTime(p) if p < 16 => Some((0, 127)),
+            PartRandomPan(p) | PartPortamentoOn(p) | PartRxSwitch { part: p, .. } if p < 16 => {
+                Some((0, 1))
+            }
+            PartFineTune(p) | PartPortamentoTime(p) | PartPitchOffsetFine(p) if p < 16 => {
+                Some((0, 127))
+            }
             PartPitchBendRange(p) if p < 16 => Some((0x40, 0x58)),
             PartModDepth { part, source, dest } if part < 16 => {
                 Some(PartModMatrix::bounds(source, dest))
@@ -269,8 +289,13 @@ impl Sc88Pro {
         use Sc88ProParamId::*;
         match *id {
             MasterTune => Some([0x40, 0x00, 0x00]),
+            VoiceReserve(p) if p < 16 => Some([0x40, 0x01, 0x10 + part_to_gs_block(p)]),
             PartPan(p) | PartRandomPan(p) if p < 16 => Some([0x40, part_patch_addr_mid(p), 0x1C]),
+            PartPitchOffsetFine(p) if p < 16 => Some([0x40, part_patch_addr_mid(p), 0x17]),
             PartFineTune(p) if p < 16 => Some([0x40, part_patch_addr_mid(p), 0x2A]),
+            PartRxSwitch { part, switch } if part < 16 => {
+                Some([0x40, part_patch_addr_mid(part), switch.addr_lsb()])
+            }
             PartPitchBendRange(p) if p < 16 => Some([0x40, part_ctrl_addr_mid(p), 0x10]),
             PartModDepth { part, source, dest } if part < 16 => Some([
                 0x40,
@@ -293,6 +318,9 @@ impl Sc88Pro {
         if addr == [0x40, 0x00, 0x00] {
             return Some(Sc88ProParamId::MasterTune);
         }
+        if let [0x40, 0x01, sub @ 0x10..=0x1F] = addr {
+            return gs_block_to_part(sub - 0x10).map(Sc88ProParamId::VoiceReserve);
+        }
         if let Some(spec) = global_spec_by_addr(addr) {
             return Some(spec.id);
         }
@@ -301,6 +329,7 @@ impl Sc88Pro {
             [0x40, bb @ 0x10..=0x1F, cc] => {
                 let part = gs_block_to_part(bb & 0x0F)?;
                 match cc {
+                    0x17 => Some(Sc88ProParamId::PartPitchOffsetFine(part)),
                     0x1C => Some(if wire_val == 0 {
                         Sc88ProParamId::PartRandomPan(part)
                     } else {
@@ -311,7 +340,11 @@ impl Sc88Pro {
                         part,
                         note: cc - 0x40,
                     }),
-                    _ => part_spec_by_addr(PartGsSection::Patch, cc).map(|s| (s.make_id)(part)),
+                    _ => RxSwitch::from_addr_lsb(cc)
+                        .map(|switch| Sc88ProParamId::PartRxSwitch { part, switch })
+                        .or_else(|| {
+                            part_spec_by_addr(PartGsSection::Patch, cc).map(|s| (s.make_id)(part))
+                        }),
                 }
             }
             [0x40, bb @ 0x20..=0x2F, cc] => {
@@ -346,10 +379,17 @@ impl Sc88Pro {
         use Sc88ProParamId::*;
         match *id {
             MasterTune => Some("Master Tune".to_string()),
+            VoiceReserve(p) if p < 16 => Some(format!("Part {} Voice Reserve", p + 1)),
             PartPan(p) if p < 16 => Some(format!("Part {} Pan", p + 1)),
             PartRandomPan(p) if p < 16 => Some(format!("Part {} Random Pan", p + 1)),
             PartPitchBendRange(p) if p < 16 => Some(format!("Part {} Pitch Bend Range", p + 1)),
             PartFineTune(p) if p < 16 => Some(format!("Part {} Fine Tune", p + 1)),
+            PartPitchOffsetFine(p) if p < 16 => {
+                Some(format!("Part {} Pitch Offset Fine", p + 1))
+            }
+            PartRxSwitch { part, switch } if part < 16 => {
+                Some(format!("Part {} {}", part + 1, switch.label()))
+            }
             PartPortamentoOn(p) if p < 16 => Some(format!("Part {} Portamento Switch", p + 1)),
             PartPortamentoTime(p) if p < 16 => Some(format!("Part {} Portamento Time", p + 1)),
             PartModDepth { part, source, dest } if part < 16 => Some(format!(
@@ -397,8 +437,27 @@ impl Sc88Pro {
             PartChorusSend(p) => state.parts.get(usize::from(p))?.chorus_send,
             PartDelaySend(p) => state.parts.get(usize::from(p))?.delay_send,
             PartKeyShift(p) => state.parts.get(usize::from(p))?.key_shift,
+            PartMonoPoly(p) => u8::from(state.parts.get(usize::from(p))?.poly_mode),
             PartPitchBendRange(p) => state.parts.get(usize::from(p))?.effective_bend_pitch(),
             PartFineTune(p) => state.parts.get(usize::from(p))?.fine_tune,
+            PartPitchOffsetFine(p) => {
+                let tenths = state
+                    .parts
+                    .get(usize::from(p))?
+                    .pitch_offset_fine_tenths
+                    .clamp(-120, 120);
+                let norm = (f32::from(tenths + 120) / 240.0).clamp(0.0, 1.0);
+                (norm * 127.0).round() as u8
+            }
+            PartVelSenseDepth(p) => state.parts.get(usize::from(p))?.vel_sense_depth,
+            PartVelSenseOffset(p) => state.parts.get(usize::from(p))?.vel_sense_offset,
+            PartKeyRangeLow(p) => state.parts.get(usize::from(p))?.key_range_low,
+            PartKeyRangeHigh(p) => state.parts.get(usize::from(p))?.key_range_high,
+            PartToneMap0Number(p) => state.parts.get(usize::from(p))?.tone_map0_number,
+            PartRxSwitch { part, switch } => {
+                u8::from(state.parts.get(usize::from(part))?.rx_filters.get(switch))
+            }
+            VoiceReserve(p) => *state.system.voice_reserve.get(usize::from(p))?,
             PartPortamentoOn(p) => u8::from(state.parts.get(usize::from(p))?.portamento_on),
             PartPortamentoTime(p) => state.parts.get(usize::from(p))?.portamento_time,
             PartVibratoRate(p) => state.parts.get(usize::from(p))?.vibrato_rate,
@@ -534,6 +593,25 @@ impl Sc88Pro {
                     wire_to_scale_cent(clamped);
             }
             PartFineTune(p) => state.parts[usize::from(p)].fine_tune = clamped,
+            PartMonoPoly(p) => state.parts[usize::from(p)].poly_mode = clamped != 0,
+            PartPitchOffsetFine(p) => {
+                let norm = f32::from(clamped) / 127.0;
+                state.parts[usize::from(p)].pitch_offset_fine_tenths =
+                    ((norm * 240.0).round() as i16 - 120).clamp(-120, 120);
+            }
+            PartVelSenseDepth(p) => state.parts[usize::from(p)].vel_sense_depth = clamped,
+            PartVelSenseOffset(p) => state.parts[usize::from(p)].vel_sense_offset = clamped,
+            PartKeyRangeLow(p) => state.parts[usize::from(p)].key_range_low = clamped,
+            PartKeyRangeHigh(p) => state.parts[usize::from(p)].key_range_high = clamped,
+            PartToneMap0Number(p) => state.parts[usize::from(p)].tone_map0_number = clamped,
+            PartRxSwitch { part, switch } => {
+                state.parts[usize::from(part)]
+                    .rx_filters
+                    .set(switch, clamped != 0);
+            }
+            VoiceReserve(p) => {
+                set_voice_reserve_clamped(&mut state.system.voice_reserve, p, clamped);
+            }
             PartPortamentoOn(p) => state.parts[usize::from(p)].portamento_on = clamped != 0,
             PartPortamentoTime(p) => state.parts[usize::from(p)].portamento_time = clamped,
             PartVibratoRate(p) => state.parts[usize::from(p)].vibrato_rate = clamped,
@@ -631,6 +709,25 @@ impl Sc88Pro {
                     state.port,
                     state.device_id,
                     state.system.master_tune_tenths,
+                ));
+                return;
+            }
+            VoiceReserve(_) => {
+                Self::write_param_state(state, id, clamped);
+                out.push(encode_voice_reserve(
+                    state.port,
+                    state.device_id,
+                    &state.system.voice_reserve,
+                ));
+                return;
+            }
+            PartPitchOffsetFine(p) => {
+                Self::write_param_state(state, id, clamped);
+                out.push(encode_pitch_offset_fine(
+                    state.port,
+                    state.device_id,
+                    p,
+                    state.parts[usize::from(p)].pitch_offset_fine_tenths,
                 ));
                 return;
             }

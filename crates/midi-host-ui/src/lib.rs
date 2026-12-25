@@ -16,10 +16,10 @@ use std::time::Instant;
 
 use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
 use midi_host_core::{
-    emit_panic, export_device_setup_smf, export_device_sync_syx, split_syx_frames, AbBuffer,
-    AuditionMode, AuditionTrigger, BindingBadge, HostPersistedState, MidiLearnEngine,
-    ModulatorSnapshot, OutboundQueue, SceneTriggerConfig, SceneTriggerKind, StateHistory,
-    SyncScope, SynthDevice, TelemetrySnapshot, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN,
+    emit_panic, export_device_setup_smf, export_device_sync_syx, import_smf_setup, split_syx_frames,
+    AbBuffer, AuditionMode, AuditionTrigger, BindingBadge, HostPersistedState, MidiLearnEngine,
+    ModulatorSnapshot, OutboundQueue, SceneSlot, SceneTriggerConfig, SceneTriggerKind,
+    StateHistory, SyncScope, SynthDevice, TelemetrySnapshot, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN,
     DIN_MIDI_MAX_BYTES_PER_SEC, NUM_SCENE_SLOTS,
 };
 
@@ -62,6 +62,8 @@ pub enum HostUiAction {
     SetHardwareSyncEnabled(bool),
     /// User imported a `.syx` file into device state.
     ImportSyx,
+    /// User imported a `.mid` setup bar into live device state or a scene slot.
+    ImportMid,
 }
 
 /// Non-persisted per-session Undo/Redo history and A/B comparison buffers.
@@ -1427,6 +1429,7 @@ enum FileModalMode {
     LoadPatch,
     ImportSyx,
     ExportSyx,
+    ImportMid,
     ExportMid,
 }
 
@@ -1467,9 +1470,13 @@ pub struct HostToolbarState {
     patch_path: String,
     syx_path: String,
     import_syx_path: String,
+    import_mid_path: String,
     mid_path: String,
     include_reset_in_syx: bool,
     send_imported_syx_to_hw: bool,
+    send_imported_mid_to_hw: bool,
+    stop_mid_at_first_note_on: bool,
+    import_mid_scene_target: Option<u8>,
     include_reset_in_mid: bool,
     smf_bpm: f64,
     smf_ppqn: u16,
@@ -1482,6 +1489,7 @@ pub struct HostToolbarState {
     pub audition_mode: AuditionMode,
     discovered_patches: Vec<PathBuf>,
     discovered_syx: Vec<PathBuf>,
+    discovered_mid: Vec<PathBuf>,
 }
 
 impl Default for HostToolbarState {
@@ -1499,10 +1507,14 @@ impl HostToolbarState {
             patch_path: dir.join(format!("{device_slug}_patch.json")).display().to_string(),
             syx_path: dir.join(format!("{device_slug}_sync.syx")).display().to_string(),
             import_syx_path: dir.join(format!("{device_slug}_sync.syx")).display().to_string(),
+            import_mid_path: dir.join(format!("{device_slug}_setup.mid")).display().to_string(),
             mid_path: dir.join(format!("{device_slug}_setup.mid")).display().to_string(),
             patches_dir: dir,
             include_reset_in_syx: true,
             send_imported_syx_to_hw: true,
+            send_imported_mid_to_hw: true,
+            stop_mid_at_first_note_on: true,
+            import_mid_scene_target: None,
             include_reset_in_mid: true,
             smf_bpm: DEFAULT_SMF_BPM,
             smf_ppqn: DEFAULT_SMF_PPQN,
@@ -1515,12 +1527,14 @@ impl HostToolbarState {
             audition_mode: AuditionMode::Note,
             discovered_patches: Vec::new(),
             discovered_syx: Vec::new(),
+            discovered_mid: Vec::new(),
         }
     }
 
     fn refresh_discovered_patches(&mut self) {
         self.discovered_patches.clear();
         self.discovered_syx.clear();
+        self.discovered_mid.clear();
         for dir in [self.patches_dir.as_path(), Path::new("patches")] {
             if let Ok(read_dir) = fs::read_dir(dir) {
                 for entry in read_dir.flatten() {
@@ -1532,6 +1546,13 @@ impl HostToolbarState {
                         Some("syx") if !self.discovered_syx.contains(&p) => {
                             self.discovered_syx.push(p);
                         }
+                        Some(ext)
+                            if (ext.eq_ignore_ascii_case("mid")
+                                || ext.eq_ignore_ascii_case("midi"))
+                                && !self.discovered_mid.contains(&p) =>
+                        {
+                            self.discovered_mid.push(p);
+                        }
                         _ => {}
                     }
                 }
@@ -1539,6 +1560,7 @@ impl HostToolbarState {
         }
         self.discovered_patches.sort();
         self.discovered_syx.sort();
+        self.discovered_mid.sort();
     }
 }
 
@@ -1907,6 +1929,14 @@ pub fn render_host_toolbar<D: SynthDevice>(
         }
         if ui.button("Export .syx").clicked() {
             toolbar.modal = Some(FileModalMode::ExportSyx);
+        }
+        if ui
+            .button("Import .mid Setup")
+            .on_hover_text("Import setup SysEx/CC/PC header events from a .mid file into live state or a scene slot")
+            .clicked()
+        {
+            toolbar.refresh_discovered_patches();
+            toolbar.modal = Some(FileModalMode::ImportMid);
         }
 
         let mid_btn = ui
@@ -2542,6 +2572,7 @@ fn render_file_modal<D: SynthDevice>(
         FileModalMode::LoadPatch => "Load Patch (.json)",
         FileModalMode::ImportSyx => "Import SysEx (.syx)",
         FileModalMode::ExportSyx => "Export SysEx (.syx)",
+        FileModalMode::ImportMid => "Import Setup MIDI (.mid)",
         FileModalMode::ExportMid => "Export Setup MIDI (.mid)",
     };
 
@@ -2733,6 +2764,151 @@ fn render_file_modal<D: SynthDevice>(
                                 close_now = true;
                             }
                             Err(e) => ctx.set_status(format!("Export failed: {e}")),
+                        }
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close_now = true;
+                    }
+                });
+            }
+            FileModalMode::ImportMid => {
+                ui.label("Standard MIDI File (.mid) path:");
+                ui.text_edit_singleline(&mut toolbar.import_mid_path);
+                ui.checkbox(
+                    &mut toolbar.stop_mid_at_first_note_on,
+                    "Stop at first Note On (header setup only)",
+                );
+                let target_label = match toolbar.import_mid_scene_target {
+                    None => "Live Device State".to_string(),
+                    Some(s) => format!("Scene {}", s + 1),
+                };
+                ui.horizontal(|ui| {
+                    ui.label("Target:");
+                    egui::ComboBox::from_id_salt("import_mid_target")
+                        .selected_text(target_label)
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut toolbar.import_mid_scene_target,
+                                None,
+                                "Live Device State",
+                            );
+                            for s in 0u8..(NUM_SCENE_SLOTS as u8) {
+                                ui.selectable_value(
+                                    &mut toolbar.import_mid_scene_target,
+                                    Some(s),
+                                    format!("Scene {}", s + 1),
+                                );
+                            }
+                        });
+                });
+                if toolbar.import_mid_scene_target.is_none() {
+                    ui.checkbox(
+                        &mut toolbar.send_imported_mid_to_hw,
+                        "Sync imported setup to hardware",
+                    );
+                }
+                if !toolbar.discovered_mid.is_empty() {
+                    ui.separator();
+                    ui.label(format!(
+                        "Discovered .mid files ({}):",
+                        toolbar.patches_dir.display()
+                    ));
+                    egui::ScrollArea::vertical()
+                        .max_height(140.0)
+                        .show(ui, |ui| {
+                            for p in &toolbar.discovered_mid {
+                                let label = p.display().to_string();
+                                if ui
+                                    .selectable_label(toolbar.import_mid_path == label, &label)
+                                    .clicked()
+                                {
+                                    toolbar.import_mid_path = label;
+                                }
+                            }
+                        });
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Import").clicked() {
+                        match fs::read(&toolbar.import_mid_path) {
+                            Ok(raw) => {
+                                let mut candidate = ctx.persisted.device_state.clone();
+                                match import_smf_setup(
+                                    &raw,
+                                    device,
+                                    &mut candidate,
+                                    toolbar.stop_mid_at_first_note_on,
+                                ) {
+                                    Ok(report) => {
+                                        if report.sysex_applied == 0
+                                            && report.channel_events_applied == 0
+                                        {
+                                            ctx.set_status(format!(
+                                                "Scanned {} event(s) up to tick {}; no {} setup changes found",
+                                                report.events_processed,
+                                                report.stopped_at_tick,
+                                                device.name()
+                                            ));
+                                        } else if let Some(slot) = toolbar.import_mid_scene_target
+                                        {
+                                            if ctx.persisted.scenes.len() < NUM_SCENE_SLOTS {
+                                                ctx.persisted
+                                                    .scenes
+                                                    .resize_with(NUM_SCENE_SLOTS, || None);
+                                            }
+                                            let scene_name = Path::new(&toolbar.import_mid_path)
+                                                .file_stem()
+                                                .and_then(|s| s.to_str())
+                                                .filter(|s| !s.is_empty())
+                                                .unwrap_or("MID Setup")
+                                                .to_string();
+                                            ctx.persisted.scenes[usize::from(slot)] =
+                                                Some(SceneSlot {
+                                                    name: scene_name,
+                                                    state: candidate,
+                                                });
+                                            ctx.push_action(HostUiAction::ImportMid);
+                                            ctx.set_status(format!(
+                                                "Imported .mid into Scene {}: {} SysEx, {} CC/PC (stop tick {})",
+                                                slot + 1,
+                                                report.sysex_applied,
+                                                report.channel_events_applied,
+                                                report.stopped_at_tick
+                                            ));
+                                            close_now = true;
+                                        } else {
+                                            if let Some(session) = ctx.session.as_deref_mut() {
+                                                session.history.push_undo_checkpoint_forced(
+                                                    ctx.persisted.device_state.clone(),
+                                                );
+                                            }
+                                            ctx.persisted.device_state = candidate;
+                                            ctx.persisted.active_scene = None;
+                                            ctx.state_replaced = true;
+                                            ctx.unlatch_all();
+                                            ctx.push_action(HostUiAction::ImportMid);
+                                            if toolbar.send_imported_mid_to_hw {
+                                                device.sync_hardware(
+                                                    &ctx.persisted.device_state,
+                                                    out,
+                                                );
+                                            }
+                                            ctx.set_status(format!(
+                                                "Imported .mid setup: {} events ({} SysEx, {} CC/PC, stop tick {})",
+                                                report.events_processed,
+                                                report.sysex_applied,
+                                                report.channel_events_applied,
+                                                report.stopped_at_tick
+                                            ));
+                                            close_now = true;
+                                        }
+                                    }
+                                    Err(e) => {
+                                        ctx.set_status(format!("Import .mid failed: {e}"));
+                                    }
+                                }
+                            }
+                            Err(e) => ctx.set_status(format!("Import .mid failed: {e}")),
                         }
                     }
                     if ui.button("Cancel").clicked() {

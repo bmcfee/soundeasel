@@ -5,14 +5,16 @@ use dev_sc88pro::{
 };
 use midi_host_core::checksum::roland_7bit;
 use midi_host_core::{
-    export_device_sync_syx, split_syx_frames, HostPersistedState, LfoWave, MidiBindingKey,
-    ModLaneConfig, ModMode, ModRate, NoteSubdivision, OutboundQueue, SynthDevice,
+    export_device_setup_smf, export_device_sync_syx, import_smf_setup, split_syx_frames,
+    HostPersistedState, LfoWave, MidiBindingKey, ModLaneConfig, ModMode, ModRate, NoteSubdivision,
+    OutboundQueue, SynthDevice,
 };
 
 const STATE_V1_JSON: &str = include_str!("fixtures/state_v1.json");
 const STATE_S2_JSON: &str = include_str!("fixtures/state_s2.json");
 const STATE_S3_JSON: &str = include_str!("fixtures/state_s3.json");
 const STATE_S4_JSON: &str = include_str!("fixtures/state_s4.json");
+const STATE_S5_JSON: &str = include_str!("fixtures/state_s5.json");
 
 fn assert_syx_roundtrip(label: &str, dev: &Sc88Pro, state: &Sc88ProState) {
     let syx = export_device_sync_syx(dev, state, false);
@@ -53,6 +55,7 @@ fn assert_syx_roundtrip(label: &str, dev: &Sc88Pro, state: &Sc88ProState) {
     assert_eq!(ingested.system.master_volume, state.system.master_volume, "{label}: master_volume");
     assert_eq!(ingested.system.master_key_shift, state.system.master_key_shift, "{label}: master_key_shift");
     assert_eq!(ingested.system.master_pan, state.system.master_pan, "{label}: master_pan");
+    assert_eq!(ingested.system.voice_reserve, state.system.voice_reserve, "{label}: voice_reserve");
     assert_eq!(
         sanitize_patch_name_bytes(&ingested.system.patch_name),
         sanitize_patch_name_bytes(&state.system.patch_name),
@@ -89,6 +92,14 @@ fn assert_syx_roundtrip(label: &str, dev: &Sc88Pro, state: &Sc88ProState) {
         assert_eq!(ip.efx_enabled, sp.efx_enabled, "{label} P{}: efx_enabled", i + 1);
         assert_eq!(ip.mod_matrix, sp.mod_matrix, "{label} P{}: mod_matrix", i + 1);
         assert_eq!(ip.scale_tuning, sp.scale_tuning, "{label} P{}: scale_tuning", i + 1);
+        assert_eq!(ip.poly_mode, sp.poly_mode, "{label} P{}: poly_mode", i + 1);
+        assert_eq!(ip.pitch_offset_fine_tenths, sp.pitch_offset_fine_tenths, "{label} P{}: pitch_offset_fine", i + 1);
+        assert_eq!(ip.vel_sense_depth, sp.vel_sense_depth, "{label} P{}: vel_sense_depth", i + 1);
+        assert_eq!(ip.vel_sense_offset, sp.vel_sense_offset, "{label} P{}: vel_sense_offset", i + 1);
+        assert_eq!(ip.key_range_low, sp.key_range_low, "{label} P{}: key_range_low", i + 1);
+        assert_eq!(ip.key_range_high, sp.key_range_high, "{label} P{}: key_range_high", i + 1);
+        assert_eq!(ip.tone_map0_number, sp.tone_map0_number, "{label} P{}: tone_map0_number", i + 1);
+        assert_eq!(ip.rx_filters, sp.rx_filters, "{label} P{}: rx_filters", i + 1);
 
         expected_hw.parts[i].level = eff_lvl;
         expected_hw.parts[i].muted = false;
@@ -458,4 +469,63 @@ fn loads_s4_fixture_preserving_system_patch_name_fx_and_output_routing() {
     assert!(addrs.contains(&([0x40, 0x40, 0x21], 11)));
     assert!(addrs.contains(&([0x40, 0x4F, 0x21], 11)));
     assert_syx_roundtrip("state_s4", &dev, s);
+}
+
+#[test]
+fn loads_s5_fixture_preserving_performance_splits_voice_reserve_rx_and_smf_roundtrip() {
+    let mut persisted: HostPersistedState<Sc88Pro> =
+        serde_json::from_str(STATE_S5_JSON).expect("state_s5.json must deserialize cleanly");
+    let dev = Sc88Pro::new();
+    persisted.sanitize_for_device(&dev);
+
+    let s = &persisted.device_state;
+    assert_eq!(
+        s.system.voice_reserve,
+        [10, 6, 4, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 8]
+    );
+    assert!(!s.parts[0].poly_mode);
+    assert_eq!(s.parts[0].pitch_offset_fine_tenths, -25);
+    assert_eq!(s.parts[0].vel_sense_depth, 84);
+    assert_eq!(s.parts[0].vel_sense_offset, 52);
+    assert_eq!(s.parts[0].key_range_low, 36);
+    assert_eq!(s.parts[0].key_range_high, 84);
+    assert_eq!(s.parts[0].tone_map0_number, 2);
+    assert!(!s.parts[1].rx_filters.program_change);
+    assert!(!s.parts[1].rx_filters.bank_select);
+    assert!(!s.parts[1].rx_filters.bank_select_lsb);
+    assert!(!s.parts[1].rx_filters.volume);
+    assert!(!s.parts[1].rx_filters.panpot);
+    assert!(s.parts[1].rx_filters.note_message);
+
+    assert_syx_roundtrip("state_s5", &dev, s);
+
+    // End-to-end SMF setup export -> import round-trip
+    let smf_bytes = export_device_setup_smf(&dev, s, false, 120.0, 480, 30);
+    let mut smf_ingested = Sc88ProState {
+        device_id: s.device_id,
+        port: s.port,
+        ..Default::default()
+    };
+    let rep = import_smf_setup(&smf_bytes, &dev, &mut smf_ingested, true)
+        .expect("exported state_s5 setup SMF must import cleanly");
+    assert!(rep.events_processed > 0);
+
+    let mut expected_hw = s.clone();
+    expected_hw.system.sync_scene_name_to_lcd = smf_ingested.system.sync_scene_name_to_lcd;
+    for i in 0..16usize {
+        expected_hw.parts[i].muted = false;
+        expected_hw.parts[i].soloed = false;
+    }
+    let any_solo = s.parts.iter().any(|p| p.soloed);
+    for i in 0..16usize {
+        if s.parts[i].muted || (any_solo && !s.parts[i].soloed) {
+            expected_hw.parts[i].level = 0;
+        }
+    }
+    let mut q = OutboundQueue::default();
+    dev.diff_states(&smf_ingested, &expected_hw, &mut q);
+    assert!(
+        q.is_empty(),
+        "state_s5: expected zero diff after SMF export -> import roundtrip"
+    );
 }

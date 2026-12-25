@@ -39,7 +39,10 @@ pub use scene::{
     AbBuffer, SceneSlot, SceneTriggerConfig, SceneTriggerKind, StateHistory,
     DEFAULT_UNDO_COALESCE_MS, MAX_UNDO_HISTORY, NUM_SCENE_SLOTS,
 };
-pub use smf::{export_device_setup_smf, export_paced_smf, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN};
+pub use smf::{
+    export_device_setup_smf, export_paced_smf, import_smf_setup, SmfImportError, SmfImportReport,
+    DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN,
+};
 pub use syx::{drain_syx_bytes, export_device_sync_syx, split_syx_frames};
 pub use telemetry::{
     TelemetrySnapshot, VoiceActivityTracker, WireTelemetry, DIN_MIDI_MAX_BYTES_PER_SEC,
