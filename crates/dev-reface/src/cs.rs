@@ -449,7 +449,11 @@ impl SynthDevice for RefaceCs {
                         }
                         return if changed_count > 0 {
                             IngestOutcome::StateChanged {
-                                touched_param: if changed_count == 1 { last_touched } else { None },
+                                touched_param: if changed_count == 1 {
+                                    last_touched
+                                } else {
+                                    None
+                                },
                                 request_pull: false,
                             }
                         } else {
@@ -672,7 +676,11 @@ mod tests {
         src.set_param(RefaceCsParamId::EffectRate, 77);
 
         let syx = export_device_sync_syx(&dev, &src, false);
-        assert_eq!(syx.len(), 61, "CS 3-frame bulk dump must be exactly 61 bytes");
+        assert_eq!(
+            syx.len(),
+            61,
+            "CS 3-frame bulk dump must be exactly 61 bytes"
+        );
 
         let frames = split_syx_frames(&syx);
         assert_eq!(frames.len(), 3);
@@ -686,8 +694,14 @@ mod tests {
         );
 
         let mut dst = RefaceCsState::default();
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[0]), IngestOutcome::Partial);
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[1]), IngestOutcome::Partial);
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut dst, 0, frames[0]),
+            IngestOutcome::Partial
+        );
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut dst, 0, frames[1]),
+            IngestOutcome::Partial
+        );
         // Not committed until Footer arrives
         assert_ne!(dst.tg_bytes, src.tg_bytes);
         assert_eq!(
@@ -859,5 +873,205 @@ mod tests {
             pkts[0].as_slice(),
             &[0xF0, 0x43, 0x10, 0x7F, 0x1C, 0x03, 0x00, 0x00, 0x0E, 0x01, 0xF7]
         );
+    }
+
+    fn assert_cs_variant_covered(id: RefaceCsParamId) -> &'static str {
+        match id {
+            RefaceCsParamId::Volume => "Volume",
+            RefaceCsParamId::LfoAssign => "LfoAssign",
+            RefaceCsParamId::LfoDepth => "LfoDepth",
+            RefaceCsParamId::LfoSpeed => "LfoSpeed",
+            RefaceCsParamId::Portamento => "Portamento",
+            RefaceCsParamId::OscType => "OscType",
+            RefaceCsParamId::OscTexture => "OscTexture",
+            RefaceCsParamId::OscMod => "OscMod",
+            RefaceCsParamId::Cutoff => "Cutoff",
+            RefaceCsParamId::Resonance => "Resonance",
+            RefaceCsParamId::EgBalance => "EgBalance",
+            RefaceCsParamId::EgAttack => "EgAttack",
+            RefaceCsParamId::EgDecay => "EgDecay",
+            RefaceCsParamId::EgSustain => "EgSustain",
+            RefaceCsParamId::EgRelease => "EgRelease",
+            RefaceCsParamId::EffectType => "EffectType",
+            RefaceCsParamId::EffectDepth => "EffectDepth",
+            RefaceCsParamId::EffectRate => "EffectRate",
+        }
+    }
+
+    #[test]
+    fn exhaustive_reface_cs_param_matrix_metadata_bounds_sysex_and_roundtrip() {
+        let dev = RefaceCs::new();
+        let all_ids = [
+            RefaceCsParamId::Volume,
+            RefaceCsParamId::LfoAssign,
+            RefaceCsParamId::LfoDepth,
+            RefaceCsParamId::LfoSpeed,
+            RefaceCsParamId::Portamento,
+            RefaceCsParamId::OscType,
+            RefaceCsParamId::OscTexture,
+            RefaceCsParamId::OscMod,
+            RefaceCsParamId::Cutoff,
+            RefaceCsParamId::Resonance,
+            RefaceCsParamId::EgBalance,
+            RefaceCsParamId::EgAttack,
+            RefaceCsParamId::EgDecay,
+            RefaceCsParamId::EgSustain,
+            RefaceCsParamId::EgRelease,
+            RefaceCsParamId::EffectType,
+            RefaceCsParamId::EffectDepth,
+            RefaceCsParamId::EffectRate,
+        ];
+
+        for id in all_ids {
+            let tag = assert_cs_variant_covered(id);
+            assert_eq!(
+                RefaceCsParamId::from_offset(id.offset()),
+                Some(id),
+                "{tag} offset bijection"
+            );
+            let def_norm = dev
+                .default_param_norm(&id)
+                .unwrap_or_else(|| panic!("{tag} default_param_norm None"));
+            assert!(
+                (0.0..=1.0).contains(&def_norm),
+                "{tag} default_param_norm out of range: {def_norm}"
+            );
+
+            let (lo, hi) = id.range();
+            let mut observed = [0.0f32; 3];
+            for (idx, &target_norm) in [0.0f32, 0.5, 1.0].iter().enumerate() {
+                let mut src = RefaceCsState::default();
+                let mut fresh = RefaceCsState::default();
+                // Ensure `fresh` starts away from the target value so ingest always records StateChanged.
+                let opp = if idx == 0 { hi } else { lo };
+                fresh.set_param(id, opp);
+
+                let mut q = OutboundQueue::new(0);
+                dev.set_param_norm(&mut src, &id, target_norm, &mut q);
+                let pkts: Vec<_> = q.drain_all_sysex().collect();
+                assert_eq!(pkts.len(), 1, "{tag} expected 1 SysEx packet");
+                let bytes = pkts[0].as_slice();
+                assert_eq!(bytes.first().copied(), Some(0xF0));
+                assert_eq!(bytes.last().copied(), Some(0xF7));
+                for &b in &bytes[1..bytes.len() - 1] {
+                    assert!(b <= 0x7F, "{tag} non-7-bit SysEx byte 0x{b:02X}");
+                }
+                assert!(
+                    matches!(
+                        parse_yamaha_sysex(bytes, MODEL_CS),
+                        Some(YamahaMessage::ParamChange { .. })
+                    ),
+                    "{tag} emitted invalid Yamaha ParamChange: {bytes:02X?}"
+                );
+
+                let outcome = dev.ingest_hardware_midi(&mut fresh, 0, bytes);
+                assert_eq!(
+                    outcome,
+                    IngestOutcome::StateChanged {
+                        touched_param: Some(id),
+                        request_pull: false,
+                    },
+                    "{tag} ingest failed at norm={target_norm}"
+                );
+                assert_eq!(
+                    fresh.param(id),
+                    src.param(id),
+                    "{tag} raw drift after ingest"
+                );
+                let src_norm = dev.get_param_norm(&src, &id).unwrap();
+                let fresh_norm = dev.get_param_norm(&fresh, &id).unwrap();
+                assert!((src_norm - fresh_norm).abs() < 1e-6, "{tag} norm drift");
+                observed[idx] = src_norm;
+            }
+            assert!(
+                observed[0] <= observed[1] + 1e-5 && observed[1] <= observed[2] + 1e-5,
+                "{tag} non-monotonic norms: {observed:?}"
+            );
+            assert!(
+                observed[0] <= 1e-4,
+                "{tag} min norm mismatch: {}",
+                observed[0]
+            );
+            assert!(
+                (observed[2] - 1.0).abs() <= 1e-4,
+                "{tag} max norm mismatch: {}",
+                observed[2]
+            );
+        }
+    }
+
+    #[test]
+    fn cs_diff_states_sync_scope_reset_and_commands() {
+        let dev = RefaceCs::new();
+        let a = RefaceCsState::default();
+        let mut b = a.clone();
+        let mut q = OutboundQueue::new(0);
+
+        // No-op diff emits nothing
+        dev.diff_states(&a, &b, &mut q);
+        assert!(q.is_empty());
+
+        // Small diff (<= 8 bytes) emits individual ParamChange frames
+        b.set_param(RefaceCsParamId::Cutoff, 77);
+        b.set_param(RefaceCsParamId::Resonance, 44);
+        dev.diff_states(&a, &b, &mut q);
+        let small: Vec<_> = q.drain_all_sysex().collect();
+        assert_eq!(small.len(), 2);
+        assert!(small.iter().all(|p| p.as_slice().len() == 11));
+
+        // Large diff (> 8 bytes) collapses into atomic 3-frame Bulk Dump (61 bytes total)
+        let mut big = a.clone();
+        for param in [
+            RefaceCsParamId::Volume,
+            RefaceCsParamId::LfoDepth,
+            RefaceCsParamId::LfoSpeed,
+            RefaceCsParamId::Portamento,
+            RefaceCsParamId::OscTexture,
+            RefaceCsParamId::OscMod,
+            RefaceCsParamId::Cutoff,
+            RefaceCsParamId::Resonance,
+            RefaceCsParamId::EgAttack,
+        ] {
+            big.set_param(param, 55);
+        }
+        dev.diff_states(&a, &big, &mut q);
+        let large: Vec<_> = q.drain_all_sysex().collect();
+        assert_eq!(large.len(), 3);
+
+        // sync_scope(EfxOnly) emits 3 FX Parameter Changes; Full emits 3-frame Bulk Dump
+        dev.sync_scope(&big, SyncScope::EfxOnly, &mut q);
+        assert_eq!(q.sysex_len(), 3);
+        q.clear();
+        dev.sync_scope(&big, SyncScope::Full, &mut q);
+        assert_eq!(q.sysex_len(), 3);
+        q.clear();
+
+        // Addressing & LoadPatch commands + reset_state preserving host addressing
+        dev.apply_edit(&mut big, RefaceCsCmd::SetDeviceId(5), &mut q);
+        dev.apply_edit(&mut big, RefaceCsCmd::SetMidiChannel(4), &mut q);
+        dev.apply_edit(&mut big, RefaceCsCmd::SetPatchName("Bell".into()), &mut q);
+        dev.apply_edit(&mut big, RefaceCsCmd::SetReceiveChannel(4), &mut q);
+        dev.apply_edit(&mut big, RefaceCsCmd::RequestHardwareState, &mut q);
+        assert_eq!(q.sysex_len(), 2);
+        q.clear();
+
+        let mut loaded_tg = CS_INIT_TG_BYTES;
+        loaded_tg[0x09] = 66;
+        dev.apply_edit(
+            &mut big,
+            RefaceCsCmd::LoadPatch {
+                patch_name: Some("Loaded".into()),
+                tg_bytes: loaded_tg,
+            },
+            &mut q,
+        );
+        assert_eq!(big.patch_name, "Loaded");
+        assert_eq!(big.param(RefaceCsParamId::Cutoff), 66);
+        assert_eq!(q.sysex_len(), 3);
+
+        dev.reset_state(&mut big);
+        assert_eq!(big.device_id, 5);
+        assert_eq!(big.midi_channel, 4);
+        assert_eq!(big.tg_bytes, CS_INIT_TG_BYTES);
     }
 }

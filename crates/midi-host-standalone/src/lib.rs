@@ -18,8 +18,9 @@ use std::time::{Duration, Instant};
 
 use midi_host_core::{
     is_midi_realtime, AuditionScheduler, HostPersistedState, IngestOutcome, InputRouter,
-    MidiAction, MidiLearnEngine, OutboundPacket, OutboundQueue, StemGate, SynthDevice,
-    TelemetrySnapshot, VoiceActivityTracker, WireTelemetry, DEFAULT_SMF_BPM, MAX_PACKET_LEN,
+    MidiAction, MidiLearnEngine, ModulatorSnapshot, OutboundPacket, OutboundQueue,
+    SoftwareModulatorEngine, StemGate, SynthDevice, TelemetrySnapshot, VoiceActivityTracker,
+    WireTelemetry, DEFAULT_SMF_BPM, MAX_PACKET_LEN,
 };
 use midi_host_ui::{
     render_host_toolbar, HostSessionState, HostToolbarState, HostUiAction, HostUiContext, SynthUi,
@@ -35,10 +36,12 @@ struct HostEngine<D: SynthDevice> {
     learn: MidiLearnEngine<D::ParamId>,
     active_tab_id: u8,
     conn: Option<MidiOutputConnection>,
+    conn_b: Option<MidiOutputConnection>,
     queue: OutboundQueue,
     router: InputRouter,
     stem_gate: StemGate,
     audition: AuditionScheduler,
+    modulator: SoftwareModulatorEngine,
     telemetry: WireTelemetry,
     voices: VoiceActivityTracker,
     manual_bpm: f64,
@@ -66,16 +69,19 @@ impl<D: SynthDevice> HostEngine<D> {
         let (muted, soloed) = device.stem_gate_masks(&persisted.device_state);
         let mut stem_gate = StemGate::new();
         stem_gate.set_masks(muted, soloed);
+        let modulator = SoftwareModulatorEngine::new(persisted.modulators);
         Self {
             device,
             persisted,
             learn,
             active_tab_id: 0,
             conn: None,
+            conn_b: None,
             queue: OutboundQueue::new(cooldown),
             router: InputRouter::new(),
             stem_gate,
             audition: AuditionScheduler::new(),
+            modulator,
             telemetry: WireTelemetry::new(),
             voices: VoiceActivityTracker::new(),
             manual_bpm: DEFAULT_SMF_BPM,
@@ -101,7 +107,9 @@ impl<D: SynthDevice> HostEngine<D> {
         let (muted, soloed) = self.device.stem_gate_masks(&self.persisted.device_state);
         self.stem_gate.set_masks(muted, soloed);
 
-        let cur_active = self.device.active_part_channel(&self.persisted.device_state);
+        let cur_active = self
+            .device
+            .active_part_channel(&self.persisted.device_state);
         if cur_active != self.last_active_ch {
             self.last_active_ch = cur_active;
             let port = self.device.output_port(&self.persisted.device_state);
@@ -113,10 +121,15 @@ impl<D: SynthDevice> HostEngine<D> {
     }
 
     fn telemetry_snapshot(&self) -> TelemetrySnapshot {
-        self.telemetry.snapshot(self.queue.sysex_len(), &self.voices)
+        self.telemetry
+            .snapshot(self.queue.sysex_len(), &self.voices)
     }
 
-    /// Advances pacing, audition, and telemetry timers by elapsed wall-clock time and transmits ready packets.
+    fn modulator_snapshot(&self) -> ModulatorSnapshot {
+        self.modulator.snapshot()
+    }
+
+    /// Advances pacing, audition, modulator, and telemetry timers by elapsed wall-clock time and transmits ready packets.
     /// Returns `true` if any packets were drained/transmitted.
     fn tick_and_drain(&mut self) -> bool {
         let now = Instant::now();
@@ -128,6 +141,12 @@ impl<D: SynthDevice> HostEngine<D> {
             self.audition.step_duration(elapsed, &mut self.queue);
             self.telemetry.advance_us(elapsed_us);
             self.voices.decay_us(elapsed_us);
+            if self.modulator.has_enabled_lanes() {
+                let port = self.device.output_port(&self.persisted.device_state);
+                let util = self.telemetry.utilization();
+                self.modulator
+                    .step_duration(elapsed, self.manual_bpm, port, util, &mut self.queue);
+            }
         }
         if self.pending_pull_deadline.is_some_and(|d| now >= d) {
             self.pending_pull_deadline = None;
@@ -142,7 +161,13 @@ impl<D: SynthDevice> HostEngine<D> {
         for pkt in ready {
             self.telemetry.record_tx(pkt.as_slice().len());
             self.voices.observe_midi(pkt.as_slice());
-            if let Some(conn) = self.conn.as_mut() {
+            let is_port_b = pkt.port == 1;
+            let target_conn = if is_port_b {
+                self.conn_b.as_mut()
+            } else {
+                self.conn.as_mut()
+            };
+            if let Some(conn) = target_conn {
                 match conn.send(pkt.as_slice()) {
                     Ok(()) => {
                         if pkt.is_sysex {
@@ -153,7 +178,11 @@ impl<D: SynthDevice> HostEngine<D> {
                     }
                     Err(err) => {
                         self.last_error = Some(format!("MIDI send error: {err}"));
-                        self.conn = None;
+                        if is_port_b {
+                            self.conn_b = None;
+                        } else {
+                            self.conn = None;
+                        }
                         break;
                     }
                 }
@@ -250,8 +279,7 @@ impl<D: SynthDevice> HostEngine<D> {
                     if msg.len() == 3 {
                         let ch = (msg[0] & 0x0F) + 1;
                         let cc = msg[1] & 0x7F;
-                        self.last_learn_notice =
-                            Some(format!("MIDI Learn bound Ch {ch} CC#{cc}"));
+                        self.last_learn_notice = Some(format!("MIDI Learn bound Ch {ch} CC#{cc}"));
                     }
                 }
                 self.tick_and_drain();
@@ -265,11 +293,20 @@ impl<D: SynthDevice> HostEngine<D> {
                 if is_sysex {
                     self.queue.push(OutboundPacket::sysex(port, msg, None));
                 } else {
-                    let active_ch = self.device.active_part_channel(&self.persisted.device_state);
+                    let active_ch = self
+                        .device
+                        .active_part_channel(&self.persisted.device_state);
                     let stem_gate = self.stem_gate;
                     let queue = &mut self.queue;
+                    let modulator = &mut self.modulator;
                     self.router.route_message(msg, active_ch, |routed| {
                         if stem_gate.allows_message(routed) {
+                            if routed.len() >= 3
+                                && (routed[0] & 0xF0) == 0x90
+                                && (routed[2] & 0x7F) > 0
+                            {
+                                modulator.notify_note_on(routed[0] & 0x0F);
+                            }
                             queue.push(OutboundPacket::channel(port, routed));
                         }
                     });
@@ -285,6 +322,7 @@ impl<D: SynthDevice> HostEngine<D> {
 
 struct StandaloneApp<D: SynthDevice, U: SynthUi<D>> {
     device_name: &'static str,
+    midi_output_ports: &'static [&'static str],
     supports_hardware_pull: bool,
     device_ui: U,
     toolbar: HostToolbarState,
@@ -297,6 +335,7 @@ struct StandaloneApp<D: SynthDevice, U: SynthUi<D>> {
 
     out_ports: Vec<String>,
     selected_out_port: Option<String>,
+    selected_out_port_b: Option<String>,
 
     in_ports: Vec<String>,
     selected_synth_in_port: Option<String>,
@@ -323,6 +362,7 @@ impl<D: SynthDevice, U: SynthUi<D>> Drop for StandaloneApp<D, U> {
 impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
     fn new(device: D) -> Self {
         let device_name = device.name();
+        let midi_output_ports = device.descriptor().midi_output_ports;
         let supports_hardware_pull = device.supports_hardware_pull();
         let slug = device_name
             .to_lowercase()
@@ -350,10 +390,12 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
                                 .as_millis()
                                 .min(u128::from(u32::MAX)) as u32
                         });
+                        let mod_ms = guard.modulator.has_enabled_lanes().then_some(5);
                         let next = [
                             guard.queue.next_ready_in_ms(),
                             guard.audition.next_due_in_ms(),
                             pull_ms,
+                            mod_ms,
                         ]
                         .into_iter()
                         .flatten()
@@ -369,6 +411,7 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
 
         let mut app = Self {
             device_name,
+            midi_output_ports,
             supports_hardware_pull,
             device_ui: U::default(),
             toolbar: HostToolbarState::for_device_slug(&slug),
@@ -379,6 +422,7 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
             pacer_thread: Some(pacer_thread),
             out_ports: Vec::new(),
             selected_out_port: None,
+            selected_out_port_b: None,
             in_ports: Vec::new(),
             selected_synth_in_port: None,
             synth_in_conn: None,
@@ -432,9 +476,7 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
                 .into_iter()
                 .find(|p| midi_out.port_name(p).ok().as_deref() == Some(name.as_str()))
                 .ok_or_else(|| format!("Port not found: {name}"))?;
-            midi_out
-                .connect(&port, "hw-out")
-                .map_err(|e| e.to_string())
+            midi_out.connect(&port, "hw-out").map_err(|e| e.to_string())
         })();
 
         match result {
@@ -458,6 +500,43 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
             Err(err) => {
                 self.selected_out_port = None;
                 self.status_text = format!("Failed to open MIDI Out: {err}");
+            }
+        }
+    }
+
+    fn connect_out_port_b(&mut self, target_name: Option<String>) {
+        if let Ok(mut guard) = self.engine.lock() {
+            guard.conn_b = None;
+        }
+        self.selected_out_port_b = target_name.clone();
+        let Some(name) = target_name else {
+            self.status_text = "MIDI Out B disconnected".to_string();
+            return;
+        };
+
+        let result = (|| -> Result<MidiOutputConnection, String> {
+            let midi_out = MidiOutput::new(self.device_name).map_err(|e| e.to_string())?;
+            let port = midi_out
+                .ports()
+                .into_iter()
+                .find(|p| midi_out.port_name(p).ok().as_deref() == Some(name.as_str()))
+                .ok_or_else(|| format!("Port B not found: {name}"))?;
+            midi_out
+                .connect(&port, "hw-out-b")
+                .map_err(|e| e.to_string())
+        })();
+
+        match result {
+            Ok(conn) => {
+                if let Ok(mut guard) = self.engine.lock() {
+                    guard.conn_b = Some(conn);
+                    guard.last_error = None;
+                }
+                self.status_text = format!("Connected MIDI Out B: {name}");
+            }
+            Err(err) => {
+                self.selected_out_port_b = None;
+                self.status_text = format!("Failed to open MIDI Out B: {err}");
             }
         }
     }
@@ -661,24 +740,31 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
         let mut pending_cmds = Vec::new();
         let mut pending_actions = Vec::new();
         let mut port_actions_out: Option<Option<String>> = None;
+        let mut port_actions_out_b: Option<Option<String>> = None;
         let mut port_actions_synth_in: Option<Option<String>> = None;
         let mut port_actions_in: Option<Option<String>> = None;
         #[cfg(unix)]
         let mut toggle_virt: Option<bool> = None;
         let mut do_refresh = false;
 
-        let (host_bpm, telemetry) = self
+        let (host_bpm, telemetry, mod_snap) = self
             .engine
             .lock()
-            .map(|g| (g.manual_bpm, g.telemetry_snapshot()))
-            .unwrap_or((DEFAULT_SMF_BPM, TelemetrySnapshot::default()));
+            .map(|g| (g.manual_bpm, g.telemetry_snapshot(), g.modulator_snapshot()))
+            .unwrap_or((
+                DEFAULT_SMF_BPM,
+                TelemetrySnapshot::default(),
+                ModulatorSnapshot::default(),
+            ));
 
         // Top host toolbar
         egui::Panel::top("host_toolbar").show(ui, |ui| {
             let out_ports = &self.out_ports;
             let in_ports = &self.in_ports;
+            let midi_output_ports = self.midi_output_ports;
             let supports_pull = self.supports_hardware_pull;
             let selected_out = self.selected_out_port.as_deref();
+            let selected_out_b = self.selected_out_port_b.as_deref();
             let selected_synth_in = self.selected_synth_in_port.as_deref();
             let selected_in = self.selected_in_port.as_deref();
             #[cfg(unix)]
@@ -688,6 +774,9 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
             let active_tab = self.device_ui.active_tab_id();
 
             if let Ok(mut guard) = self.engine.lock() {
+                let secondary_port_active = guard
+                    .device
+                    .secondary_output_port_active(&guard.persisted.device_state);
                 let HostEngine {
                     device,
                     persisted,
@@ -702,108 +791,146 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                     HostUiContext::new(persisted, learn, active_tab, &mut self.status_text)
                         .with_session(&mut self.session)
                         .with_telemetry(*manual_bpm, telemetry)
+                        .with_modulator_snapshot(mod_snap)
                         .with_hw_sync_feedback(last_hw_touched.clone(), *last_hw_activity);
-                render_host_toolbar(
-                    ui,
-                    device,
-                    &mut host_ctx,
-                    queue,
-                    &mut self.toolbar,
-                    |ui| {
-                        ui.add(
-                            egui::DragValue::new(manual_bpm)
-                                .range(30.0..=300.0)
-                                .speed(0.5)
-                                .max_decimals(1)
-                                .suffix(" BPM"),
-                        )
-                        .on_hover_text("Manual tempo (BPM) for tempo-synced delay subdivisions");
-                        ui.separator();
-                        let out_prefix = if supports_pull { "Synth Out" } else { "Out" };
-                        egui::ComboBox::from_id_salt("standalone_midi_out")
-                            .selected_text(format!("{out_prefix}: {}", selected_out.unwrap_or("(None)")))
+                render_host_toolbar(ui, device, &mut host_ctx, queue, &mut self.toolbar, |ui| {
+                    ui.add(
+                        egui::DragValue::new(manual_bpm)
+                            .range(30.0..=300.0)
+                            .speed(0.5)
+                            .max_decimals(1)
+                            .suffix(" BPM"),
+                    )
+                    .on_hover_text("Manual tempo (BPM) for tempo-synced delay subdivisions");
+                    ui.separator();
+                    let out_prefix = if midi_output_ports.len() > 1 {
+                        midi_output_ports[0]
+                    } else if supports_pull {
+                        "Synth Out"
+                    } else {
+                        "Out"
+                    };
+                    egui::ComboBox::from_id_salt("standalone_midi_out")
+                        .selected_text(format!(
+                            "{out_prefix}: {}",
+                            selected_out.unwrap_or("(None)")
+                        ))
+                        .width(175.0)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(selected_out.is_none(), "(None)")
+                                .clicked()
+                            {
+                                port_actions_out = Some(None);
+                            }
+                            for name in out_ports {
+                                if ui
+                                    .selectable_label(selected_out == Some(name.as_str()), name)
+                                    .clicked()
+                                {
+                                    port_actions_out = Some(Some(name.clone()));
+                                }
+                            }
+                        });
+
+                    if midi_output_ports.len() > 1 && secondary_port_active {
+                        let out_b_prefix = midi_output_ports[1];
+                        egui::ComboBox::from_id_salt("standalone_midi_out_b")
+                            .selected_text(format!(
+                                "{out_b_prefix}: {}",
+                                selected_out_b.unwrap_or("(None)")
+                            ))
                             .width(175.0)
                             .show_ui(ui, |ui| {
-                                if ui.selectable_label(selected_out.is_none(), "(None)").clicked() {
-                                    port_actions_out = Some(None);
+                                if ui
+                                    .selectable_label(selected_out_b.is_none(), "(None)")
+                                    .clicked()
+                                {
+                                    port_actions_out_b = Some(None);
                                 }
                                 for name in out_ports {
                                     if ui
-                                        .selectable_label(selected_out == Some(name.as_str()), name)
+                                        .selectable_label(
+                                            selected_out_b == Some(name.as_str()),
+                                            name,
+                                        )
                                         .clicked()
                                     {
-                                        port_actions_out = Some(Some(name.clone()));
+                                        port_actions_out_b = Some(Some(name.clone()));
                                     }
                                 }
                             });
+                    }
 
-                        if supports_pull {
-                            egui::ComboBox::from_id_salt("standalone_synth_hw_in")
-                                .selected_text(format!(
-                                    "Synth In: {}",
-                                    selected_synth_in.unwrap_or("(None)")
-                                ))
-                                .width(165.0)
-                                .show_ui(ui, |ui| {
-                                    if ui
-                                        .selectable_label(selected_synth_in.is_none(), "(None)")
-                                        .clicked()
-                                    {
-                                        port_actions_synth_in = Some(None);
-                                    }
-                                    for name in in_ports {
-                                        if ui
-                                            .selectable_label(
-                                                selected_synth_in == Some(name.as_str()),
-                                                name,
-                                            )
-                                            .clicked()
-                                        {
-                                            port_actions_synth_in = Some(Some(name.clone()));
-                                        }
-                                    }
-                                });
-                        }
-
-                        let in_prefix = if supports_pull { "Ctrl In" } else { "In" };
-                        egui::ComboBox::from_id_salt("standalone_midi_in")
-                            .selected_text(format!("{in_prefix}: {}", selected_in.unwrap_or("(None)")))
-                            .width(150.0)
+                    if supports_pull {
+                        egui::ComboBox::from_id_salt("standalone_synth_hw_in")
+                            .selected_text(format!(
+                                "Synth In: {}",
+                                selected_synth_in.unwrap_or("(None)")
+                            ))
+                            .width(165.0)
                             .show_ui(ui, |ui| {
-                                if ui.selectable_label(selected_in.is_none(), "(None)").clicked() {
-                                    port_actions_in = Some(None);
+                                if ui
+                                    .selectable_label(selected_synth_in.is_none(), "(None)")
+                                    .clicked()
+                                {
+                                    port_actions_synth_in = Some(None);
                                 }
                                 for name in in_ports {
                                     if ui
-                                        .selectable_label(selected_in == Some(name.as_str()), name)
+                                        .selectable_label(
+                                            selected_synth_in == Some(name.as_str()),
+                                            name,
+                                        )
                                         .clicked()
                                     {
-                                        port_actions_in = Some(Some(name.clone()));
+                                        port_actions_synth_in = Some(Some(name.clone()));
                                     }
                                 }
                             });
+                    }
 
-                        #[cfg(unix)]
-                        {
-                            let backend_hint = if cfg!(target_os = "macos") {
-                                "Expose CoreMIDI virtual MIDI input for DAW note routing"
-                            } else {
-                                "Expose ALSA virtual MIDI input for REAPER / Renoise note routing"
-                            };
+                    let in_prefix = if supports_pull { "Ctrl In" } else { "In" };
+                    egui::ComboBox::from_id_salt("standalone_midi_in")
+                        .selected_text(format!("{in_prefix}: {}", selected_in.unwrap_or("(None)")))
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
                             if ui
-                                .checkbox(&mut virt, format!("Virtual \"{dev_name} In\""))
-                                .on_hover_text(backend_hint)
-                                .changed()
+                                .selectable_label(selected_in.is_none(), "(None)")
+                                .clicked()
                             {
-                                toggle_virt = Some(virt);
+                                port_actions_in = Some(None);
                             }
-                        }
+                            for name in in_ports {
+                                if ui
+                                    .selectable_label(selected_in == Some(name.as_str()), name)
+                                    .clicked()
+                                {
+                                    port_actions_in = Some(Some(name.clone()));
+                                }
+                            }
+                        });
 
-                        if ui.button("Refresh").clicked() {
-                            do_refresh = true;
+                    #[cfg(unix)]
+                    {
+                        let backend_hint = if cfg!(target_os = "macos") {
+                            "Expose CoreMIDI virtual MIDI input for DAW note routing"
+                        } else {
+                            "Expose ALSA virtual MIDI input for REAPER / Renoise note routing"
+                        };
+                        if ui
+                            .checkbox(&mut virt, format!("Virtual \"{dev_name} In\""))
+                            .on_hover_text(backend_hint)
+                            .changed()
+                        {
+                            toggle_virt = Some(virt);
                         }
-                    },
-                );
+                    }
+
+                    if ui.button("Refresh").clicked() {
+                        do_refresh = true;
+                    }
+                });
                 pending_cmds.extend(host_ctx.pending_cmds);
                 pending_actions.extend(host_ctx.pending_actions);
             }
@@ -819,6 +946,9 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
         }
         if let Some(target) = port_actions_out {
             self.connect_out_port(target);
+        }
+        if let Some(target) = port_actions_out_b {
+            self.connect_out_port_b(target);
         }
         if let Some(target) = port_actions_synth_in {
             self.connect_synth_in_port(target);
@@ -876,7 +1006,10 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                 )
                 .on_hover_text(&self.status_text);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(stats).monospace().size(11.0)).truncate());
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(stats).monospace().size(11.0))
+                            .truncate(),
+                    );
                 });
             });
         });
@@ -917,8 +1050,10 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                 queue,
                 router,
                 audition,
+                modulator,
                 ..
             } = &mut *guard;
+            modulator.set_configs(persisted.modulators);
             queue.set_cooldown_ms(persisted.sysex_cooldown_ms);
             if !pending_cmds.is_empty() {
                 self.session
@@ -953,7 +1088,10 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
             }
             guard.sync_routing_from_state();
             guard.tick_and_drain();
-            let next_ms = match (guard.queue.next_ready_in_ms(), guard.audition.next_due_in_ms()) {
+            let next_ms = match (
+                guard.queue.next_ready_in_ms(),
+                guard.audition.next_due_in_ms(),
+            ) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
@@ -962,10 +1100,8 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
             } else {
                 None
             };
-            let wake_ms = match (next_ms, anim_ms) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            let mod_ui_ms = guard.modulator.has_enabled_lanes().then_some(33);
+            let wake_ms = [next_ms, anim_ms, mod_ui_ms].into_iter().flatten().min();
             if let Some(wait_ms) = wake_ms {
                 ui.ctx()
                     .request_repaint_after(Duration::from_millis(u64::from(wait_ms.max(4))));
@@ -989,13 +1125,28 @@ fn build_app_icon(app_id: &str) -> Arc<egui::IconData> {
 
     let (bg_top, bg_bot, accent, accent2) = if app_id.contains("reface-dx") {
         // Yamaha Reface DX: dark charcoal + cyan/emerald FM accent
-        ([24u8, 28, 36], [14u8, 17, 23], [80u8, 220, 175], [105u8, 185, 255])
+        (
+            [24u8, 28, 36],
+            [14u8, 17, 23],
+            [80u8, 220, 175],
+            [105u8, 185, 255],
+        )
     } else if app_id.contains("reface-cs") {
         // Yamaha Reface CS: bright silver-slate + sky-cyan analog accent
-        ([34u8, 42, 54], [20u8, 25, 34], [95u8, 195, 255], [245u8, 165, 80])
+        (
+            [34u8, 42, 54],
+            [20u8, 25, 34],
+            [95u8, 195, 255],
+            [245u8, 165, 80],
+        )
     } else {
         // Roland SC-88Pro: classic GS slate + warm amber LCD accent
-        ([28u8, 30, 36], [16u8, 18, 22], [245u8, 175, 65], [95u8, 200, 145])
+        (
+            [28u8, 30, 36],
+            [16u8, 18, 22],
+            [245u8, 175, 65],
+            [95u8, 200, 145],
+        )
     };
 
     let set_px = |buf: &mut [u8], x: usize, y: usize, c: [u8; 4]| {
@@ -1110,7 +1261,10 @@ mod tests {
 
     #[test]
     fn desktop_app_ids_and_icons_match_launchers() {
-        assert_eq!(desktop_app_id("com.soundeasel.sc88pro"), "soundeasel-sc88pro");
+        assert_eq!(
+            desktop_app_id("com.soundeasel.sc88pro"),
+            "soundeasel-sc88pro"
+        );
         assert_eq!(
             desktop_app_id("com.soundeasel.reface-cs"),
             "soundeasel-reface-cs"

@@ -131,3 +131,48 @@ jobs:
             target/release/soundeasel-reface-dx
             target/release/soundeasel-reface-dx.exe
           if-no-files-found: error
+
+  coverage:
+    name: Code Coverage (Codecov)
+    runs-on: ubuntu-latest
+    env:
+      # Let cargo-llvm-cov manage instrumentation flags cleanly without colliding with -D warnings.
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux audio and windowing dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev \
+            pkg-config \
+            libgl1-mesa-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxkbcommon-dev
+
+      - name: Install Rust toolchain with llvm-tools-preview
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: coverage
+
+      - name: Run tests with LLVM coverage
+        run: |
+          cargo llvm-cov --workspace --all-targets --lcov --output-path lcov.info
+          cargo llvm-cov report --summary-only
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: lcov.info
+          fail_ci_if_error: false

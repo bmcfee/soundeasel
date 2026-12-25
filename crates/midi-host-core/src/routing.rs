@@ -693,7 +693,10 @@ mod tests {
         q.drain_ready(|p| drained.push(p));
         assert_eq!(drained.len(), 32);
         for ch in 0u8..16u8 {
-            assert_eq!(drained[usize::from(ch) * 2].as_slice(), &[0xB0 | ch, 123, 0]);
+            assert_eq!(
+                drained[usize::from(ch) * 2].as_slice(),
+                &[0xB0 | ch, 123, 0]
+            );
             assert_eq!(
                 drained[usize::from(ch) * 2 + 1].as_slice(),
                 &[0xB0 | ch, 120, 0]

@@ -9,9 +9,12 @@ const TONES_JSON: &str = include_str!("../../../data/sc88pro/tones.json");
 const DRUMS_JSON: &str = include_str!("../../../data/sc88pro/drums.json");
 const EFX_JSON: &str = include_str!("../../../data/sc88pro/efx.json");
 const GS_PARAMS_JSON: &str = include_str!("../../../data/sc88pro/gs_params.json");
+const PRESET_PATCHES_JSON: &str = include_str!("../../../data/sc88pro/preset_patches.json");
 
 /// Roland SC-88Pro tone / drum sound map (selected via Bank Select LSB CC#32).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
 pub enum ToneMap {
     #[default]
     #[serde(rename = "sc88pro")]
@@ -263,6 +266,31 @@ pub struct GsParamCatalog {
     pub bulk_dump_requests: Vec<BulkDumpRequestEntry>,
 }
 
+/// Voice assignment inside a factory [`PresetPatchEntry`].
+#[derive(Clone, Debug, Deserialize)]
+pub struct PresetPatchLayer {
+    pub map: ToneMap,
+    pub bank_msb: u8,
+    pub program: u8,
+    pub is_rhythm: bool,
+    pub instrument: String,
+}
+
+/// One of the 128 SC-88Pro Factory Preset Patches (`docs/SC-88PRO_OM.pdf` pp. 188–189).
+#[derive(Clone, Debug, Deserialize)]
+pub struct PresetPatchEntry {
+    pub index: u8,
+    pub name: String,
+    pub map: ToneMap,
+    pub bank_msb: u8,
+    pub program: u8,
+    pub is_rhythm: bool,
+    pub instrument: String,
+    pub part2: Option<PresetPatchLayer>,
+    pub efx_index: Option<u8>,
+    pub efx_name: Option<String>,
+}
+
 /// Complete deserialized Roland SC-88Pro Appendix catalog.
 #[derive(Clone, Debug)]
 pub struct Sc88ProCatalog {
@@ -270,6 +298,7 @@ pub struct Sc88ProCatalog {
     pub drums: DrumCatalog,
     pub efx: EfxCatalog,
     pub gs_params: GsParamCatalog,
+    pub preset_patches: Vec<PresetPatchEntry>,
 }
 
 impl Sc88ProCatalog {
@@ -282,12 +311,20 @@ impl Sc88ProCatalog {
             serde_json::from_str(EFX_JSON).expect("embedded efx.json must be valid");
         let gs_params: GsParamCatalog =
             serde_json::from_str(GS_PARAMS_JSON).expect("embedded gs_params.json must be valid");
+        let preset_patches: Vec<PresetPatchEntry> = serde_json::from_str(PRESET_PATCHES_JSON)
+            .expect("embedded preset_patches.json must be valid");
         Self {
             tones,
             drums,
             efx,
             gs_params,
+            preset_patches,
         }
+    }
+
+    /// Finds a factory Preset Patch by 1-based index (`1..=128`).
+    pub fn find_preset_patch(&self, index: u8) -> Option<&PresetPatchEntry> {
+        self.preset_patches.iter().find(|p| p.index == index)
     }
 
     /// Finds a preset tone by `(map, bank_msb, program)`.
@@ -298,12 +335,38 @@ impl Sc88ProCatalog {
             .find(|t| t.map == map && t.bank_msb == bank_msb && t.program == program)
     }
 
+    /// Looks up `(bank_msb, program)` across all three sound maps in `[SC-55, SC-88, SC-88Pro]` order.
+    pub fn find_tone_across_maps(&self, bank_msb: u8, program: u8) -> [Option<&ToneEntry>; 3] {
+        [
+            self.find_tone(ToneMap::Sc55, bank_msb, program),
+            self.find_tone(ToneMap::Sc88, bank_msb, program),
+            self.find_tone(ToneMap::Sc88Pro, bank_msb, program),
+        ]
+    }
+
     /// Finds a preset drum set by `(map, program)`.
     pub fn find_drum_set(&self, map: ToneMap, program: u8) -> Option<&DrumSetEntry> {
         self.drums
             .drum_sets
             .iter()
             .find(|d| d.map == map && d.program == program)
+    }
+
+    /// Looks up a drum set `program` across all three sound maps in `[SC-55, SC-88, SC-88Pro]` order.
+    pub fn find_drum_set_across_maps(&self, program: u8) -> [Option<&DrumSetEntry>; 3] {
+        [
+            self.find_drum_set(ToneMap::Sc55, program),
+            self.find_drum_set(ToneMap::Sc88, program),
+            self.find_drum_set(ToneMap::Sc88Pro, program),
+        ]
+    }
+
+    /// Finds the default GS drum instrument entry for MIDI note `note` (`0..=127`).
+    pub fn find_drum_note(&self, note: u8) -> Option<&DrumNoteEntry> {
+        self.drums
+            .default_gs_drum_notes
+            .iter()
+            .find(|n| n.note == note)
     }
 
     /// Finds an EFX algorithm by `(type_msb, type_lsb)`.
@@ -340,6 +403,9 @@ mod tests {
         assert_eq!(cat.efx.algorithms.len(), 64);
         assert_eq!(cat.gs_params.model_id, 0x42);
         assert_eq!(cat.gs_params.manufacturer_id, 0x41);
+        assert_eq!(cat.preset_patches.len(), 128);
+        assert_eq!(cat.find_preset_patch(1).unwrap().name, "RB STRAT");
+        assert_eq!(cat.find_preset_patch(128).unwrap().name, "EPILOGUE");
 
         // Spot check lookup helpers
         let euro_pf = cat.find_tone(ToneMap::Sc88Pro, 16, 0).unwrap();
@@ -349,5 +415,34 @@ mod tests {
         let phaser = cat.find_efx_by_type(0x01, 0x20).unwrap();
         assert_eq!(phaser.name, "Phaser");
         assert_eq!(phaser.index, 7);
+    }
+
+    #[test]
+    fn cross_map_lookup_finds_matching_tones_across_sc55_sc88_sc88pro() {
+        let cat = catalog();
+
+        // (0, 0): present in all 3 maps
+        let [t55, t88, tpro] = cat.find_tone_across_maps(0, 0);
+        assert_eq!(t55.unwrap().name, "Piano 1");
+        assert_eq!(t88.unwrap().name, "Piano 1");
+        assert_eq!(tpro.unwrap().name, "Piano 1");
+
+        // (16, 0): present in all 3 maps with distinct SC-88Pro variation name
+        let [t55, t88, tpro] = cat.find_tone_across_maps(16, 0);
+        assert_eq!(t55.unwrap().name, "Piano 1d");
+        assert_eq!(t88.unwrap().name, "Piano 1d");
+        assert_eq!(tpro.unwrap().name, "European Pf");
+
+        // (24, 0): SC-88Pro only
+        let [t55, t88, tpro] = cat.find_tone_across_maps(24, 0);
+        assert!(t55.is_none());
+        assert!(t88.is_none());
+        assert_eq!(tpro.unwrap().name, "Piano + Str.");
+
+        // (127, 0): SC-55 only (CM-64 bank)
+        let [t55, t88, tpro] = cat.find_tone_across_maps(127, 0);
+        assert_eq!(t55.unwrap().name, "Acou Piano1");
+        assert!(t88.is_none());
+        assert!(tpro.is_none());
     }
 }

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use egui::{Color32, CornerRadius, Frame, Margin, Rect, RichText, Stroke, Vec2};
 use midi_host_core::{
-    export_device_sync_syx, split_syx_frames, subdivision_ms, HostPersistedState,
-    NoteSubdivision, SynthDevice,
+    export_device_sync_syx, split_syx_frames, subdivision_ms, HostPersistedState, NoteSubdivision,
+    SynthDevice,
 };
 use midi_host_ui::{default_patches_dir, HostUiContext, SynthUi};
 
@@ -211,7 +211,10 @@ impl RefaceCsUi {
             let mut tmp = RefaceCsState::default();
             let mut changed = false;
             for f in &frames {
-                if device.ingest_hardware_midi(&mut tmp, 0, f).is_state_changed() {
+                if device
+                    .ingest_hardware_midi(&mut tmp, 0, f)
+                    .is_state_changed()
+                {
                     changed = true;
                 }
             }
@@ -263,11 +266,7 @@ impl RefaceCsUi {
         }
     }
 
-    fn render_header(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &mut HostUiContext<'_, RefaceCs>,
-    ) {
+    fn render_header(&mut self, ui: &mut egui::Ui, ctx: &mut HostUiContext<'_, RefaceCs>) {
         let mut patch_name = ctx.device_state().patch_name.clone();
         let mut device_id = ctx.device_state().device_id;
         let mut midi_ch = ctx.device_state().midi_channel + 1;
@@ -375,7 +374,9 @@ impl RefaceCsUi {
                 self.pending_pull_save_seq = None;
                 let snap = ctx.persisted.clone();
                 match self.save_current_to_bank(device, &snap, self.save_as_syx) {
-                    Ok(p) => ctx.set_status(format!("Pulled from hardware & saved to {}", p.display())),
+                    Ok(p) => {
+                        ctx.set_status(format!("Pulled from hardware & saved to {}", p.display()))
+                    }
                     Err(e) => ctx.set_status(format!("Pull+Save failed: {e}")),
                 }
             }
@@ -432,65 +433,73 @@ impl RefaceCsUi {
 
                 ui.horizontal(|ui| {
                     let combo_w = (inner_w - 66.0).max(105.0);
-                    egui::ComboBox::from_id_salt("cs_bank_folder_combo")
-                        .selected_text(RichText::new(&folder_label).strong())
-                        .width(combo_w)
-                        .show_ui(ui, |ui| {
-                            if let Some(sm) = detect_soundmondo_dir("CS") {
-                                if ui
-                                    .selectable_label(self.bank_dir == sm, "SoundMondo CS")
-                                    .on_hover_text(sm.display().to_string())
-                                    .clicked()
-                                {
-                                    switch_dir = Some(sm);
-                                }
-                            }
-                            if ui
-                                .selectable_label(self.bank_dir == user_dir, "My Patches")
-                                .on_hover_text(user_dir.display().to_string())
-                                .clicked()
-                            {
-                                let _ = fs::create_dir_all(&user_dir);
-                                switch_dir = Some(user_dir.clone());
-                            }
-
-                            let sm_opt = detect_soundmondo_dir("CS");
-                            let recents: Vec<PathBuf> = self
-                                .prefs
-                                .recent_dirs
-                                .iter()
-                                .filter(|p| {
-                                    p.is_dir()
-                                        && **p != user_dir
-                                        && sm_opt.as_ref().is_none_or(|sm| **p != *sm)
-                                })
-                                .cloned()
-                                .collect();
-                            if !recents.is_empty() {
-                                ui.separator();
-                                ui.label(RichText::new("Recent Folders").size(10.0).weak());
-                                for recent in recents {
-                                    let lbl = friendly_dir_label(&recent, "CS", &user_dir);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(combo_w, 20.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_max_width(combo_w);
+                            egui::ComboBox::from_id_salt("cs_bank_folder_combo")
+                                .selected_text(RichText::new(&folder_label).strong())
+                                .width(combo_w)
+                                .truncate()
+                                .show_ui(ui, |ui| {
+                                    if let Some(sm) = detect_soundmondo_dir("CS") {
+                                        if ui
+                                            .selectable_label(self.bank_dir == sm, "SoundMondo CS")
+                                            .on_hover_text(sm.display().to_string())
+                                            .clicked()
+                                        {
+                                            switch_dir = Some(sm);
+                                        }
+                                    }
                                     if ui
-                                        .selectable_label(self.bank_dir == recent, lbl)
-                                        .on_hover_text(recent.display().to_string())
+                                        .selectable_label(self.bank_dir == user_dir, "My Patches")
+                                        .on_hover_text(user_dir.display().to_string())
                                         .clicked()
                                     {
-                                        switch_dir = Some(recent);
+                                        let _ = fs::create_dir_all(&user_dir);
+                                        switch_dir = Some(user_dir.clone());
                                     }
-                                }
-                            }
 
-                            ui.separator();
-                            if ui.button("Browse Folders (In-App)...").clicked() {
-                                open_in_app_modal = true;
-                            }
-                            if ui.button("Rescan Current Folder").clicked() {
-                                do_rescan = true;
-                            }
-                        })
-                        .response
-                        .on_hover_text(self.bank_dir.display().to_string());
+                                    let sm_opt = detect_soundmondo_dir("CS");
+                                    let recents: Vec<PathBuf> = self
+                                        .prefs
+                                        .recent_dirs
+                                        .iter()
+                                        .filter(|p| {
+                                            p.is_dir()
+                                                && **p != user_dir
+                                                && sm_opt.as_ref().is_none_or(|sm| **p != *sm)
+                                        })
+                                        .cloned()
+                                        .collect();
+                                    if !recents.is_empty() {
+                                        ui.separator();
+                                        ui.label(RichText::new("Recent Folders").size(10.0).weak());
+                                        for recent in recents {
+                                            let lbl = friendly_dir_label(&recent, "CS", &user_dir);
+                                            if ui
+                                                .selectable_label(self.bank_dir == recent, lbl)
+                                                .on_hover_text(recent.display().to_string())
+                                                .clicked()
+                                            {
+                                                switch_dir = Some(recent);
+                                            }
+                                        }
+                                    }
+
+                                    ui.separator();
+                                    if ui.button("Browse Folders (In-App)...").clicked() {
+                                        open_in_app_modal = true;
+                                    }
+                                    if ui.button("Rescan Current Folder").clicked() {
+                                        do_rescan = true;
+                                    }
+                                })
+                                .response
+                                .on_hover_text(self.bank_dir.display().to_string());
+                        },
+                    );
 
                     if ui
                         .add_enabled(
@@ -804,13 +813,8 @@ impl RefaceCsUi {
         let snap = CsSynthSnapshot::from_state(&st);
 
         // Persistent upper graphic workspace (Osc Schematic + 2D Scope Pad | 18dB Bode + Spectrum | AEG/FEG + Scrubber)
-        let viz_out = render_cs_viz_workspace(
-            ui,
-            device,
-            ctx,
-            &mut self.viz_cfg,
-            ui.available_width(),
-        );
+        let viz_out =
+            render_cs_viz_workspace(ui, device, ctx, &mut self.viz_cfg, ui.available_width());
         // Subtle animated highlight on whichever viz graphic corresponds to the touched CS control
         let paint_viz_glow = |rect: Rect, params: &[RefaceCsParamId]| {
             if !rect.is_positive() {
@@ -887,8 +891,8 @@ impl RefaceCsUi {
                          osc_rect: &mut Rect,
                          lfo_rect: &mut Rect| {
             // 1. OSCILLATOR section
-            let r_osc = section_frame(Color32::from_rgb(24, 30, 38), COLOR_PRIMARY_BLUE)
-                .show(ui, |ui| {
+            let r_osc =
+                section_frame(Color32::from_rgb(24, 30, 38), COLOR_PRIMARY_BLUE).show(ui, |ui| {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.label(
@@ -1024,101 +1028,104 @@ impl RefaceCsUi {
             *osc_rect = r_osc.response.rect;
 
             // 2. LFO section
-            let r_lfo = section_frame(Color32::from_rgb(26, 26, 36), Color32::from_rgb(145, 110, 215))
-                .show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("LFO")
-                                    .strong()
-                                    .size(11.5)
-                                    .color(Color32::from_rgb(185, 155, 255)),
-                            );
-                            let mut assign = st.param(RefaceCsParamId::LfoAssign);
-                            let assign_opts: &[(u8, &str)] = &[
-                                (0, "Off"),
-                                (1, "Amp"),
-                                (2, "Filter"),
-                                (3, "Pitch"),
-                                (4, "Oscillator"),
-                            ];
-                            if ctx.learnable_combo(
-                                ui,
-                                device,
-                                "cs_lfo_assign",
-                                RefaceCsParamId::LfoAssign,
-                                &mut assign,
-                                assign_opts,
-                                RefaceCsParamId::LfoAssign.default_value(),
-                                102.0,
-                            ) {
-                                ctx.push_cmd(RefaceCsCmd::SetParam {
-                                    param: RefaceCsParamId::LfoAssign,
-                                    value: assign,
-                                });
-                            }
-                            if assign == 4 {
-                                ui.label(
-                                    RichText::new(format!("({lfo_osc_hint})"))
-                                        .size(9.0)
-                                        .color(Color32::from_rgb(185, 165, 240)),
-                                );
-                            }
-                        });
-
-                        ui.add_space(3.0);
-                        ui.horizontal(|ui| {
-                            let mut speed = st.param(RefaceCsParamId::LfoSpeed);
-                            let spd_txt = format!("{speed}");
-                            if ctx.learnable_knob(
-                                ui,
-                                device,
-                                RefaceCsParamId::LfoSpeed,
-                                "Speed",
-                                &mut speed,
-                                0..=127,
-                                RefaceCsParamId::LfoSpeed.default_value(),
-                                false,
-                                COLOR_SECONDARY_AMBER,
-                                38.0,
-                                &spd_txt,
-                                None,
-                            ) {
-                                ctx.push_cmd(RefaceCsCmd::SetParam {
-                                    param: RefaceCsParamId::LfoSpeed,
-                                    value: speed,
-                                });
-                            }
-
-                            let mut depth = st.param(RefaceCsParamId::LfoDepth);
-                            let dep_txt = format!("{depth}");
-                            if ctx.learnable_knob(
-                                ui,
-                                device,
-                                RefaceCsParamId::LfoDepth,
-                                "Depth",
-                                &mut depth,
-                                0..=127,
-                                RefaceCsParamId::LfoDepth.default_value(),
-                                false,
-                                COLOR_SECONDARY_AMBER,
-                                38.0,
-                                &dep_txt,
-                                None,
-                            ) {
-                                ctx.push_cmd(RefaceCsCmd::SetParam {
-                                    param: RefaceCsParamId::LfoDepth,
-                                    value: depth,
-                                });
-                            }
-
-                            ui.vertical(|ui| {
-                                ui.add_space(18.0);
-                                render_cs_lfo_preview(ui, &snap, 130.0);
+            let r_lfo = section_frame(
+                Color32::from_rgb(26, 26, 36),
+                Color32::from_rgb(145, 110, 215),
+            )
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("LFO")
+                                .strong()
+                                .size(11.5)
+                                .color(Color32::from_rgb(185, 155, 255)),
+                        );
+                        let mut assign = st.param(RefaceCsParamId::LfoAssign);
+                        let assign_opts: &[(u8, &str)] = &[
+                            (0, "Off"),
+                            (1, "Amp"),
+                            (2, "Filter"),
+                            (3, "Pitch"),
+                            (4, "Oscillator"),
+                        ];
+                        if ctx.learnable_combo(
+                            ui,
+                            device,
+                            "cs_lfo_assign",
+                            RefaceCsParamId::LfoAssign,
+                            &mut assign,
+                            assign_opts,
+                            RefaceCsParamId::LfoAssign.default_value(),
+                            102.0,
+                        ) {
+                            ctx.push_cmd(RefaceCsCmd::SetParam {
+                                param: RefaceCsParamId::LfoAssign,
+                                value: assign,
                             });
+                        }
+                        if assign == 4 {
+                            ui.label(
+                                RichText::new(format!("({lfo_osc_hint})"))
+                                    .size(9.0)
+                                    .color(Color32::from_rgb(185, 165, 240)),
+                            );
+                        }
+                    });
+
+                    ui.add_space(3.0);
+                    ui.horizontal(|ui| {
+                        let mut speed = st.param(RefaceCsParamId::LfoSpeed);
+                        let spd_txt = format!("{speed}");
+                        if ctx.learnable_knob(
+                            ui,
+                            device,
+                            RefaceCsParamId::LfoSpeed,
+                            "Speed",
+                            &mut speed,
+                            0..=127,
+                            RefaceCsParamId::LfoSpeed.default_value(),
+                            false,
+                            COLOR_SECONDARY_AMBER,
+                            38.0,
+                            &spd_txt,
+                            None,
+                        ) {
+                            ctx.push_cmd(RefaceCsCmd::SetParam {
+                                param: RefaceCsParamId::LfoSpeed,
+                                value: speed,
+                            });
+                        }
+
+                        let mut depth = st.param(RefaceCsParamId::LfoDepth);
+                        let dep_txt = format!("{depth}");
+                        if ctx.learnable_knob(
+                            ui,
+                            device,
+                            RefaceCsParamId::LfoDepth,
+                            "Depth",
+                            &mut depth,
+                            0..=127,
+                            RefaceCsParamId::LfoDepth.default_value(),
+                            false,
+                            COLOR_SECONDARY_AMBER,
+                            38.0,
+                            &dep_txt,
+                            None,
+                        ) {
+                            ctx.push_cmd(RefaceCsCmd::SetParam {
+                                param: RefaceCsParamId::LfoDepth,
+                                value: depth,
+                            });
+                        }
+
+                        ui.vertical(|ui| {
+                            ui.add_space(18.0);
+                            render_cs_lfo_preview(ui, &snap, 130.0);
                         });
                     });
                 });
+            });
             *lfo_rect = r_lfo.response.rect;
         };
 
@@ -1137,227 +1144,233 @@ impl RefaceCsUi {
                          effect_rect: &mut Rect,
                          cutoff_knob_rect: &mut Rect| {
             // 3. FILTER & EG section (single clean row of 7 knobs; interactive Bode & AEG/FEG sit above)
-            let r_flt = section_frame(Color32::from_rgb(24, 30, 28), Color32::from_rgb(75, 180, 140))
-                .show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new("FILTER (18dB LPF) & ENVELOPE GENERATOR")
-                                .strong()
-                                .size(11.5)
-                                .color(Color32::from_rgb(105, 225, 175)),
-                        );
-                        ui.add_space(3.0);
+            let r_flt = section_frame(
+                Color32::from_rgb(24, 30, 28),
+                Color32::from_rgb(75, 180, 140),
+            )
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("FILTER (18dB LPF) & ENVELOPE GENERATOR")
+                            .strong()
+                            .size(11.5)
+                            .color(Color32::from_rgb(105, 225, 175)),
+                    );
+                    ui.add_space(3.0);
 
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 3.0;
-                            let mut cutoff = st.param(RefaceCsParamId::Cutoff);
-                            let cut_txt = format!("{cutoff}");
-                            let cut_scope = ui.scope(|ui| {
-                                if ctx.learnable_knob(
-                                    ui,
-                                    device,
-                                    RefaceCsParamId::Cutoff,
-                                    "Cutoff",
-                                    &mut cutoff,
-                                    0..=127,
-                                    RefaceCsParamId::Cutoff.default_value(),
-                                    false,
-                                    COLOR_PRIMARY_BLUE,
-                                    38.0,
-                                    &cut_txt,
-                                    None,
-                                ) {
-                                    ctx.push_cmd(RefaceCsCmd::SetParam {
-                                        param: RefaceCsParamId::Cutoff,
-                                        value: cutoff,
-                                    });
-                                }
-                            });
-                            *cutoff_knob_rect = cut_scope.response.rect;
-
-                            let mut res = st.param(RefaceCsParamId::Resonance);
-                            let res_txt = format!("{res}");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        let mut cutoff = st.param(RefaceCsParamId::Cutoff);
+                        let cut_txt = format!("{cutoff}");
+                        let cut_scope = ui.scope(|ui| {
                             if ctx.learnable_knob(
                                 ui,
                                 device,
-                                RefaceCsParamId::Resonance,
-                                "Resonance",
-                                &mut res,
+                                RefaceCsParamId::Cutoff,
+                                "Cutoff",
+                                &mut cutoff,
                                 0..=127,
-                                RefaceCsParamId::Resonance.default_value(),
+                                RefaceCsParamId::Cutoff.default_value(),
                                 false,
-                                COLOR_SECONDARY_AMBER,
-                                38.0,
-                                &res_txt,
-                                None,
-                            ) {
-                                ctx.push_cmd(RefaceCsCmd::SetParam {
-                                    param: RefaceCsParamId::Resonance,
-                                    value: res,
-                                });
-                            }
-
-                            let mut bal = st.param(RefaceCsParamId::EgBalance);
-                            let bal_txt = if bal < 20 {
-                                format!("AEG {bal}")
-                            } else if bal > 107 {
-                                format!("FEG {bal}")
-                            } else {
-                                format!("Mix {bal}")
-                            };
-                            if ctx.learnable_knob(
-                                ui,
-                                device,
-                                RefaceCsParamId::EgBalance,
-                                "AEG/FEG",
-                                &mut bal,
-                                0..=127,
-                                RefaceCsParamId::EgBalance.default_value(),
-                                true,
                                 COLOR_PRIMARY_BLUE,
                                 38.0,
-                                &bal_txt,
+                                &cut_txt,
                                 None,
                             ) {
                                 ctx.push_cmd(RefaceCsCmd::SetParam {
-                                    param: RefaceCsParamId::EgBalance,
-                                    value: bal,
+                                    param: RefaceCsParamId::Cutoff,
+                                    value: cutoff,
                                 });
                             }
-
-                            for (param, lbl) in [
-                                (RefaceCsParamId::EgAttack, "Attack"),
-                                (RefaceCsParamId::EgDecay, "Decay"),
-                                (RefaceCsParamId::EgSustain, "Sustain"),
-                                (RefaceCsParamId::EgRelease, "Release"),
-                            ] {
-                                let mut v = st.param(param);
-                                let v_txt = format!("{v}");
-                                if ctx.learnable_knob(
-                                    ui,
-                                    device,
-                                    param,
-                                    lbl,
-                                    &mut v,
-                                    0..=127,
-                                    param.default_value(),
-                                    false,
-                                    Color32::from_rgb(90, 210, 160),
-                                    38.0,
-                                    &v_txt,
-                                    None,
-                                ) {
-                                    ctx.push_cmd(RefaceCsCmd::SetParam { param, value: v });
-                                }
-                            }
                         });
+                        *cutoff_knob_rect = cut_scope.response.rect;
+
+                        let mut res = st.param(RefaceCsParamId::Resonance);
+                        let res_txt = format!("{res}");
+                        if ctx.learnable_knob(
+                            ui,
+                            device,
+                            RefaceCsParamId::Resonance,
+                            "Resonance",
+                            &mut res,
+                            0..=127,
+                            RefaceCsParamId::Resonance.default_value(),
+                            false,
+                            COLOR_SECONDARY_AMBER,
+                            38.0,
+                            &res_txt,
+                            None,
+                        ) {
+                            ctx.push_cmd(RefaceCsCmd::SetParam {
+                                param: RefaceCsParamId::Resonance,
+                                value: res,
+                            });
+                        }
+
+                        let mut bal = st.param(RefaceCsParamId::EgBalance);
+                        let bal_txt = if bal < 20 {
+                            format!("AEG {bal}")
+                        } else if bal > 107 {
+                            format!("FEG {bal}")
+                        } else {
+                            format!("Mix {bal}")
+                        };
+                        if ctx.learnable_knob(
+                            ui,
+                            device,
+                            RefaceCsParamId::EgBalance,
+                            "AEG/FEG",
+                            &mut bal,
+                            0..=127,
+                            RefaceCsParamId::EgBalance.default_value(),
+                            true,
+                            COLOR_PRIMARY_BLUE,
+                            38.0,
+                            &bal_txt,
+                            None,
+                        ) {
+                            ctx.push_cmd(RefaceCsCmd::SetParam {
+                                param: RefaceCsParamId::EgBalance,
+                                value: bal,
+                            });
+                        }
+
+                        for (param, lbl) in [
+                            (RefaceCsParamId::EgAttack, "Attack"),
+                            (RefaceCsParamId::EgDecay, "Decay"),
+                            (RefaceCsParamId::EgSustain, "Sustain"),
+                            (RefaceCsParamId::EgRelease, "Release"),
+                        ] {
+                            let mut v = st.param(param);
+                            let v_txt = format!("{v}");
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                param,
+                                lbl,
+                                &mut v,
+                                0..=127,
+                                param.default_value(),
+                                false,
+                                Color32::from_rgb(90, 210, 160),
+                                38.0,
+                                &v_txt,
+                                None,
+                            ) {
+                                ctx.push_cmd(RefaceCsCmd::SetParam { param, value: v });
+                            }
+                        }
                     });
                 });
+            });
             *filter_eg_rect = r_flt.response.rect;
 
             // 4. EFFECT section + Polymorphic Effect Mini-Plot
-            let r_fx = section_frame(Color32::from_rgb(32, 26, 24), Color32::from_rgb(225, 130, 75))
-                .show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("EFFECT")
-                                    .strong()
-                                    .size(11.5)
-                                    .color(Color32::from_rgb(255, 175, 115)),
-                            );
-                            let mut fx_val = fx_type;
-                            let fx_opts: &[(u8, &str)] = &[
-                                (0, "Distortion"),
-                                (1, "Chorus / Flanger"),
-                                (2, "Phaser"),
-                                (3, "Delay"),
-                                (4, "Off (Thru)"),
-                            ];
-                            if ctx.learnable_combo(
-                                ui,
-                                device,
-                                "cs_fx_type",
-                                RefaceCsParamId::EffectType,
-                                &mut fx_val,
-                                fx_opts,
-                                RefaceCsParamId::EffectType.default_value(),
-                                122.0,
-                            ) {
-                                ctx.push_cmd(RefaceCsCmd::SetParam {
-                                    param: RefaceCsParamId::EffectType,
-                                    value: fx_val,
-                                });
-                            }
-                        });
-
-                        ui.add_space(3.0);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            let mut dep = st.param(RefaceCsParamId::EffectDepth);
-                            let dep_txt = format!("{dep}");
-                            if ctx.learnable_knob(
-                                ui,
-                                device,
-                                RefaceCsParamId::EffectDepth,
-                                fx_depth_label,
-                                &mut dep,
-                                0..=127,
-                                RefaceCsParamId::EffectDepth.default_value(),
-                                false,
-                                COLOR_SECONDARY_AMBER,
-                                38.0,
-                                &dep_txt,
-                                None,
-                            ) {
-                                ctx.push_cmd(RefaceCsCmd::SetParam {
-                                    param: RefaceCsParamId::EffectDepth,
-                                    value: dep,
-                                });
-                            }
-
-                            let mut rate = st.param(RefaceCsParamId::EffectRate);
-                            let rate_txt = format!("{rate}");
-                            if ctx.learnable_knob(
-                                ui,
-                                device,
-                                RefaceCsParamId::EffectRate,
-                                fx_rate_label,
-                                &mut rate,
-                                0..=127,
-                                RefaceCsParamId::EffectRate.default_value(),
-                                false,
-                                COLOR_SECONDARY_AMBER,
-                                38.0,
-                                &rate_txt,
-                                None,
-                            ) {
-                                ctx.push_cmd(RefaceCsCmd::SetParam {
-                                    param: RefaceCsParamId::EffectRate,
-                                    value: rate,
-                                });
-                            }
-
-                            ui.vertical(|ui| {
-                                ui.add_space(12.0);
-                                render_cs_effect_mini_plot(ui, &snap, ctx.host_bpm, 114.0);
-                                if fx_type == 3 {
-                                    let q_ms = subdivision_ms(ctx.host_bpm, NoteSubdivision::Quarter);
-                                    let e_ms = subdivision_ms(ctx.host_bpm, NoteSubdivision::Eighth);
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "@{:.0}BPM 1/4:{:.0} 1/8:{:.0}ms",
-                                            ctx.host_bpm, q_ms, e_ms
-                                        ))
-                                        .monospace()
-                                        .size(8.5)
-                                        .color(Color32::from_rgb(245, 200, 150)),
-                                    );
-                                }
+            let r_fx = section_frame(
+                Color32::from_rgb(32, 26, 24),
+                Color32::from_rgb(225, 130, 75),
+            )
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("EFFECT")
+                                .strong()
+                                .size(11.5)
+                                .color(Color32::from_rgb(255, 175, 115)),
+                        );
+                        let mut fx_val = fx_type;
+                        let fx_opts: &[(u8, &str)] = &[
+                            (0, "Distortion"),
+                            (1, "Chorus / Flanger"),
+                            (2, "Phaser"),
+                            (3, "Delay"),
+                            (4, "Off (Thru)"),
+                        ];
+                        if ctx.learnable_combo(
+                            ui,
+                            device,
+                            "cs_fx_type",
+                            RefaceCsParamId::EffectType,
+                            &mut fx_val,
+                            fx_opts,
+                            RefaceCsParamId::EffectType.default_value(),
+                            122.0,
+                        ) {
+                            ctx.push_cmd(RefaceCsCmd::SetParam {
+                                param: RefaceCsParamId::EffectType,
+                                value: fx_val,
                             });
+                        }
+                    });
+
+                    ui.add_space(3.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let mut dep = st.param(RefaceCsParamId::EffectDepth);
+                        let dep_txt = format!("{dep}");
+                        if ctx.learnable_knob(
+                            ui,
+                            device,
+                            RefaceCsParamId::EffectDepth,
+                            fx_depth_label,
+                            &mut dep,
+                            0..=127,
+                            RefaceCsParamId::EffectDepth.default_value(),
+                            false,
+                            COLOR_SECONDARY_AMBER,
+                            38.0,
+                            &dep_txt,
+                            None,
+                        ) {
+                            ctx.push_cmd(RefaceCsCmd::SetParam {
+                                param: RefaceCsParamId::EffectDepth,
+                                value: dep,
+                            });
+                        }
+
+                        let mut rate = st.param(RefaceCsParamId::EffectRate);
+                        let rate_txt = format!("{rate}");
+                        if ctx.learnable_knob(
+                            ui,
+                            device,
+                            RefaceCsParamId::EffectRate,
+                            fx_rate_label,
+                            &mut rate,
+                            0..=127,
+                            RefaceCsParamId::EffectRate.default_value(),
+                            false,
+                            COLOR_SECONDARY_AMBER,
+                            38.0,
+                            &rate_txt,
+                            None,
+                        ) {
+                            ctx.push_cmd(RefaceCsCmd::SetParam {
+                                param: RefaceCsParamId::EffectRate,
+                                value: rate,
+                            });
+                        }
+
+                        ui.vertical(|ui| {
+                            ui.add_space(12.0);
+                            render_cs_effect_mini_plot(ui, &snap, ctx.host_bpm, 114.0);
+                            if fx_type == 3 {
+                                let q_ms = subdivision_ms(ctx.host_bpm, NoteSubdivision::Quarter);
+                                let e_ms = subdivision_ms(ctx.host_bpm, NoteSubdivision::Eighth);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "@{:.0}BPM 1/4:{:.0} 1/8:{:.0}ms",
+                                        ctx.host_bpm, q_ms, e_ms
+                                    ))
+                                    .monospace()
+                                    .size(8.5)
+                                    .color(Color32::from_rgb(245, 200, 150)),
+                                );
+                            }
                         });
                     });
                 });
+            });
             *effect_rect = r_fx.response.rect;
         };
 
@@ -1397,7 +1410,14 @@ impl RefaceCsUi {
             self.last_layout_rects.effect = effect_rect;
             self.last_layout_rects.cutoff_knob = cutoff_knob_rect;
         }
-        let _ = (viz_out, osc_rect, lfo_rect, filter_eg_rect, effect_rect, cutoff_knob_rect);
+        let _ = (
+            viz_out,
+            osc_rect,
+            lfo_rect,
+            filter_eg_rect,
+            effect_rect,
+            cutoff_knob_rect,
+        );
     }
 }
 
@@ -1566,7 +1586,9 @@ mod tests {
                 "{name} card collapsed: {rect:?}"
             );
             assert!(
-                rect.left() >= sb.right() && rect.right() <= vp.x + 1.0 && rect.bottom() <= vp.y + 1.0,
+                rect.left() >= sb.right()
+                    && rect.right() <= vp.x + 1.0
+                    && rect.bottom() <= vp.y + 1.0,
                 "{name} card clipped or overlapped sidebar at 1220x780: {rect:?} (sb={sb:?})"
             );
         }
@@ -1674,10 +1696,8 @@ mod tests {
     #[test]
     fn reface_cs_viz_workspace_handles_2d_pads_envelope_scrubber_and_patch_glyphs() {
         let dev = RefaceCs::new();
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "soundeasel_cs_viz_test_{}",
-            std::process::id()
-        ));
+        let tmp_dir =
+            std::env::temp_dir().join(format!("soundeasel_cs_viz_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp_dir);
         fs::create_dir_all(&tmp_dir).unwrap();
 
@@ -1728,7 +1748,10 @@ mod tests {
             });
             out.textures_delta.clear();
         }
-        assert!(init_cmds.is_empty(), "rendering micro-glyphs must not transmit MIDI");
+        assert!(
+            init_cmds.is_empty(),
+            "rendering micro-glyphs must not transmit MIDI"
+        );
         assert!(
             ui_state.patch_glyph_cache.contains_key(&sample_st.tg_bytes),
             "micro-glyph cache must be keyed by 22-byte tg_bytes"

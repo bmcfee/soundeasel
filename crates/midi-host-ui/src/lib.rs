@@ -4,6 +4,7 @@
 //! Zero MIDI I/O or host framework dependencies: compiles identically for both
 //! standalone (`eframe`) and CLAP (`nice-plug-egui` / `egui-baseview`) targets.
 
+mod modulator_ui;
 pub mod viz;
 
 use std::f32::consts::PI;
@@ -13,13 +14,15 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
+use egui::{
+    Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2,
+};
 use midi_host_core::{
-    emit_panic, export_device_setup_smf, export_device_sync_syx, split_syx_frames, AbBuffer,
-    AuditionMode, AuditionTrigger, BindingBadge, HostPersistedState, MidiLearnEngine,
-    OutboundQueue, SceneTriggerConfig, SceneTriggerKind, StateHistory, SyncScope, SynthDevice,
-    TelemetrySnapshot, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN, DIN_MIDI_MAX_BYTES_PER_SEC,
-    NUM_SCENE_SLOTS,
+    emit_panic, export_device_setup_smf, export_device_sync_syx, import_smf_setup,
+    split_syx_frames, AbBuffer, AuditionMode, AuditionTrigger, BindingBadge, HostPersistedState,
+    MidiLearnEngine, ModulatorSnapshot, OutboundQueue, SceneSlot, SceneTriggerConfig,
+    SceneTriggerKind, StateHistory, SyncScope, SynthDevice, TelemetrySnapshot, DEFAULT_SMF_BPM,
+    DEFAULT_SMF_PPQN, DIN_MIDI_MAX_BYTES_PER_SEC, NUM_SCENE_SLOTS,
 };
 
 /// High-level host actions emitted by [`render_host_toolbar`].
@@ -61,6 +64,8 @@ pub enum HostUiAction {
     SetHardwareSyncEnabled(bool),
     /// User imported a `.syx` file into device state.
     ImportSyx,
+    /// User imported a `.mid` setup bar into live device state or a scene slot.
+    ImportMid,
 }
 
 /// Non-persisted per-session Undo/Redo history and A/B comparison buffers.
@@ -130,6 +135,8 @@ pub struct HostUiContext<'a, D: SynthDevice> {
     pub host_bpm: f64,
     /// Latest real-time DIN MIDI bandwidth & voice-activity telemetry snapshot.
     pub telemetry: TelemetrySnapshot,
+    /// Latest live phase/output/backpressure snapshot from `SoftwareModulatorEngine`.
+    pub modulator_snapshot: ModulatorSnapshot,
     /// Edit commands produced by UI controls during the current frame.
     pub pending_cmds: Vec<D::EditCmd>,
     /// Host-level toolbar actions triggered during the current frame.
@@ -173,6 +180,7 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             active_tab_id,
             host_bpm: DEFAULT_SMF_BPM,
             telemetry: TelemetrySnapshot::default(),
+            modulator_snapshot: ModulatorSnapshot::default(),
             pending_cmds: Vec::new(),
             pending_actions: Vec::new(),
             session: None,
@@ -215,7 +223,9 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
     /// toolbar Live HW Sync LED.
     pub fn hw_activity_intensity(&self) -> f32 {
         match self.last_hw_activity {
-            Some(ts) => (1.0 - ts.elapsed().as_secs_f32() / HW_TOUCH_HIGHLIGHT_SECS).clamp(0.0, 1.0),
+            Some(ts) => {
+                (1.0 - ts.elapsed().as_secs_f32() / HW_TOUCH_HIGHLIGHT_SECS).clamp(0.0, 1.0)
+            }
             None => 0.0,
         }
     }
@@ -239,6 +249,13 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         self
     }
 
+    /// Attaches live phase/output/backpressure snapshots for the reusable Modulators drawer.
+    #[inline]
+    pub fn with_modulator_snapshot(mut self, modulator_snapshot: ModulatorSnapshot) -> Self {
+        self.modulator_snapshot = modulator_snapshot;
+        self
+    }
+
     /// Enqueues a device edit command to be applied by the host after UI rendering.
     #[inline]
     pub fn push_cmd(&mut self, cmd: D::EditCmd) {
@@ -254,7 +271,8 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
     /// Requests the host shell to audition `req` immediately via `AuditionScheduler`.
     #[inline]
     pub fn trigger_audition(&mut self, req: AuditionTrigger) {
-        self.pending_actions.push(HostUiAction::TriggerAudition(req));
+        self.pending_actions
+            .push(HostUiAction::TriggerAudition(req));
     }
 
     /// Updates the status text shown to the user.
@@ -314,6 +332,20 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             self.active_tab_id,
             param_id,
         )
+    }
+
+    /// Attaches the Vital-style MIDI Learn right-click context menu (`Learn MIDI`,
+    /// `Clear MIDI Mapping`, `Reset to Default`) to a custom interactive widget response.
+    ///
+    /// Returns `true` if `Reset to Default` was clicked so the caller can emit the
+    /// corresponding `EditCmd`.
+    pub fn attach_learn_chrome(
+        &mut self,
+        device: &D,
+        resp: &egui::Response,
+        param_id: &D::ParamId,
+    ) -> bool {
+        self.attach_learn_context_menu(device, resp, param_id, None, |_| {})
     }
 
     /// Attaches the Vital-style MIDI Learn right-click context menu (`Learn MIDI`,
@@ -731,8 +763,8 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         let min_v = *range.start();
         let max_v = *range.end();
         let span = f32::from(max_v.saturating_sub(min_v)).max(1.0);
-        let norm = (f32::from((*value).clamp(min_v, max_v).saturating_sub(min_v)) / span)
-            .clamp(0.0, 1.0);
+        let norm =
+            (f32::from((*value).clamp(min_v, max_v).saturating_sub(min_v)) / span).clamp(0.0, 1.0);
 
         let col_w = (diameter + 36.0).max(78.0);
         ui.allocate_ui_with_layout(
@@ -1249,11 +1281,8 @@ fn paint_hw_touch_ring(ui: &egui::Ui, rect: Rect, intensity: f32, circular: bool
 /// Renders a subtle amber dot indicating a parameter differs from its factory default.
 pub fn render_dirty_dot(ui: &mut egui::Ui) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(8.0, 12.0), Sense::hover());
-    ui.painter().circle_filled(
-        rect.center(),
-        2.6,
-        Color32::from_rgb(250, 195, 75),
-    );
+    ui.painter()
+        .circle_filled(rect.center(), 2.6, Color32::from_rgb(250, 195, 75));
     resp.on_hover_text("Modified from factory default (double-click or right-click to reset)")
 }
 
@@ -1310,7 +1339,10 @@ fn attach_param_context_menu(
                 ui.close();
             }
             if ui
-                .add_enabled(has_explicit_mapping, egui::Button::new("Clear MIDI Mapping"))
+                .add_enabled(
+                    has_explicit_mapping,
+                    egui::Button::new("Clear MIDI Mapping"),
+                )
                 .clicked()
             {
                 *clear_clicked = true;
@@ -1402,6 +1434,7 @@ enum FileModalMode {
     LoadPatch,
     ImportSyx,
     ExportSyx,
+    ImportMid,
     ExportMid,
 }
 
@@ -1442,19 +1475,26 @@ pub struct HostToolbarState {
     patch_path: String,
     syx_path: String,
     import_syx_path: String,
+    import_mid_path: String,
     mid_path: String,
     include_reset_in_syx: bool,
     send_imported_syx_to_hw: bool,
+    send_imported_mid_to_hw: bool,
+    stop_mid_at_first_note_on: bool,
+    import_mid_scene_target: Option<u8>,
     include_reset_in_mid: bool,
     smf_bpm: f64,
     smf_ppqn: u16,
     scenes_expanded: bool,
+    pub modulators_expanded: bool,
+    selected_mod_lane: usize,
     renaming_scene: Option<(u8, String)>,
     show_trigger_popover: bool,
     pub follow_active_part: bool,
     pub audition_mode: AuditionMode,
     discovered_patches: Vec<PathBuf>,
     discovered_syx: Vec<PathBuf>,
+    discovered_mid: Vec<PathBuf>,
 }
 
 impl Default for HostToolbarState {
@@ -1469,29 +1509,52 @@ impl HostToolbarState {
         let dir = default_patches_dir();
         Self {
             modal: None,
-            patch_path: dir.join(format!("{device_slug}_patch.json")).display().to_string(),
-            syx_path: dir.join(format!("{device_slug}_sync.syx")).display().to_string(),
-            import_syx_path: dir.join(format!("{device_slug}_sync.syx")).display().to_string(),
-            mid_path: dir.join(format!("{device_slug}_setup.mid")).display().to_string(),
+            patch_path: dir
+                .join(format!("{device_slug}_patch.json"))
+                .display()
+                .to_string(),
+            syx_path: dir
+                .join(format!("{device_slug}_sync.syx"))
+                .display()
+                .to_string(),
+            import_syx_path: dir
+                .join(format!("{device_slug}_sync.syx"))
+                .display()
+                .to_string(),
+            import_mid_path: dir
+                .join(format!("{device_slug}_setup.mid"))
+                .display()
+                .to_string(),
+            mid_path: dir
+                .join(format!("{device_slug}_setup.mid"))
+                .display()
+                .to_string(),
             patches_dir: dir,
             include_reset_in_syx: true,
             send_imported_syx_to_hw: true,
+            send_imported_mid_to_hw: true,
+            stop_mid_at_first_note_on: true,
+            import_mid_scene_target: None,
             include_reset_in_mid: true,
             smf_bpm: DEFAULT_SMF_BPM,
             smf_ppqn: DEFAULT_SMF_PPQN,
             scenes_expanded: false,
+            modulators_expanded: false,
+            selected_mod_lane: 0,
             renaming_scene: None,
             show_trigger_popover: false,
             follow_active_part: false,
             audition_mode: AuditionMode::Note,
             discovered_patches: Vec::new(),
             discovered_syx: Vec::new(),
+            discovered_mid: Vec::new(),
         }
     }
 
     fn refresh_discovered_patches(&mut self) {
         self.discovered_patches.clear();
         self.discovered_syx.clear();
+        self.discovered_mid.clear();
         for dir in [self.patches_dir.as_path(), Path::new("patches")] {
             if let Ok(read_dir) = fs::read_dir(dir) {
                 for entry in read_dir.flatten() {
@@ -1503,6 +1566,13 @@ impl HostToolbarState {
                         Some("syx") if !self.discovered_syx.contains(&p) => {
                             self.discovered_syx.push(p);
                         }
+                        Some(ext)
+                            if (ext.eq_ignore_ascii_case("mid")
+                                || ext.eq_ignore_ascii_case("midi"))
+                                && !self.discovered_mid.contains(&p) =>
+                        {
+                            self.discovered_mid.push(p);
+                        }
                         _ => {}
                     }
                 }
@@ -1510,6 +1580,7 @@ impl HostToolbarState {
         }
         self.discovered_patches.sort();
         self.discovered_syx.sort();
+        self.discovered_mid.sort();
     }
 }
 
@@ -1642,6 +1713,20 @@ pub fn render_host_toolbar<D: SynthDevice>(
             .clicked()
         {
             toolbar.scenes_expanded = !toolbar.scenes_expanded;
+        }
+
+        let active_mods = ctx.persisted.modulators.iter().filter(|m| m.enabled).count();
+        let mods_label = if active_mods > 0 {
+            format!("Modulators [{active_mods}]")
+        } else {
+            "Modulators".to_string()
+        };
+        if ui
+            .add(egui::Button::new(mods_label).selected(toolbar.modulators_expanded))
+            .on_hover_text("Toggle 4-lane tempo-synced CC LFO / Step Sequencer drawer")
+            .clicked()
+        {
+            toolbar.modulators_expanded = !toolbar.modulators_expanded;
         }
 
         ui.separator();
@@ -1865,6 +1950,14 @@ pub fn render_host_toolbar<D: SynthDevice>(
         if ui.button("Export .syx").clicked() {
             toolbar.modal = Some(FileModalMode::ExportSyx);
         }
+        if ui
+            .button("Import .mid Setup")
+            .on_hover_text("Import setup SysEx/CC/PC header events from a .mid file into live state or a scene slot")
+            .clicked()
+        {
+            toolbar.refresh_discovered_patches();
+            toolbar.modal = Some(FileModalMode::ImportMid);
+        }
 
         let mid_btn = ui
             .button("Export Setup .mid")
@@ -1988,7 +2081,9 @@ pub fn render_host_toolbar<D: SynthDevice>(
             ctx.unlatch_all();
             let added = (out.sysex_len() + out.channel_len()).saturating_sub(before);
             let slot_lbl = if now_b { "B" } else { "A" };
-            ctx.set_status(format!("Switched to A/B slot {slot_lbl} ({added} diff packet(s))"));
+            ctx.set_status(format!(
+                "Switched to A/B slot {slot_lbl} ({added} diff packet(s))"
+            ));
         }
     }
 
@@ -2013,6 +2108,10 @@ pub fn render_host_toolbar<D: SynthDevice>(
 
     if toolbar.scenes_expanded {
         render_scene_strip(ui, device, ctx, out, toolbar);
+    }
+
+    if toolbar.modulators_expanded {
+        modulator_ui::render_modulator_drawer(ui, device, ctx, toolbar);
     }
 
     // Active MIDI Learn banner + Esc cancel handling
@@ -2065,11 +2164,19 @@ fn render_telemetry_strip(ui: &mut egui::Ui, telemetry: &TelemetrySnapshot, max_
 
     let (bar_rect, bar_resp) = ui.allocate_exact_size(Vec2::new(112.0, 15.0), Sense::hover());
     let painter = ui.painter_at(bar_rect);
-    painter.rect_filled(bar_rect, CornerRadius::same(3), Color32::from_rgb(20, 23, 29));
+    painter.rect_filled(
+        bar_rect,
+        CornerRadius::same(3),
+        Color32::from_rgb(20, 23, 29),
+    );
     if util > 0.001 {
         let fill_w = (bar_rect.width() * util).max(2.0);
         let fill_rect = Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, bar_rect.height()));
-        painter.rect_filled(fill_rect, CornerRadius::same(3), bar_color.gamma_multiply(0.55));
+        painter.rect_filled(
+            fill_rect,
+            CornerRadius::same(3),
+            bar_color.gamma_multiply(0.55),
+        );
     }
     painter.rect_stroke(
         bar_rect,
@@ -2080,7 +2187,10 @@ fn render_telemetry_strip(ui: &mut egui::Ui, telemetry: &TelemetrySnapshot, max_
     painter.text(
         bar_rect.center(),
         egui::Align2::CENTER_CENTER,
-        format!("{} / {} B/s", telemetry.bytes_per_sec, DIN_MIDI_MAX_BYTES_PER_SEC),
+        format!(
+            "{} / {} B/s",
+            telemetry.bytes_per_sec, DIN_MIDI_MAX_BYTES_PER_SEC
+        ),
         egui::FontId::monospace(9.5),
         Color32::WHITE,
     );
@@ -2114,12 +2224,17 @@ fn render_telemetry_strip(ui: &mut egui::Ui, telemetry: &TelemetrySnapshot, max_
         Color32::from_gray(165)
     };
     ui.label(
-        RichText::new(format!("V:{}/{}", telemetry.total_held_voices, max_polyphony))
-            .monospace()
-            .size(10.0)
-            .color(v_color),
+        RichText::new(format!(
+            "V:{}/{}",
+            telemetry.total_held_voices, max_polyphony
+        ))
+        .monospace()
+        .size(10.0)
+        .color(v_color),
     )
-    .on_hover_text(format!("Active held MIDI voices ({max_polyphony}-voice polyphony reference)"));
+    .on_hover_text(format!(
+        "Active held MIDI voices ({max_polyphony}-voice polyphony reference)"
+    ));
 }
 
 fn render_scene_strip<D: SynthDevice>(
@@ -2374,7 +2489,10 @@ fn render_scene_modals<D: SynthDevice>(
                             }
                             for ch in 0u8..16u8 {
                                 if ui
-                                    .selectable_label(cfg.channel == Some(ch), format!("Ch {}", ch + 1))
+                                    .selectable_label(
+                                        cfg.channel == Some(ch),
+                                        format!("Ch {}", ch + 1),
+                                    )
                                     .clicked()
                                     && cfg.channel != Some(ch)
                                 {
@@ -2495,6 +2613,7 @@ fn render_file_modal<D: SynthDevice>(
         FileModalMode::LoadPatch => "Load Patch (.json)",
         FileModalMode::ImportSyx => "Import SysEx (.syx)",
         FileModalMode::ExportSyx => "Export SysEx (.syx)",
+        FileModalMode::ImportMid => "Import Setup MIDI (.mid)",
         FileModalMode::ExportMid => "Export Setup MIDI (.mid)",
     };
 
@@ -2693,6 +2812,151 @@ fn render_file_modal<D: SynthDevice>(
                     }
                 });
             }
+            FileModalMode::ImportMid => {
+                ui.label("Standard MIDI File (.mid) path:");
+                ui.text_edit_singleline(&mut toolbar.import_mid_path);
+                ui.checkbox(
+                    &mut toolbar.stop_mid_at_first_note_on,
+                    "Stop at first Note On (header setup only)",
+                );
+                let target_label = match toolbar.import_mid_scene_target {
+                    None => "Live Device State".to_string(),
+                    Some(s) => format!("Scene {}", s + 1),
+                };
+                ui.horizontal(|ui| {
+                    ui.label("Target:");
+                    egui::ComboBox::from_id_salt("import_mid_target")
+                        .selected_text(target_label)
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut toolbar.import_mid_scene_target,
+                                None,
+                                "Live Device State",
+                            );
+                            for s in 0u8..(NUM_SCENE_SLOTS as u8) {
+                                ui.selectable_value(
+                                    &mut toolbar.import_mid_scene_target,
+                                    Some(s),
+                                    format!("Scene {}", s + 1),
+                                );
+                            }
+                        });
+                });
+                if toolbar.import_mid_scene_target.is_none() {
+                    ui.checkbox(
+                        &mut toolbar.send_imported_mid_to_hw,
+                        "Sync imported setup to hardware",
+                    );
+                }
+                if !toolbar.discovered_mid.is_empty() {
+                    ui.separator();
+                    ui.label(format!(
+                        "Discovered .mid files ({}):",
+                        toolbar.patches_dir.display()
+                    ));
+                    egui::ScrollArea::vertical()
+                        .max_height(140.0)
+                        .show(ui, |ui| {
+                            for p in &toolbar.discovered_mid {
+                                let label = p.display().to_string();
+                                if ui
+                                    .selectable_label(toolbar.import_mid_path == label, &label)
+                                    .clicked()
+                                {
+                                    toolbar.import_mid_path = label;
+                                }
+                            }
+                        });
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Import").clicked() {
+                        match fs::read(&toolbar.import_mid_path) {
+                            Ok(raw) => {
+                                let mut candidate = ctx.persisted.device_state.clone();
+                                match import_smf_setup(
+                                    &raw,
+                                    device,
+                                    &mut candidate,
+                                    toolbar.stop_mid_at_first_note_on,
+                                ) {
+                                    Ok(report) => {
+                                        if report.sysex_applied == 0
+                                            && report.channel_events_applied == 0
+                                        {
+                                            ctx.set_status(format!(
+                                                "Scanned {} event(s) up to tick {}; no {} setup changes found",
+                                                report.events_processed,
+                                                report.stopped_at_tick,
+                                                device.name()
+                                            ));
+                                        } else if let Some(slot) = toolbar.import_mid_scene_target
+                                        {
+                                            if ctx.persisted.scenes.len() < NUM_SCENE_SLOTS {
+                                                ctx.persisted
+                                                    .scenes
+                                                    .resize_with(NUM_SCENE_SLOTS, || None);
+                                            }
+                                            let scene_name = Path::new(&toolbar.import_mid_path)
+                                                .file_stem()
+                                                .and_then(|s| s.to_str())
+                                                .filter(|s| !s.is_empty())
+                                                .unwrap_or("MID Setup")
+                                                .to_string();
+                                            ctx.persisted.scenes[usize::from(slot)] =
+                                                Some(SceneSlot {
+                                                    name: scene_name,
+                                                    state: candidate,
+                                                });
+                                            ctx.push_action(HostUiAction::ImportMid);
+                                            ctx.set_status(format!(
+                                                "Imported .mid into Scene {}: {} SysEx, {} CC/PC (stop tick {})",
+                                                slot + 1,
+                                                report.sysex_applied,
+                                                report.channel_events_applied,
+                                                report.stopped_at_tick
+                                            ));
+                                            close_now = true;
+                                        } else {
+                                            if let Some(session) = ctx.session.as_deref_mut() {
+                                                session.history.push_undo_checkpoint_forced(
+                                                    ctx.persisted.device_state.clone(),
+                                                );
+                                            }
+                                            ctx.persisted.device_state = candidate;
+                                            ctx.persisted.active_scene = None;
+                                            ctx.state_replaced = true;
+                                            ctx.unlatch_all();
+                                            ctx.push_action(HostUiAction::ImportMid);
+                                            if toolbar.send_imported_mid_to_hw {
+                                                device.sync_hardware(
+                                                    &ctx.persisted.device_state,
+                                                    out,
+                                                );
+                                            }
+                                            ctx.set_status(format!(
+                                                "Imported .mid setup: {} events ({} SysEx, {} CC/PC, stop tick {})",
+                                                report.events_processed,
+                                                report.sysex_applied,
+                                                report.channel_events_applied,
+                                                report.stopped_at_tick
+                                            ));
+                                            close_now = true;
+                                        }
+                                    }
+                                    Err(e) => {
+                                        ctx.set_status(format!("Import .mid failed: {e}"));
+                                    }
+                                }
+                            }
+                            Err(e) => ctx.set_status(format!("Import .mid failed: {e}")),
+                        }
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close_now = true;
+                    }
+                });
+            }
             FileModalMode::ExportMid => {
                 ui.label("Standard MIDI File (.mid) output path:");
                 ui.text_edit_singleline(&mut toolbar.mid_path);
@@ -2784,7 +3048,13 @@ mod tests {
         fn vendor(&self) -> &'static str {
             "SoundEasel"
         }
-        fn apply_edit(&self, _state: &mut Self::State, _cmd: Self::EditCmd, _out: &mut OutboundQueue) {}
+        fn apply_edit(
+            &self,
+            _state: &mut Self::State,
+            _cmd: Self::EditCmd,
+            _out: &mut OutboundQueue,
+        ) {
+        }
         fn get_param_norm(&self, _state: &Self::State, _id: &Self::ParamId) -> Option<f32> {
             Some(0.0)
         }
@@ -2810,7 +3080,12 @@ mod tests {
         let mut learn = MidiLearnEngine::default();
         let mut status = String::new();
         let mut value = 0u8;
-        let options: &[(u8, &str)] = &[(0, "Small"), (1, "Built-In"), (2, "2-Stack"), (3, "3-Stack")];
+        let options: &[(u8, &str)] = &[
+            (0, "Small"),
+            (1, "Built-In"),
+            (2, "2-Stack"),
+            (3, "3-Stack"),
+        ];
 
         let egui_ctx = egui::Context::default();
         let vp = Vec2::new(400.0, 300.0);
@@ -2966,7 +3241,10 @@ mod tests {
             }]
         );
         let written = fs::read(&tmp_path).expect("setup .mid file must exist");
-        assert!(written.starts_with(b"MThd"), "exported file must be a valid SMF");
+        assert!(
+            written.starts_with(b"MThd"),
+            "exported file must be a valid SMF"
+        );
         let _ = fs::remove_file(&tmp_path);
 
         // Verify toolbar + expanded Scene strip + MIDI Trigger popover + session state render cleanly
@@ -3004,5 +3282,110 @@ mod tests {
             });
         });
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn learnable_widgets_modulator_drawer_and_viz_helpers_render_cleanly() {
+        let device = DummyDevice;
+        let mut persisted = HostPersistedState::for_device(&device, DummyState);
+        persisted.modulators[0].enabled = true;
+        persisted.modulators[1].enabled = true;
+        persisted.modulators[1].mode = midi_host_core::ModLaneConfig::default_step_seq();
+        let mut learn = MidiLearnEngine::default();
+        let mut status = String::new();
+        let mut toolbar = HostToolbarState::for_device_slug("viz_test");
+        toolbar.modulators_expanded = true;
+
+        let egui_ctx = egui::Context::default();
+        let mut queue = OutboundQueue::default();
+
+        for (lane_idx, lane_mode) in [
+            (
+                0usize,
+                midi_host_core::ModMode::Lfo(midi_host_core::LfoWave::Sine),
+            ),
+            (1usize, midi_host_core::ModLaneConfig::default_step_seq()),
+        ] {
+            toolbar.selected_mod_lane = lane_idx;
+            persisted.modulators[lane_idx].mode = lane_mode;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1150.0, 620.0))),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::Panel::top("mod_toolbar").show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    render_host_toolbar(ui, &device, &mut hctx, &mut queue, &mut toolbar, |_| {});
+                });
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    let mut v = 42u8;
+                    hctx.learnable_knob(
+                        ui,
+                        &device,
+                        DummyParam::AmpType,
+                        "Cutoff",
+                        &mut v,
+                        0..=127,
+                        64,
+                        false,
+                        viz::COLOR_PRIMARY_BLUE,
+                        40.0,
+                        "42",
+                        None,
+                    );
+                    hctx.learnable_vslider(
+                        ui,
+                        &device,
+                        DummyParam::AmpType,
+                        "Level",
+                        &mut v,
+                        0..=127,
+                        64,
+                        false,
+                        viz::COLOR_PRIMARY_BLUE,
+                        80.0,
+                        "42",
+                    );
+                    hctx.learnable_drag(ui, &device, DummyParam::AmpType, &mut v, 0..=127, 64, 0.5);
+                    let mut tog = true;
+                    hctx.learnable_toggle_button(
+                        ui,
+                        &device,
+                        DummyParam::AmpType,
+                        &mut tog,
+                        "EQ",
+                        false,
+                    );
+
+                    let mut seg = 0u8;
+                    let _ = viz::segmented_toggle(ui, &mut seg, &[(0, "A"), (1, "B")]);
+                    let (_, painter) =
+                        ui.allocate_painter(Vec2::new(120.0, 32.0), egui::Sense::hover());
+                    let r = Rect::from_min_size(Pos2::ZERO, Vec2::new(60.0, 20.0));
+                    viz::paint_bipolar_bar(
+                        &painter,
+                        r,
+                        0.5,
+                        false,
+                        viz::COLOR_PRIMARY_BLUE,
+                        viz::COLOR_SECONDARY_AMBER,
+                        0.7,
+                        true,
+                    );
+                    viz::paint_diverging_heatmap_cell(
+                        &painter,
+                        r.translate(Vec2::new(62.0, 0.0)),
+                        -0.4,
+                        viz::COLOR_PRIMARY_BLUE,
+                        viz::COLOR_SECONDARY_AMBER,
+                        "-25",
+                        true,
+                        egui::Stroke::new(1.0, Color32::GRAY),
+                    );
+                });
+            });
+            out.textures_delta.clear();
+        }
     }
 }

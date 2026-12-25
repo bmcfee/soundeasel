@@ -6,8 +6,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    MidiMappingTable, OutboundQueue, SceneSlot, SceneTriggerConfig, SynthDevice,
-    DEFAULT_SYSEX_COOLDOWN_MS, NUM_SCENE_SLOTS,
+    MidiMappingTable, ModLaneConfig, OutboundQueue, SceneSlot, SceneTriggerConfig, SynthDevice,
+    DEFAULT_SYSEX_COOLDOWN_MS, NUM_MOD_LANES, NUM_SCENE_SLOTS,
 };
 
 fn default_sysex_cooldown_ms() -> u32 {
@@ -20,6 +20,10 @@ fn default_true() -> bool {
 
 fn default_scenes<S>() -> Vec<Option<SceneSlot<S>>> {
     (0..NUM_SCENE_SLOTS).map(|_| None).collect()
+}
+
+fn default_modulators() -> [ModLaneConfig; NUM_MOD_LANES] {
+    std::array::from_fn(ModLaneConfig::default_for_lane)
 }
 
 /// Top-level persisted host state combining device state, pacing configuration,
@@ -49,6 +53,9 @@ pub struct HostPersistedState<D: SynthDevice> {
     /// Preferred USB-MIDI input port name for direct hardware monitoring.
     #[serde(default)]
     pub hardware_monitor_port_name: Option<String>,
+    /// 4 reusable tempo-synced software LFO / Step-Sequencer CC modulator lanes.
+    #[serde(default = "default_modulators")]
+    pub modulators: [ModLaneConfig; NUM_MOD_LANES],
 }
 
 impl<D: SynthDevice> Clone for HostPersistedState<D> {
@@ -63,6 +70,7 @@ impl<D: SynthDevice> Clone for HostPersistedState<D> {
             scene_trigger: self.scene_trigger,
             hardware_sync_enabled: self.hardware_sync_enabled,
             hardware_monitor_port_name: self.hardware_monitor_port_name.clone(),
+            modulators: self.modulators,
         }
     }
 }
@@ -81,7 +89,11 @@ where
             .field("active_scene", &self.active_scene)
             .field("scene_trigger", &self.scene_trigger)
             .field("hardware_sync_enabled", &self.hardware_sync_enabled)
-            .field("hardware_monitor_port_name", &self.hardware_monitor_port_name)
+            .field(
+                "hardware_monitor_port_name",
+                &self.hardware_monitor_port_name,
+            )
+            .field("modulators", &self.modulators)
             .finish()
     }
 }
@@ -100,6 +112,7 @@ where
             && self.scene_trigger == other.scene_trigger
             && self.hardware_sync_enabled == other.hardware_sync_enabled
             && self.hardware_monitor_port_name == other.hardware_monitor_port_name
+            && self.modulators == other.modulators
     }
 }
 
@@ -116,6 +129,7 @@ impl<D: SynthDevice> HostPersistedState<D> {
             scene_trigger: SceneTriggerConfig::default(),
             hardware_sync_enabled: false,
             hardware_monitor_port_name: None,
+            modulators: default_modulators(),
         }
     }
 
@@ -131,11 +145,14 @@ impl<D: SynthDevice> HostPersistedState<D> {
         self.scenes.resize(NUM_SCENE_SLOTS, None);
         self.scene_trigger.sanitize();
         if let Some(idx) = self.active_scene {
-            let valid = usize::from(idx) < NUM_SCENE_SLOTS
-                && self.scenes[usize::from(idx)].is_some();
+            let valid =
+                usize::from(idx) < NUM_SCENE_SLOTS && self.scenes[usize::from(idx)].is_some();
             if !valid {
                 self.active_scene = None;
             }
+        }
+        for lane in &mut self.modulators {
+            lane.sanitize();
         }
     }
 
@@ -220,9 +237,12 @@ impl<D: SynthDevice> HostPersistedState<D> {
         out: &mut OutboundQueue,
     ) -> Option<D::State> {
         let idx = usize::from(slot);
-        let next_state = self.scenes.get(idx)?.as_ref()?.state.clone();
+        let slot_entry = self.scenes.get(idx)?.as_ref()?;
+        let next_state = slot_entry.state.clone();
+        let scene_name = slot_entry.name.clone();
         let prev_state = std::mem::replace(&mut self.device_state, next_state);
         device.diff_states(&prev_state, &self.device_state, out);
+        device.on_scene_recalled(&prev_state, &mut self.device_state, &scene_name, out);
         self.active_scene = Some(slot);
         Some(prev_state)
     }
@@ -284,10 +304,8 @@ mod tests {
 
     #[test]
     fn persisted_state_serde_roundtrip() {
-        let mut state = HostPersistedState::<DummyDevice>::for_device(
-            &DummyDevice,
-            DummyState { level: 96 },
-        );
+        let mut state =
+            HostPersistedState::<DummyDevice>::for_device(&DummyDevice, DummyState { level: 96 });
         state
             .midi_learn
             .bind(MidiBindingKey::channel_cc(0, 74), DummyParam::Level);

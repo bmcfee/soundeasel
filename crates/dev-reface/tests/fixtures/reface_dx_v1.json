@@ -1,0 +1,118 @@
+{
+  "device_state": {
+    "device_id": 1,
+    "midi_channel": 3,
+    "omni_hw_rx": true,
+    "active_op": 2,
+    "preset_slot": 4,
+    "common_bytes": [
+      71, 108, 97, 115, 115, 32, 69, 80, 32, 49,
+      0, 0,
+      64, 0, 12, 66, 4, 2, 48, 16, 28,
+      110, 96, 84, 72,
+      64, 68, 64, 64,
+      1, 45, 72,
+      3, 38, 64,
+      0, 0, 0
+    ],
+    "op_bytes": [
+      [1, 127, 92, 68, 54, 127, 112, 86, 0, 2, 10, 14, 1, 2, 12, 1, 1, 42, 127, 0, 0, 0, 1, 0, 64, 0, 0, 0],
+      [1, 124, 80, 56, 48, 127, 104, 72, 0, 1, 8, 12, 0, 1, 18, 1, 1, 56, 98, 22, 1, 0, 2, 12, 67, 0, 0, 0],
+      [1, 127, 98, 60, 64, 127, 118, 84, 0, 0, 0, 0, 0, 0, 8, 1, 1, 30, 114, 0, 0, 0, 1, 0, 61, 0, 0, 0],
+      [1, 120, 64, 40, 44, 127, 92, 48, 0, 3, 18, 24, 2, 3, 32, 1, 1, 74, 86, 45, 0, 1, 5, 25, 69, 0, 0, 0]
+    ]
+  },
+  "sysex_cooldown_ms": 20,
+  "midi_learn": {
+    "bindings": [
+      { "key": { "channel": 3, "cc": 85 }, "param": { "OpLevel": 0 } },
+      { "key": { "channel": 3, "cc": 86 }, "param": { "OpFeedbackLevel": 0 } }
+    ],
+    "context_bank_enabled": true,
+    "context_bank_ccs": [21, 22, 23, 24, 25, 26, 27, 28],
+    "context_bank_channel": 3
+  },
+  "auto_sync_on_load": true,
+  "scenes": [
+    {
+      "name": "Glass EP Bright",
+      "state": {
+        "device_id": 1,
+        "midi_channel": 3,
+        "omni_hw_rx": true,
+        "active_op": 2,
+        "preset_slot": 4,
+        "common_bytes": [
+          71, 108, 97, 115, 115, 32, 69, 80, 32, 49,
+          0, 0,
+          64, 0, 12, 66, 4, 2, 48, 16, 28,
+          110, 96, 84, 72,
+          64, 68, 64, 64,
+          1, 45, 72,
+          3, 38, 64,
+          0, 0, 0
+        ],
+        "op_bytes": [
+          [1, 127, 92, 68, 54, 127, 112, 86, 0, 2, 10, 14, 1, 2, 12, 1, 1, 42, 127, 0, 0, 0, 1, 0, 64, 0, 0, 0],
+          [1, 124, 80, 56, 48, 127, 104, 72, 0, 1, 8, 12, 0, 1, 18, 1, 1, 56, 98, 22, 1, 0, 2, 12, 67, 0, 0, 0],
+          [1, 127, 98, 60, 64, 127, 118, 84, 0, 0, 0, 0, 0, 0, 8, 1, 1, 30, 114, 0, 0, 0, 1, 0, 61, 0, 0, 0],
+          [1, 120, 64, 40, 44, 127, 92, 48, 0, 3, 18, 24, 2, 3, 32, 1, 1, 74, 86, 45, 0, 1, 5, 25, 69, 0, 0, 0]
+        ]
+      }
+    },
+    null, null, null, null, null, null, null,
+    null, null, null, null, null, null, null, null
+  ],
+  "active_scene": 0,
+  "hardware_sync_enabled": true,
+  "modulators": [
+    {
+      "enabled": true,
+      "channel": 3,
+      "cc": 85,
+      "mode": { "Lfo": "Sine" },
+      "sync_rate": { "Synced": "Whole" },
+      "depth": 0.45,
+      "offset": 0.65,
+      "phase_offset": 0.0,
+      "retrigger_on_note": true,
+      "max_tx_hz": 35.0
+    },
+    {
+      "enabled": false,
+      "channel": 3,
+      "cc": 102,
+      "mode": { "Lfo": "Triangle" },
+      "sync_rate": { "FreeHz": 1.2 },
+      "depth": 0.5,
+      "offset": 0.5,
+      "phase_offset": 0.0,
+      "retrigger_on_note": false,
+      "max_tx_hz": 35.0
+    },
+    {
+      "enabled": false,
+      "channel": 3,
+      "cc": 108,
+      "mode": { "Lfo": "SawUp" },
+      "sync_rate": { "Synced": "Quarter" },
+      "depth": 0.5,
+      "offset": 0.5,
+      "phase_offset": 0.0,
+      "retrigger_on_note": false,
+      "max_tx_hz": 35.0
+    },
+    {
+      "enabled": false,
+      "channel": 3,
+      "cc": 114,
+      "mode": { "Lfo": "Square" },
+      "sync_rate": { "Synced": "Eighth" },
+      "depth": 0.5,
+      "offset": 0.5,
+      "phase_offset": 0.0,
+      "retrigger_on_note": false,
+      "max_tx_hz": 35.0
+    }
+  ]
+}

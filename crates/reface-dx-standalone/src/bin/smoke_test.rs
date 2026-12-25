@@ -16,8 +16,7 @@ use std::time::{Duration, Instant};
 
 use dev_reface::{dx_catalog, RefaceDx, RefaceDxCmd, RefaceDxParamId, RefaceDxState};
 use midi_host_core::{
-    export_device_sync_syx, split_syx_frames, OutboundPacket, OutboundQueue,
-    SynthDevice,
+    export_device_sync_syx, split_syx_frames, OutboundPacket, OutboundQueue, SynthDevice,
 };
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 
@@ -48,7 +47,9 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
             "--list" | "-l" => args.list_only = true,
             "--dry-run" => args.dry_run = true,
             "--port" | "-p" => {
-                let val = it.next().ok_or("--port requires an index or name substring")?;
+                let val = it
+                    .next()
+                    .ok_or("--port requires an index or name substring")?;
                 args.out_selector = Some(val.clone());
                 args.in_selector = Some(val);
             }
@@ -59,13 +60,23 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
                 args.in_selector = Some(it.next().ok_or("--in requires a port selector")?);
             }
             "--device-id" => {
-                args.device_id = it.next().ok_or("--device-id requires 0..15")?.parse::<u8>()? & 0x0F;
+                args.device_id = it
+                    .next()
+                    .ok_or("--device-id requires 0..15")?
+                    .parse::<u8>()?
+                    & 0x0F;
             }
             "--cooldown-ms" => {
-                args.cooldown_ms = it.next().ok_or("--cooldown-ms requires an integer")?.parse()?;
+                args.cooldown_ms = it
+                    .next()
+                    .ok_or("--cooldown-ms requires an integer")?
+                    .parse()?;
             }
             "--timeout-ms" => {
-                args.timeout_ms = it.next().ok_or("--timeout-ms requires an integer")?.parse()?;
+                args.timeout_ms = it
+                    .next()
+                    .ok_or("--timeout-ms requires an integer")?
+                    .parse()?;
             }
             "--help" | "-h" => {
                 println!(
@@ -96,7 +107,12 @@ fn format_hex(bytes: &[u8]) -> String {
         .join(" ")
 }
 
-fn pick_port<T, F>(ports: &[T], name_fn: F, selector: &Option<String>, default_needle: &str) -> Result<usize, Box<dyn Error>>
+fn pick_port<T, F>(
+    ports: &[T],
+    name_fn: F,
+    selector: &Option<String>,
+    default_needle: &str,
+) -> Result<usize, Box<dyn Error>>
 where
     F: Fn(&T) -> Option<String>,
 {
@@ -248,8 +264,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     if args.dry_run {
         println!("\nRunning in --dry-run mode (no hardware MIDI opened).");
     } else {
-        let out_idx = pick_port(&out_ports, |p| midi_out.port_name(p).ok(), &args.out_selector, "reface DX")?;
-        let in_idx = pick_port(&in_ports, |p| midi_in.port_name(p).ok(), &args.in_selector, "reface DX")?;
+        let out_idx = pick_port(
+            &out_ports,
+            |p| midi_out.port_name(p).ok(),
+            &args.out_selector,
+            "reface DX",
+        )?;
+        let in_idx = pick_port(
+            &in_ports,
+            |p| midi_in.port_name(p).ok(),
+            &args.in_selector,
+            "reface DX",
+        )?;
         println!(
             "\nOpening Out [{out_idx}] {} | In [{in_idx}] {}",
             midi_out.port_name(&out_ports[out_idx])?,
@@ -280,7 +306,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // 1. Send Dump Request (0E 0F 00)
     println!("\n--- Step 1: Request Live Voice (Dump Request 0E 0F 00) ---");
-    let req_state = shared_state.lock().unwrap().0.clone();
+    let req_state = shared_state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .0
+        .clone();
     dev.request_hardware_state(&req_state, &mut queue);
     drain_paced(&mut queue, out_conn.as_mut(), start, args.dry_run)?;
 
@@ -294,16 +324,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         simulated.set_param(RefaceDxParamId::Algorithm, 7); // ALGO 8
         simulated.set_param(RefaceDxParamId::OpLevel(1), 90);
         let raw_syx = export_device_sync_syx(&dev, &simulated, false);
-        let mut guard = shared_state.lock().unwrap();
+        let mut guard = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         for frame in split_syx_frames(&raw_syx) {
-            if dev.ingest_hardware_midi(&mut guard.0, 0, frame).is_state_changed() {
+            if dev
+                .ingest_hardware_midi(&mut guard.0, 0, frame)
+                .is_state_changed()
+            {
                 guard.1 = true;
             }
         }
     } else {
         let deadline = Instant::now() + Duration::from_millis(args.timeout_ms);
         while Instant::now() < deadline {
-            if shared_state.lock().unwrap().1 {
+            if shared_state.lock().unwrap_or_else(|e| e.into_inner()).1 {
                 break;
             }
             thread::sleep(Duration::from_millis(10));
@@ -311,7 +344,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let (captured, received) = {
-        let guard = shared_state.lock().unwrap();
+        let guard = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         (guard.0.clone(), guard.1)
     };
     if !received {

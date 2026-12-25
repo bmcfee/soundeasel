@@ -6,7 +6,7 @@ use std::hash::Hash;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{OutboundQueue, DEFAULT_SYSEX_COOLDOWN_MS};
+use crate::{ModQuickBind, OutboundQueue, DEFAULT_SYSEX_COOLDOWN_MS};
 
 /// Granular scope for on-demand hardware synchronization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -59,6 +59,21 @@ impl<P> IngestOutcome<P> {
     }
 }
 
+/// Static capabilities and MIDI port layout descriptor for a [`SynthDevice`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceDescriptor {
+    /// Human-readable labels for each logical MIDI output port (`port = 0, 1, ...`).
+    pub midi_output_ports: &'static [&'static str],
+}
+
+impl Default for DeviceDescriptor {
+    fn default() -> Self {
+        Self {
+            midi_output_ports: &["MIDI Out"],
+        }
+    }
+}
+
 /// Hardware synthesizer driver contract decoupled from GUI and MIDI I/O.
 pub trait SynthDevice: Send + Sync + 'static {
     /// Complete serializable snapshot of the hardware synthesizer state.
@@ -78,6 +93,16 @@ pub trait SynthDevice: Send + Sync + 'static {
 
     /// Vendor string reported to plugin hosts and UI metadata.
     fn vendor(&self) -> &'static str;
+
+    /// Returns static device capabilities and logical MIDI output port labels.
+    fn descriptor(&self) -> DeviceDescriptor {
+        DeviceDescriptor::default()
+    }
+
+    /// Returns `true` when secondary MIDI output port (`port == 1`) should be exposed in host UI.
+    fn secondary_output_port_active(&self, _state: &Self::State) -> bool {
+        false
+    }
 
     /// Default SysEx pacing cooldown in milliseconds for this device.
     fn default_sysex_cooldown_ms(&self) -> u32 {
@@ -103,7 +128,12 @@ pub trait SynthDevice: Send + Sync + 'static {
     /// Enqueues any hardware setup messages needed when Live Hardware Sync Mode
     /// is enabled/disabled (e.g. Yamaha Reface System Parameter `00 00 0E = 01`
     /// to turn MIDI Control ON so physical controls transmit CCs).
-    fn set_hardware_sync_mode(&self, _state: &Self::State, _enabled: bool, _out: &mut OutboundQueue) {
+    fn set_hardware_sync_mode(
+        &self,
+        _state: &Self::State,
+        _enabled: bool,
+        _out: &mut OutboundQueue,
+    ) {
     }
 
     /// Parses an incoming MIDI/SysEx message received from hardware and updates
@@ -182,6 +212,12 @@ pub trait SynthDevice: Send + Sync + 'static {
         ([false; 16], [false; 16])
     }
 
+    /// Optional device-specific CC quick-bind presets surfaced in the host's
+    /// Software Modulator drawer (e.g., active part CC1/CC2 or EFX control CCs).
+    fn modulator_quick_binds(&self, _state: &Self::State) -> Vec<ModQuickBind> {
+        Vec::new()
+    }
+
     /// Enqueues hardware reset message(s) (e.g. GS Reset) without coalescing.
     fn reset_messages(&self, state: &Self::State, out: &mut OutboundQueue);
 
@@ -223,6 +259,19 @@ pub trait SynthDevice: Send + Sync + 'static {
             self.sync_hardware(state, out);
         }
     }
+
+    /// Hook invoked right after recalling a host Scene slot via `diff_states`.
+    ///
+    /// Devices can override this to perform opt-in scene post-actions (e.g. writing
+    /// the recalled scene name to the SC-88Pro hardware LCD via `40 01 00`).
+    fn on_scene_recalled(
+        &self,
+        _prev: &Self::State,
+        _state: &mut Self::State,
+        _scene_name: &str,
+        _out: &mut OutboundQueue,
+    ) {
+    }
 }
 
 #[cfg(test)]
@@ -239,5 +288,74 @@ mod tests {
         assert!(!is_midi_realtime(&[0xF0, 0x7E, 0xF7]));
         assert!(!is_midi_realtime(&[0xFE, 0x00]));
         assert!(!is_midi_realtime(&[0xB0, 74, 64]));
+    }
+
+    #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+    struct MinimalState(u8);
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+    enum MinimalParam {
+        A,
+    }
+
+    struct MinimalDev;
+
+    impl super::SynthDevice for MinimalDev {
+        type State = MinimalState;
+        type ParamId = MinimalParam;
+        type EditCmd = ();
+
+        fn name(&self) -> &'static str {
+            "Minimal"
+        }
+        fn clap_id(&self) -> &'static str {
+            "com.soundeasel.minimal"
+        }
+        fn vendor(&self) -> &'static str {
+            "SoundEasel"
+        }
+        fn apply_edit(
+            &self,
+            _state: &mut Self::State,
+            _cmd: Self::EditCmd,
+            _out: &mut crate::OutboundQueue,
+        ) {
+        }
+        fn get_param_norm(&self, state: &Self::State, _id: &Self::ParamId) -> Option<f32> {
+            Some(f32::from(state.0) / 127.0)
+        }
+        fn set_param_norm(
+            &self,
+            state: &mut Self::State,
+            _id: &Self::ParamId,
+            norm: f32,
+            _out: &mut crate::OutboundQueue,
+        ) {
+            state.0 = (norm.clamp(0.0, 1.0) * 127.0).round() as u8;
+        }
+        fn context_bank(&self, _state: &Self::State, _tab_id: u8) -> [Option<Self::ParamId>; 8] {
+            [None; 8]
+        }
+        fn reset_messages(&self, _state: &Self::State, _out: &mut crate::OutboundQueue) {}
+        fn sync_diff(&self, _state: &Self::State, _out: &mut crate::OutboundQueue) {}
+    }
+
+    #[test]
+    fn synth_device_default_helpers_and_descriptor_behave_cleanly() {
+        use super::SynthDevice;
+        let dev = MinimalDev;
+        let mut st = MinimalState::default();
+        assert_eq!(dev.descriptor().midi_output_ports, &["MIDI Out"]);
+        assert!(!dev.secondary_output_port_active(&st));
+        assert_eq!(dev.default_param_norm(&MinimalParam::A), Some(0.0));
+        assert!(!dev.is_param_dirty(&st, &MinimalParam::A));
+        st.0 = 64;
+        assert!(dev.is_param_dirty(&st, &MinimalParam::A));
+        assert_eq!(dev.stem_gate_masks(&st), ([false; 16], [false; 16]));
+        assert!(dev.modulator_quick_binds(&st).is_empty());
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut st, 0, &[0xB0, 1, 2]),
+            super::IngestOutcome::Ignored
+        );
     }
 }

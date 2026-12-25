@@ -144,7 +144,11 @@ pub fn format_patch_display_name(stem: &str) -> String {
         {
             let clean_rest = rest.replace('_', " ");
             let trimmed_num = num.trim_start_matches('0');
-            let id_str = if trimmed_num.is_empty() { "0" } else { trimmed_num };
+            let id_str = if trimmed_num.is_empty() {
+                "0"
+            } else {
+                trimmed_num
+            };
             return format!("{clean_rest} (#{id_str})");
         }
     }
@@ -187,10 +191,7 @@ fn scan_dir_rec(root: &Path, dir: &Path, depth: usize, out: &mut Vec<LibraryEntr
                 .map(|s| s.to_ascii_lowercase());
             if matches!(ext.as_deref(), Some("syx" | "json")) {
                 let is_syx = ext.as_deref() == Some("syx");
-                let stem = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("patch");
+                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("patch");
                 let display_name = format_patch_display_name(stem);
                 let rel_parent = path
                     .parent()
@@ -418,7 +419,12 @@ fn run_native_folder_dialog(title: &str, start: &Path) -> Option<PathBuf> {
         }
         if command_exists("kdialog") {
             let out = Command::new("kdialog")
-                .args(["--getexistingdirectory", &start.to_string_lossy(), "--title", title])
+                .args([
+                    "--getexistingdirectory",
+                    &start.to_string_lossy(),
+                    "--title",
+                    title,
+                ])
                 .output()
                 .ok()?;
             if out.status.success() {
@@ -440,7 +446,10 @@ fn run_native_folder_dialog(title: &str, start: &Path) -> Option<PathBuf> {
                 .replace('\\', "\\\\")
                 .replace('"', "\\\"")
         );
-        let out = Command::new("osascript").args(["-e", &script]).output().ok()?;
+        let out = Command::new("osascript")
+            .args(["-e", &script])
+            .output()
+            .ok()?;
         if out.status.success() {
             let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if !s.is_empty() {
@@ -536,7 +545,10 @@ fn run_native_syx_file_dialog(title: &str, start: &Path) -> Option<PathBuf> {
                 .replace('\\', "\\\\")
                 .replace('"', "\\\"")
         );
-        let out = Command::new("osascript").args(["-e", &script]).output().ok()?;
+        let out = Command::new("osascript")
+            .args(["-e", &script])
+            .output()
+            .ok()?;
         if out.status.success() {
             let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if !s.is_empty() {
@@ -750,11 +762,7 @@ impl FolderPickerModal {
                         }
                         if self.subdirs.is_empty() {
                             ui.add_space(6.0);
-                            ui.label(
-                                RichText::new("No subfolders here.")
-                                    .size(11.0)
-                                    .weak(),
-                            );
+                            ui.label(RichText::new("No subfolders here.").size(11.0).weak());
                         }
                         for (name, path) in &self.subdirs {
                             if ui
@@ -859,13 +867,7 @@ pub fn star_toggle_button(ui: &mut egui::Ui, filled: bool, size: f32) -> egui::R
 }
 
 /// Paints a subtle rounded row background for alternating/selected patch list items.
-pub fn paint_list_row_bg(
-    ui: &egui::Ui,
-    rect: Rect,
-    selected: bool,
-    hovered: bool,
-    zebra: bool,
-) {
+pub fn paint_list_row_bg(ui: &egui::Ui, rect: Rect, selected: bool, hovered: bool, zebra: bool) {
     let bg = if selected {
         Color32::from_rgb(38, 72, 114)
     } else if hovered {
@@ -876,8 +878,7 @@ pub fn paint_list_row_bg(
         Color32::TRANSPARENT
     };
     if bg != Color32::TRANSPARENT {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(3), bg);
+        ui.painter().rect_filled(rect, CornerRadius::same(3), bg);
     }
     if selected {
         ui.painter().rect_stroke(

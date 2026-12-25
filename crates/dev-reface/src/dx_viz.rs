@@ -34,7 +34,11 @@ const TOMISAWA_MAX_BETA: f32 = 1.35;
 ///   with `beta` mapped smoothly across `0.0..=1.35`.
 /// - Square (`fb_type_is_square`): half-wave-symmetric odd-harmonic shaping
 ///   `tanh((1 + 7 * depth) * sin(theta)) / tanh(1 + 7 * depth)` normalized to `[-1.0, 1.0]`.
-pub fn sample_feedback_cycle(fb_type_is_square: bool, fb_level: u8, num_samples: usize) -> Vec<f32> {
+pub fn sample_feedback_cycle(
+    fb_type_is_square: bool,
+    fb_level: u8,
+    num_samples: usize,
+) -> Vec<f32> {
     if num_samples == 0 {
         return Vec::new();
     }
@@ -764,7 +768,8 @@ pub fn compute_sidebands(
 
     // Sort strongest first, merge near-identical frequencies with matching provenance, and cap to 96
     raw.sort_by(|a, b| b.amplitude.total_cmp(&a.amplitude));
-    let mut merged: Vec<SidebandComponent> = Vec::with_capacity(raw.len().min(SIDEBAND_MAX_COMPONENTS));
+    let mut merged: Vec<SidebandComponent> =
+        Vec::with_capacity(raw.len().min(SIDEBAND_MAX_COMPONENTS));
     for comp in raw {
         if let Some(existing) = merged.iter_mut().find(|e| {
             e.carrier_op == comp.carrier_op
@@ -842,7 +847,10 @@ mod tests {
         // Square mode maintains zero DC offset (half-wave odd symmetry)
         let sq_max = sample_feedback_cycle(true, 127, 64);
         let mean: f32 = sq_max.iter().sum::<f32>() / (sq_max.len() as f32);
-        assert!(mean.abs() < 1e-5, "square waveform must have ~0 DC offset, got {mean}");
+        assert!(
+            mean.abs() < 1e-5,
+            "square waveform must have ~0 DC offset, got {mean}"
+        );
 
         // Edge case: 0 samples returns empty vec
         assert!(sample_feedback_cycle(false, 64, 0).is_empty());
@@ -1070,7 +1078,13 @@ mod tests {
         st.set_param(RefaceDxParamId::OpFreqFine(0), 0);
         st.set_param(RefaceDxParamId::OpFreqCoarse(1), 2);
         st.set_param(RefaceDxParamId::OpFreqFine(1), 0);
-        let sbs_harm = compute_sidebands(&st, algo1, f0, [1.0, 0.85, 0.0, 0.0], SidebandMode::FirstOrder);
+        let sbs_harm = compute_sidebands(
+            &st,
+            algo1,
+            f0,
+            [1.0, 0.85, 0.0, 0.0],
+            SidebandMode::FirstOrder,
+        );
         assert!(!sbs_harm.is_empty());
         assert_eq!(classify_harmonicity(&sbs_harm), HarmonicityClass::Harmonic);
         for s in &sbs_harm {
@@ -1089,8 +1103,13 @@ mod tests {
         // 2. Non-integer ratio pair (fc = 1.0, fm = 1.41): Inharmonic
         st.set_param(RefaceDxParamId::OpFreqCoarse(1), 1);
         st.set_param(RefaceDxParamId::OpFreqFine(1), 41);
-        let sbs_inharm =
-            compute_sidebands(&st, algo1, f0, [1.0, 0.85, 0.0, 0.0], SidebandMode::Compound);
+        let sbs_inharm = compute_sidebands(
+            &st,
+            algo1,
+            f0,
+            [1.0, 0.85, 0.0, 0.0],
+            SidebandMode::Compound,
+        );
         assert_eq!(
             classify_harmonicity(&sbs_inharm),
             HarmonicityClass::Inharmonic
@@ -1100,8 +1119,13 @@ mod tests {
         st.set_param(RefaceDxParamId::OpFreqCoarse(1), 2);
         st.set_param(RefaceDxParamId::OpFreqFine(1), 0);
         st.set_param(RefaceDxParamId::OpDetune(1), 98); // +34 steps ≈ +11.9 cents
-        let sbs_detuned =
-            compute_sidebands(&st, algo1, f0, [1.0, 0.85, 0.0, 0.0], SidebandMode::FirstOrder);
+        let sbs_detuned = compute_sidebands(
+            &st,
+            algo1,
+            f0,
+            [1.0, 0.85, 0.0, 0.0],
+            SidebandMode::FirstOrder,
+        );
         assert_eq!(
             classify_harmonicity(&sbs_detuned),
             HarmonicityClass::DetunedChorus
@@ -1113,8 +1137,13 @@ mod tests {
         st.set_param(RefaceDxParamId::OpFreqCoarse(2), 3);
         st.set_param(RefaceDxParamId::OpFreqCoarse(3), 5);
         st.set_param(RefaceDxParamId::OpFreqFine(2), 17);
-        let sbs_comp =
-            compute_sidebands(&st, algo5, f0, [1.0, 0.9, 0.85, 0.8], SidebandMode::Compound);
+        let sbs_comp = compute_sidebands(
+            &st,
+            algo5,
+            f0,
+            [1.0, 0.9, 0.85, 0.8],
+            SidebandMode::Compound,
+        );
         assert!(!sbs_comp.is_empty());
         assert!(sbs_comp.len() <= 96);
     }
