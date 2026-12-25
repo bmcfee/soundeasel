@@ -1,9 +1,11 @@
 use dev_sc88pro::{
-    ModDest, ModSource, PartModMatrix, Sc88Pro, Sc88ProParamId, ToneMap,
+    DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, Sc88Pro, Sc88ProParamId,
+    ToneMap,
 };
-use midi_host_core::{HostPersistedState, MidiBindingKey, SynthDevice};
+use midi_host_core::{HostPersistedState, MidiBindingKey, OutboundQueue, SynthDevice};
 
 const STATE_V1_JSON: &str = include_str!("fixtures/state_v1.json");
+const STATE_S2_JSON: &str = include_str!("fixtures/state_s2.json");
 
 #[test]
 fn loads_v1_fixture_preserving_all_fields_and_defaulting_new_ones() {
@@ -126,5 +128,103 @@ fn loads_v1_fixture_preserving_all_fields_and_defaulting_new_ones() {
             .mod_matrix
             .get(ModSource::Bend, ModDest::Pitch),
         0x4C
+    );
+
+    // v1 defaults drum_maps to empty and migrates Part 10 legacy rhythm_map=1 -> RhythmMode::DrumMap1
+    assert!(persisted.device_state.drum_maps[0].is_empty());
+    assert!(persisted.device_state.drum_maps[1].is_empty());
+    assert_eq!(persisted.device_state.parts[9].rhythm_mode, RhythmMode::DrumMap1);
+    assert_eq!(persisted.device_state.parts[0].rhythm_mode, RhythmMode::Normal);
+}
+
+#[test]
+fn loads_s2_fixture_preserving_mod_matrix_and_sparse_drum_maps() {
+    let mut persisted: HostPersistedState<Sc88Pro> =
+        serde_json::from_str(STATE_S2_JSON).expect("state_s2.json must deserialize cleanly");
+    let dev = Sc88Pro::new();
+    persisted.sanitize_for_device(&dev);
+
+    let s = &persisted.device_state;
+    assert_eq!(s.selected_part, 9);
+    assert_eq!(s.selected_drum_map, 1);
+    assert_eq!(s.selected_drum_note, 38);
+
+    // Part 1: mod matrix, CC1/CC2, random_pan, eq_enabled = false
+    assert_eq!(s.parts[0].mod_matrix.cc1_num, 74);
+    assert_eq!(s.parts[0].mod_matrix.cc2_num, 71);
+    assert_eq!(
+        s.parts[0].mod_matrix.get(ModSource::Cc1, ModDest::TvfCutoff),
+        92
+    );
+    assert!(s.parts[0].random_pan);
+    assert!(!s.parts[0].eq_enabled);
+
+    // Multi-kit rhythm: Part 10 = DrumMap1, Part 11 = DrumMap2 (TR-808)
+    assert_eq!(s.parts[9].effective_rhythm_mode(), RhythmMode::DrumMap1);
+    assert_eq!(s.parts[10].effective_rhythm_mode(), RhythmMode::DrumMap2);
+    assert_eq!(s.parts[10].program, 25);
+
+    // Sparse drum overrides preserved
+    assert_eq!(s.drum_maps[0].len(), 2);
+    assert_eq!(
+        s.drum_maps[0].get(&36).and_then(|d| d.get(DrumNoteField::PitchCoarse)),
+        Some(42)
+    );
+    assert_eq!(
+        s.drum_maps[0].get(&36).and_then(|d| d.get(DrumNoteField::Level)),
+        Some(118)
+    );
+    assert_eq!(
+        s.drum_maps[0].get(&42).and_then(|d| d.get(DrumNoteField::Pan)),
+        Some(0)
+    );
+    assert_eq!(s.drum_maps[1].len(), 2);
+    assert_eq!(
+        s.drum_maps[1].get(&38).and_then(|d| d.get(DrumNoteField::DelaySend)),
+        Some(48)
+    );
+    assert_eq!(
+        s.drum_maps[1].get(&38).and_then(|d| d.get(DrumNoteField::RxNoteOff)),
+        Some(1)
+    );
+    assert_eq!(
+        s.drum_maps[1].get(&39).and_then(|d| d.get(DrumNoteField::AssignGroup)),
+        Some(5)
+    );
+
+    // MIDI learn binding on DrumNote preserved
+    assert_eq!(
+        persisted.midi_learn.find_by_param(&Sc88ProParamId::DrumNote {
+            map: 1,
+            note: 38,
+            field: DrumNoteField::PitchCoarse,
+        }),
+        Some(MidiBindingKey::channel_cc(9, 21))
+    );
+
+    // Full hardware sync emits only the 6 sparse 0x41 overrides
+    let mut q = OutboundQueue::default();
+    dev.sync_hardware(s, &mut q);
+    let mut drum_addrs = Vec::new();
+    while !q.is_empty() {
+        q.drain_ready(|p| {
+            if p.is_sysex && p.as_slice()[5] == 0x41 {
+                drum_addrs.push([p.as_slice()[5], p.as_slice()[6], p.as_slice()[7]]);
+            }
+        });
+        if !q.is_empty() {
+            q.advance_ms(30);
+        }
+    }
+    assert_eq!(
+        drum_addrs,
+        vec![
+            [0x41, 0x01, 36],
+            [0x41, 0x02, 36],
+            [0x41, 0x04, 42],
+            [0x41, 0x17, 38],
+            [0x41, 0x19, 38],
+            [0x41, 0x13, 39],
+        ]
     );
 }

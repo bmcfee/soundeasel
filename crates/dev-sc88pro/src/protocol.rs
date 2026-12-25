@@ -169,6 +169,19 @@ pub const fn part_ext_addr_mid(part: u8) -> u8 {
     0x40 | part_to_gs_block(part)
 }
 
+/// Returns the GS Drum Setup Parameter address (`41 mX rr`) for:
+/// - `map`: `0` = Drum Map 1 (`41 0X rr`), `1` = Drum Map 2 (`41 1X rr`)
+/// - `field_nibble`: `1..=9` (`Pitch..=DelaySend`)
+/// - `note`: `0..=127`
+#[inline]
+pub const fn drum_setup_addr(map: u8, field_nibble: u8, note: u8) -> [u8; 3] {
+    [
+        0x41,
+        ((map & 0x01) << 4) | (field_nibble & 0x0F),
+        note & 0x7F,
+    ]
+}
+
 /// Encodes a Roland GS DT1 SysEx message:
 /// `F0 41 <dev> 42 12 <aa> <bb> <cc> <data...> <checksum> F7`
 ///

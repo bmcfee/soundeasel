@@ -920,7 +920,7 @@ pub(crate) fn render_mix_stage(
             Stroke::new(1.0, Color32::from_gray(195))
         };
 
-        if p.rhythm_map != 0 {
+        if p.effective_rhythm_mode().is_drum() {
             let pts = vec![
                 Pos2::new(center.x, center.y - radius),
                 Pos2::new(center.x + radius, center.y),

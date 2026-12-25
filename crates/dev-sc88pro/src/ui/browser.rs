@@ -17,7 +17,7 @@ use crate::data::{catalog, ToneEntry, ToneMap};
 use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId};
 use crate::tags::{ToneKey, ToneTagStore};
 use crate::ui::{
-    fuzzy_score, map_accent_color, map_short_label, render_part_strip, Sc88ProUi,
+    fuzzy_score, map_accent_color, map_short_label, midi_note_name, render_part_strip, Sc88ProUi,
 };
 
 /// Canonical GM/GS family display order and program range metadata.
@@ -50,7 +50,8 @@ impl Sc88ProUi {
         let state = ctx.device_state().clone();
         let part_idx = state.selected_part.min(15);
         let part = &state.parts[usize::from(part_idx)];
-        let is_rhythm = part.rhythm_map != 0;
+        let rmode_u8 = part.effective_rhythm_mode().as_u8();
+        let is_rhythm = rmode_u8 != 0;
 
         let compact_viewport = ui.available_width() < 760.0 || ui.available_height() < 340.0;
 
@@ -66,7 +67,7 @@ impl Sc88ProUi {
                 .min_scrolled_height(0.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    self.render_browser_controls(ui, &state, part_idx, part.rhythm_map, ctx);
+                    self.render_browser_controls(ui, &state, part_idx, rmode_u8, ctx);
                     ui.separator();
                     if is_rhythm {
                         self.render_drum_browser_stacked(
@@ -99,7 +100,7 @@ impl Sc88ProUi {
             return;
         }
 
-        self.render_browser_controls(ui, &state, part_idx, part.rhythm_map, ctx);
+        self.render_browser_controls(ui, &state, part_idx, rmode_u8, ctx);
         ui.separator();
 
         if is_rhythm {
@@ -1445,12 +1446,4 @@ fn assign_tone(ctx: &mut HostUiContext<'_, Sc88Pro>, part_idx: u8, t: &ToneEntry
         t.program + 1,
         t.bank_msb
     ));
-}
-
-fn midi_note_name(note: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    let octave = (i32::from(note) / 12) - 1;
-    format!("{}{octave}", NAMES[usize::from(note % 12)])
 }

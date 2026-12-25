@@ -4,6 +4,7 @@
 //! for both standalone (`eframe`) and CLAP (`nice-plug-egui`) targets.
 
 mod browser;
+mod drum_editor;
 mod efx;
 mod viz_ui;
 
@@ -16,7 +17,7 @@ use midi_host_ui::{default_patches_dir, HostUiContext, SynthUi};
 use crate::data::{catalog, ToneMap};
 use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId, Sc88ProPullScope};
 use crate::sc88pro_viz::global_delay_ratio_multiplier;
-use crate::state::{ModDest, ModSource, PartModMatrix, Sc88ProState};
+use crate::state::{ModDest, ModSource, PartModMatrix, RhythmMode, Sc88ProState};
 use crate::tags::ToneTagStore;
 
 pub use crate::sc88pro_viz::{global_delay_center_ms, nearest_global_delay_center_byte};
@@ -31,6 +32,7 @@ pub(crate) enum Sc88ProTab {
     Efx = 3,
     GlobalRevCho = 4,
     GlobalDelayEq = 5,
+    DrumEditor = 6,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -58,6 +60,10 @@ pub struct Sc88ProUi {
     pub(crate) selected_family: String,
     pub(crate) selected_program: u8,
     pub(crate) cm64_bank_filter: Option<u8>,
+    // Drum Editor filters
+    pub(crate) drum_search: String,
+    pub(crate) drum_show_all_128: bool,
+    pub(crate) drum_modified_only: bool,
     // EFX live search filter (family always derives from active state.efx so UI never desyncs)
     pub(crate) efx_search: String,
     // Per-algorithm draggable pedalboard panel positions & measured sizes
@@ -95,6 +101,9 @@ impl Sc88ProUi {
             selected_family: "Piano".to_string(),
             selected_program: 0,
             cm64_bank_filter: None,
+            drum_search: String::new(),
+            drum_show_all_128: false,
+            drum_modified_only: false,
             efx_search: String::new(),
             efx_board: efx::EfxPanelBoard::default(),
             show_signal_flow: true,
@@ -143,6 +152,7 @@ impl SynthUi<Sc88Pro> for Sc88ProUi {
             Sc88ProTab::Efx => self.render_efx_tab(ui, device, ctx),
             Sc88ProTab::GlobalRevCho => self.render_global_rev_cho_tab(ui, device, ctx),
             Sc88ProTab::GlobalDelayEq => self.render_global_delay_eq_tab(ui, device, ctx),
+            Sc88ProTab::DrumEditor => self.render_drum_editor_tab(ui, device, ctx),
         }
     }
 }
@@ -151,7 +161,7 @@ impl Sc88ProUi {
     /// Focuses the 3-pane browser on the active part's current instrument family & program.
     pub(crate) fn focus_browser_on_part(&mut self, state: &Sc88ProState, part_idx: u8) {
         let p = &state.parts[usize::from(part_idx.min(15))];
-        if p.rhythm_map == 0 {
+        if !p.effective_rhythm_mode().is_drum() {
             if let Some(tone) = catalog().find_tone(p.map, p.bank_msb, p.program) {
                 self.selected_family = tone.instrument_category.clone();
                 self.selected_program = tone.program;
@@ -173,6 +183,7 @@ impl Sc88ProUi {
                 (Sc88ProTab::Mixer, "Mixer"),
                 (Sc88ProTab::Browser, "Browser"),
                 (Sc88ProTab::PartSynth, "Part Synth"),
+                (Sc88ProTab::DrumEditor, "Drum Editor"),
                 (Sc88ProTab::Efx, "EFX"),
                 (Sc88ProTab::GlobalRevCho, "Rev & Cho"),
                 (Sc88ProTab::GlobalDelayEq, "Delay & EQ"),
@@ -187,6 +198,16 @@ impl Sc88ProUi {
                     self.active_tab = tab;
                     if tab == Sc88ProTab::Browser {
                         self.focus_browser_on_part(&state, active_part);
+                    } else if tab == Sc88ProTab::DrumEditor {
+                        if let Some(m) = state.parts[usize::from(active_part)]
+                            .effective_rhythm_mode()
+                            .drum_map_index()
+                        {
+                            ctx.push_cmd(Sc88ProCmd::SelectDrumNote {
+                                map: m,
+                                note: state.selected_drum_note & 0x7F,
+                            });
+                        }
                     }
                     ctx.unlatch_context_bank();
                 }
@@ -439,8 +460,8 @@ impl Sc88ProUi {
                     .spacing([8.0, 4.0])
                     .show(ui, |ui| {
                         for h in [
-                            "Part", "Ch", "Tone / Drum Set", "Level", "Pan", "Rnd", "Rev", "Cho",
-                            "Dly", "EQ", "EFX", "M", "S",
+                            "Part", "Ch", "Mode", "Tone / Drum Set", "Level", "Pan", "Rnd", "Rev",
+                            "Cho", "Dly", "EQ", "EFX", "M", "S",
                         ] {
                             ui.label(RichText::new(h).strong().size(11.5).color(Color32::from_gray(205)));
                         }
@@ -450,8 +471,9 @@ impl Sc88ProUi {
                             let p = &state.parts[usize::from(part_idx)];
                             let is_selected = state.selected_part == part_idx;
                             let is_silenced = p.muted || (any_solo && !p.soloed);
+                            let rmode = p.effective_rhythm_mode();
 
-                            let part_lbl = if p.rhythm_map != 0 {
+                            let part_lbl = if rmode.is_drum() {
                                 format!("P{:02}*", part_idx + 1)
                             } else {
                                 format!("P{:02}", part_idx + 1)
@@ -508,6 +530,23 @@ impl Sc88ProUi {
                                         }
                                     }
                                 });
+
+                            let mut rm_val = rmode.as_u8();
+                            if ctx.learnable_combo(
+                                ui,
+                                device,
+                                ("mixer_rhythm_mode", part_idx),
+                                Sc88ProParamId::PartRhythmMap(part_idx),
+                                &mut rm_val,
+                                &[(0, "Normal"), (1, "Drum 1"), (2, "Drum 2")],
+                                if part_idx == 9 { 1 } else { 0 },
+                                68.0,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetPartRhythmMode {
+                                    part: part_idx,
+                                    mode: RhythmMode::from_u8(rm_val),
+                                });
+                            }
 
                             // Click tone button to select part and open the Family Browser directly
                             let voice_label = current_part_voice_label(&state, part_idx);
@@ -747,6 +786,18 @@ impl Sc88ProUi {
                         ctx.push_cmd(Sc88ProCmd::SelectPart { part: new_p });
                         ctx.unlatch_context_bank();
                     });
+                    ui.separator();
+                    let cur_rm = p.effective_rhythm_mode();
+                    for mode in RhythmMode::ALL {
+                        if ui.selectable_label(cur_rm == mode, mode.label()).clicked()
+                            && cur_rm != mode
+                        {
+                            ctx.push_cmd(Sc88ProCmd::SetPartRhythmMode {
+                                part: part_idx,
+                                mode,
+                            });
+                        }
+                    }
                     ui.separator();
                     if ui
                         .selectable_label(
@@ -1900,7 +1951,7 @@ pub(crate) fn render_part_strip(
     for i in 0u8..16u8 {
         let p = &state.parts[usize::from(i)];
         let is_sel = cur == i;
-        let lbl = if p.rhythm_map != 0 {
+        let lbl = if p.effective_rhythm_mode().is_drum() {
             format!("P{:02}*", i + 1)
         } else {
             format!("P{:02}", i + 1)
@@ -1981,21 +2032,32 @@ pub(crate) fn map_accent_color(map: ToneMap) -> Color32 {
     }
 }
 
+pub(crate) fn midi_note_name(note: u8) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    let octave = (i32::from(note) / 12) - 1;
+    format!("{}{octave}", NAMES[usize::from(note % 12)])
+}
+
 pub(crate) fn current_part_voice_label(state: &Sc88ProState, part_idx: u8) -> String {
     let p = &state.parts[usize::from(part_idx)];
     let cat = catalog();
-    if p.rhythm_map != 0 {
-        let kit = cat
-            .find_drum_set(p.map, p.program)
-            .map(|d| d.name.as_str())
-            .unwrap_or("Drum Set");
-        format!("[DRM] {kit}")
-    } else {
-        let tone = cat
-            .find_tone(p.map, p.bank_msb, p.program)
-            .map(|t| t.name.as_str())
-            .unwrap_or("Custom");
-        format!("{} [{}]", tone, map_short_label(p.map))
+    match p.effective_rhythm_mode() {
+        RhythmMode::DrumMap1 | RhythmMode::DrumMap2 => {
+            let kit = cat
+                .find_drum_set(p.map, p.program)
+                .map(|d| d.name.as_str())
+                .unwrap_or("Drum Set");
+            format!("[DRM{}] {kit}", p.effective_rhythm_mode().as_u8())
+        }
+        RhythmMode::Normal => {
+            let tone = cat
+                .find_tone(p.map, p.bank_msb, p.program)
+                .map(|t| t.name.as_str())
+                .unwrap_or("Custom");
+            format!("{} [{}]", tone, map_short_label(p.map))
+        }
     }
 }
 
@@ -2201,6 +2263,11 @@ mod tests {
             // 3c. Global Delay & 2-band EQ
             ui.active_tab = Sc88ProTab::GlobalDelayEq;
             assert_fits_viewport("GlobalDelayEq", vp, &mut ui, &mut persisted);
+
+            // 3d. Drum Editor (standard & full 128)
+            ui.active_tab = Sc88ProTab::DrumEditor;
+            ui.drum_show_all_128 = false;
+            assert_fits_viewport("DrumEditor", vp, &mut ui, &mut persisted);
 
             // 4. EFX across representative topologies + Thru + search mode
             ui.active_tab = Sc88ProTab::Efx;

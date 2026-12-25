@@ -1,5 +1,7 @@
 //! [`SynthDevice`] implementation for the Roland SC-88Pro.
 
+use std::collections::BTreeSet;
+
 use midi_host_core::{
     export_device_sync_syx, is_midi_realtime, IngestOutcome, OutboundQueue, SyncScope, SynthDevice,
 };
@@ -7,12 +9,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::data::{catalog, ToneMap};
 use crate::protocol::{
-    advance_gs_address, encode_bank_and_program, encode_cc, encode_gs_dt1, encode_gs_reset,
-    encode_gs_rq1_on_port, gs_block_to_part, parse_gs_dt1, part_ctrl_addr_mid, part_ext_addr_mid,
-    part_patch_addr_mid,
+    advance_gs_address, drum_setup_addr, encode_bank_and_program, encode_cc, encode_gs_dt1,
+    encode_gs_reset, encode_gs_rq1_on_port, gs_block_to_part, parse_gs_dt1, part_ctrl_addr_mid,
+    part_ext_addr_mid, part_patch_addr_mid,
 };
 use crate::sc88pro_viz::{global_delay_center_ms, global_delay_ratio_multiplier};
-use crate::state::{ModDest, ModSource, PartModMatrix, Sc88ProState};
+use crate::state::{
+    DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, Sc88ProState,
+};
 
 /// Typed parameter identifiers for the Roland SC-88Pro.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -48,6 +52,12 @@ pub enum Sc88ProParamId {
         part: u8,
         source: ModSource,
         dest: ModDest,
+    },
+    /// Per-note Drum Setup parameter (`41 mX rr`, `map: 0..=1`, `note: 0..=127`).
+    DrumNote {
+        map: u8,
+        note: u8,
+        field: DrumNoteField,
     },
 
     // Global Reverb (40 01 30..37)
@@ -270,6 +280,23 @@ pub enum Sc88ProCmd {
     ResetPartModMatrix {
         part: u8,
     },
+    /// Set per-part Rhythm Mode (`40 1x 15`: Normal, Drum Map 1, Drum Map 2).
+    SetPartRhythmMode {
+        part: u8,
+        mode: RhythmMode,
+    },
+    /// Select the focused `(map, note)` in the Drum Editor and context encoder bank.
+    SelectDrumNote {
+        map: u8,
+        note: u8,
+    },
+    /// Clear sparse overrides for a single drum note (`note`) in `map` (`0..=1`) and restore defaults on hardware.
+    ResetDrumNote {
+        map: u8,
+        note: u8,
+    },
+    /// Clear all sparse drum note overrides in `map` (`0..=1`) and restore defaults on hardware.
+    ResetDrumMap(u8),
     /// Select the active Insertion Effect type (`40 03 00 [msb, lsb]`) and
     /// initialize `state.efx.params` to that algorithm's manual defaults.
     SetEfxType {
@@ -470,6 +497,7 @@ impl Sc88Pro {
             PartModDepth { part, source, dest } if part < 16 => {
                 PartModMatrix::bounds(source, dest)
             }
+            DrumNote { map, note, field } if map < 2 && note < 128 => field.bounds(),
 
             ReverbMacro | ReverbCharacter | ReverbPreLpf => (0, 7),
             ReverbLevel | ReverbTime | ReverbDelayFeedback | ReverbPredelayTime => (0, 127),
@@ -527,7 +555,7 @@ impl Sc88Pro {
             PartDecay(p) => state.parts.get(usize::from(p))?.decay,
             PartRelease(p) => state.parts.get(usize::from(p))?.release,
             PartVibratoDelay(p) => state.parts.get(usize::from(p))?.vibrato_delay,
-            PartRhythmMap(p) => state.parts.get(usize::from(p))?.rhythm_map,
+            PartRhythmMap(p) => state.parts.get(usize::from(p))?.effective_rhythm_mode().as_u8(),
             PartEqEnabled(p) => u8::from(state.parts.get(usize::from(p))?.eq_enabled),
             PartOutputAssign(p) => state.parts.get(usize::from(p))?.output_assign,
             PartEfxEnabled(p) => u8::from(state.parts.get(usize::from(p))?.efx_enabled),
@@ -541,6 +569,13 @@ impl Sc88Pro {
                     p.mod_matrix.get(source, dest)
                 }
             }
+            DrumNote { map, note, field } if map < 2 && note < 128 => state
+                .drum_maps
+                .get(usize::from(map))?
+                .get(&note)
+                .and_then(|d| d.get(field))
+                .unwrap_or_else(|| field.default_raw(note)),
+            DrumNote { .. } => return None,
 
             ReverbMacro => state.reverb.r#macro,
             ReverbCharacter => state.reverb.character,
@@ -610,6 +645,9 @@ impl Sc88Pro {
                 part_ctrl_addr_mid(part),
                 PartModMatrix::addr_lsb(source, dest),
             ],
+            DrumNote { map, note, field } if map < 2 && note < 128 => {
+                drum_setup_addr(map, field.addr_nibble(), note)
+            }
             PartFineTune(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x2A],
             PartVibratoRate(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x30],
             PartVibratoDepth(p) if p < 16 => [0x40, part_patch_addr_mid(p), 0x31],
@@ -776,10 +814,16 @@ impl Sc88Pro {
             PartDecay(p) => state.parts[usize::from(p)].decay = clamped,
             PartRelease(p) => state.parts[usize::from(p)].release = clamped,
             PartVibratoDelay(p) => state.parts[usize::from(p)].vibrato_delay = clamped,
-            PartRhythmMap(p) => state.parts[usize::from(p)].rhythm_map = clamped,
+            PartRhythmMap(p) => state.parts[usize::from(p)].set_rhythm_mode(RhythmMode::from_u8(clamped)),
             PartEqEnabled(p) => state.parts[usize::from(p)].eq_enabled = clamped != 0,
             PartOutputAssign(p) => state.parts[usize::from(p)].output_assign = clamped,
             PartEfxEnabled(p) => state.parts[usize::from(p)].efx_enabled = clamped != 0,
+            DrumNote { map, note, field } => {
+                state.drum_maps[usize::from(map)]
+                    .entry(note)
+                    .or_default()
+                    .set(field, clamped);
+            }
 
             ReverbMacro => state.reverb.r#macro = clamped,
             ReverbCharacter => state.reverb.character = clamped,
@@ -886,9 +930,15 @@ impl Sc88Pro {
         let ext = part_ext_addr_mid(part_idx);
 
         Self::emit_dt1_if_diff(to, [0x40, mid, 0x02], p.midi_channel, fp.midi_channel, out);
-        let rhythm_changed = p.rhythm_map != fp.rhythm_map;
+        let rhythm_changed = p.effective_rhythm_mode() != fp.effective_rhythm_mode();
         if rhythm_changed {
-            Self::emit_dt1_always(to, [0x40, mid, 0x15], p.rhythm_map, false, out);
+            Self::emit_dt1_always(
+                to,
+                [0x40, mid, 0x15],
+                p.effective_rhythm_mode().as_u8(),
+                false,
+                out,
+            );
         }
 
         // Use GS DT1 Tone Map (40 4x 00) + 2-byte Tone Number (40 1x 00) so tone selection:
@@ -1074,6 +1124,47 @@ impl Sc88Pro {
             PartModDepth { source, dest, .. } => {
                 PartModMatrix::format_cell_value(source, dest, raw)
             }
+            DrumNote { field, .. } => match field {
+                DrumNoteField::PitchCoarse => {
+                    const NAMES: [&str; 12] = [
+                        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+                    ];
+                    let oct = (i32::from(raw) / 12) - 1;
+                    format!("{raw} ({}{oct})", NAMES[usize::from(raw % 12)])
+                }
+                DrumNoteField::AssignGroup => {
+                    if raw == 0 {
+                        "Off".to_string()
+                    } else {
+                        format!("EXC{raw}")
+                    }
+                }
+                DrumNoteField::Pan => match raw {
+                    0 => "RND".to_string(),
+                    1..=63 => format!("L{}", 64 - raw),
+                    64 => "C".to_string(),
+                    65..=127 => format!("R{}", raw - 64),
+                    _ => "R63".to_string(),
+                },
+                DrumNoteField::RxNoteOff => {
+                    if raw != 0 {
+                        "Gate".to_string()
+                    } else {
+                        "1-Shot".to_string()
+                    }
+                }
+                DrumNoteField::RxNoteOn => {
+                    if raw != 0 {
+                        "ON".to_string()
+                    } else {
+                        "MUTE".to_string()
+                    }
+                }
+                DrumNoteField::Level
+                | DrumNoteField::ReverbSend
+                | DrumNoteField::ChorusSend
+                | DrumNoteField::DelaySend => format!("{raw}"),
+            },
             ReverbMacro | ReverbCharacter => match raw {
                 0 => "Room 1",
                 1 => "Room 2",
@@ -1480,7 +1571,7 @@ impl SynthDevice for Sc88Pro {
                                     Some(Sc88ProParamId::PartRxChannel(part_idx))
                                 }
                                 0x15 => {
-                                    p.rhythm_map = val.min(2);
+                                    p.set_rhythm_mode(RhythmMode::from_u8(val.min(2)));
                                     Some(Sc88ProParamId::PartRhythmMap(part_idx))
                                 }
                                 0x16 => {
@@ -1621,10 +1712,27 @@ impl SynthDevice for Sc88Pro {
                             }
                         }
                     }
-                    // Drum Map 1/2 setup parameters (41 mx rr) — recognized & logged
-                    [0x41, 0x00..=0x1F, _] => {
-                        mutated = true;
-                        multi_param = true;
+                    // Drum Setup parameters (41 mX rr): m = 0..=1, X = 0 (Name) or 1..=9 (Fields), rr = note 0..=127
+                    [0x41, bb @ 0x00..=0x1F, rr] => {
+                        let map = (bb >> 4) & 0x01;
+                        let field_nibble = bb & 0x0F;
+                        if let Some(field) = DrumNoteField::from_addr_nibble(field_nibble) {
+                            let (min_v, max_v) = field.bounds();
+                            let clamped = val.clamp(min_v, max_v);
+                            state.drum_maps[usize::from(map)]
+                                .entry(rr)
+                                .or_default()
+                                .set(field, clamped);
+                            single_touched = Some(Sc88ProParamId::DrumNote {
+                                map,
+                                note: rr,
+                                field,
+                            });
+                            mutated = true;
+                        } else if field_nibble == 0 {
+                            mutated = true;
+                            multi_param = true;
+                        }
                     }
                     _ => {}
                 }
@@ -1901,6 +2009,52 @@ impl SynthDevice for Sc88Pro {
                     }
                 }
             }
+            Sc88ProCmd::SetPartRhythmMode { part, mode } => {
+                Self::set_param_raw_internal(
+                    state,
+                    Sc88ProParamId::PartRhythmMap(part),
+                    mode.as_u8(),
+                    out,
+                );
+            }
+            Sc88ProCmd::SelectDrumNote { map, note } => {
+                state.selected_drum_map = map.min(1);
+                state.selected_drum_note = note & 0x7F;
+            }
+            Sc88ProCmd::ResetDrumNote { map, note } => {
+                let m = map.min(1);
+                let n = note & 0x7F;
+                if let Some(removed) = state.drum_maps[usize::from(m)].remove(&n) {
+                    for &field in &DrumNoteField::ALL {
+                        if removed.get(field).is_some() {
+                            Self::emit_dt1_always(
+                                state,
+                                drum_setup_addr(m, field.addr_nibble(), n),
+                                field.default_raw(n),
+                                true,
+                                out,
+                            );
+                        }
+                    }
+                }
+            }
+            Sc88ProCmd::ResetDrumMap(map) => {
+                let m = map.min(1);
+                let prev = std::mem::take(&mut state.drum_maps[usize::from(m)]);
+                for (n, params) in prev {
+                    for &field in &DrumNoteField::ALL {
+                        if params.get(field).is_some() {
+                            Self::emit_dt1_always(
+                                state,
+                                drum_setup_addr(m, field.addr_nibble(), n),
+                                field.default_raw(n),
+                                true,
+                                out,
+                            );
+                        }
+                    }
+                }
+            }
             Sc88ProCmd::SetEfxType { type_msb, type_lsb } => {
                 let msb = type_msb & 0x7F;
                 let lsb = type_lsb & 0x7F;
@@ -1995,6 +2149,14 @@ impl SynthDevice for Sc88Pro {
     }
 
     fn is_param_dirty(&self, state: &Self::State, id: &Self::ParamId) -> bool {
+        if let Sc88ProParamId::DrumNote { map, note, field } = *id {
+            return state
+                .drum_maps
+                .get(usize::from(map))
+                .and_then(|m| m.get(&note))
+                .and_then(|d| d.get(field))
+                .is_some();
+        }
         if let Sc88ProParamId::EfxParam(slot) = *id {
             if let Some(algo) =
                 catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)
@@ -2127,6 +2289,53 @@ impl SynthDevice for Sc88Pro {
                 Some(EqHighFreq),
                 Some(EqHighGain),
             ],
+            // Tab 6: Drum Editor — focused drum note's Pitch, Level, Pan, Rev, Cho, Del, Assign Group, Gate
+            6 => {
+                let m = state.selected_drum_map.min(1);
+                let n = state.selected_drum_note & 0x7F;
+                [
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::PitchCoarse,
+                    }),
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::Level,
+                    }),
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::Pan,
+                    }),
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::ReverbSend,
+                    }),
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::ChorusSend,
+                    }),
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::DelaySend,
+                    }),
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::AssignGroup,
+                    }),
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::RxNoteOff,
+                    }),
+                ]
+            }
             _ => [None; 8],
         }
     }
@@ -2207,7 +2416,8 @@ impl SynthDevice for Sc88Pro {
             p.decay &= 0x7F;
             p.release &= 0x7F;
             p.vibrato_delay &= 0x7F;
-            p.rhythm_map = p.rhythm_map.min(2);
+            let eff_rhythm = p.effective_rhythm_mode();
+            p.set_rhythm_mode(eff_rhythm);
             p.output_assign = p.output_assign.min(3);
             p.mod_matrix.sanitize();
             let bend_pitch = p.effective_bend_pitch().clamp(0x40, 0x58);
@@ -2272,6 +2482,16 @@ impl SynthDevice for Sc88Pro {
         state.efx.control_depth_1 &= 0x7F;
         state.efx.control_source_2 = state.efx.control_source_2.min(97);
         state.efx.control_depth_2 &= 0x7F;
+
+        state.selected_drum_map = state.selected_drum_map.min(1);
+        state.selected_drum_note &= 0x7F;
+        for dm in &mut state.drum_maps {
+            dm.retain(|&note, _| note < 128);
+            for params in dm.values_mut() {
+                params.sanitize();
+            }
+            dm.retain(|_, params| !params.is_empty());
+        }
     }
 
     fn sync_diff(&self, state: &Self::State, out: &mut OutboundQueue) {
@@ -2422,6 +2642,69 @@ impl SynthDevice for Sc88Pro {
         for part_idx in 0u8..16u8 {
             Self::emit_part_diff(from, to, part_idx, false, false, out);
         }
+
+        // 7. Sparse Drum Setup overrides (41 m1..m9 rr) emitted AFTER part rhythm/kit selection
+        //    so hardware Drum Set changes never wipe out subsequent per-note overrides.
+        for map in 0u8..2u8 {
+            let map_idx = usize::from(map);
+            let kit_reinitialized = (0..16usize).any(|i| {
+                let tp = &to.parts[i];
+                let fp = &from.parts[i];
+                tp.effective_rhythm_mode().drum_map_index() == Some(map)
+                    && (tp.effective_rhythm_mode() != fp.effective_rhythm_mode()
+                        || tp.map != fp.map
+                        || tp.program != fp.program)
+            });
+
+            if kit_reinitialized {
+                for (&note, params) in &to.drum_maps[map_idx] {
+                    for &field in &DrumNoteField::ALL {
+                        if let Some(val) = params.get(field) {
+                            Self::emit_dt1_always(
+                                to,
+                                drum_setup_addr(map, field.addr_nibble(), note),
+                                val,
+                                true,
+                                out,
+                            );
+                        }
+                    }
+                }
+            } else {
+                let mut notes = BTreeSet::new();
+                notes.extend(from.drum_maps[map_idx].keys().copied());
+                notes.extend(to.drum_maps[map_idx].keys().copied());
+                for note in notes {
+                    let from_p = from.drum_maps[map_idx].get(&note);
+                    let to_p = to.drum_maps[map_idx].get(&note);
+                    for &field in &DrumNoteField::ALL {
+                        let fv = from_p.and_then(|d| d.get(field));
+                        let tv = to_p.and_then(|d| d.get(field));
+                        match (fv, tv) {
+                            (_, Some(v)) if fv != Some(v) => {
+                                Self::emit_dt1_always(
+                                    to,
+                                    drum_setup_addr(map, field.addr_nibble(), note),
+                                    v,
+                                    true,
+                                    out,
+                                );
+                            }
+                            (Some(_), None) => {
+                                Self::emit_dt1_always(
+                                    to,
+                                    drum_setup_addr(map, field.addr_nibble(), note),
+                                    field.default_raw(note),
+                                    true,
+                                    out,
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn sync_scope(&self, state: &Self::State, scope: SyncScope, out: &mut OutboundQueue) {
@@ -2431,6 +2714,24 @@ impl SynthDevice for Sc88Pro {
                 let def = Sc88ProState::default();
                 let part_idx = state.selected_part.min(15);
                 Self::emit_part_diff(&def, state, part_idx, true, true, out);
+                if let Some(map) = state.parts[usize::from(part_idx)]
+                    .effective_rhythm_mode()
+                    .drum_map_index()
+                {
+                    for (&note, params) in &state.drum_maps[usize::from(map)] {
+                        for &field in &DrumNoteField::ALL {
+                            if let Some(val) = params.get(field) {
+                                Self::emit_dt1_always(
+                                    state,
+                                    drum_setup_addr(map, field.addr_nibble(), note),
+                                    val,
+                                    true,
+                                    out,
+                                );
+                            }
+                        }
+                    }
+                }
             }
             SyncScope::EfxOnly => {
                 // Active EFX Type barrier first so hardware initializes algorithm params cleanly
@@ -3259,7 +3560,7 @@ mod tests {
         src.parts[9].delay_send = 45;
 
         src.parts[15].midi_channel = 12;
-        src.parts[15].rhythm_map = 2;
+        src.parts[15].set_rhythm_mode(RhythmMode::DrumMap2);
         src.parts[15].reverb_send = 95;
         src.parts[15].chorus_send = 50;
 
@@ -3647,5 +3948,280 @@ mod tests {
             dev.format_param_value(&state, &Sc88ProParamId::PartRandomPan(0)),
             Some("Normal".to_string())
         );
+    }
+
+    #[test]
+    fn golden_rhythm_mode_and_all_drum_setup_41_m1_to_m9_bytes() {
+        let dev = Sc88Pro::new();
+        let mut state = Sc88ProState::default();
+        let mut q = OutboundQueue::default();
+
+        // 1. 40 1x 15 across Part 1 (0x11), Part 10 (0x10), Part 16 (0x1F) for all 3 modes
+        for (part, exp_mid, mode) in [
+            (0u8, 0x11u8, RhythmMode::DrumMap2),
+            (9u8, 0x10u8, RhythmMode::Normal),
+            (15u8, 0x1Fu8, RhythmMode::DrumMap1),
+        ] {
+            q.clear();
+            dev.apply_edit(&mut state, Sc88ProCmd::SetPartRhythmMode { part, mode }, &mut q);
+            let pkt = q.pop_ready().unwrap();
+            let val = mode.as_u8();
+            let sum = (0x40u32 + u32::from(exp_mid) + 0x15 + u32::from(val)) % 128;
+            let csum = ((128 - sum) % 128) as u8;
+            assert_eq!(
+                pkt.as_slice(),
+                &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, exp_mid, 0x15, val, csum, 0xF7]
+            );
+            assert_eq!(pkt.coalesce_key, None); // ordering barrier before kit selection
+        }
+
+        // 2. All 9 fields 41 m1..m9 rr on Map 1 (m=0 -> 0x01..0x09) and Map 2 (m=1 -> 0x11..0x19)
+        let test_vals: [(DrumNoteField, u8, u8); 9] = [
+            (DrumNoteField::PitchCoarse, 1, 48),
+            (DrumNoteField::Level, 2, 110),
+            (DrumNoteField::AssignGroup, 3, 7),
+            (DrumNoteField::Pan, 4, 0x00), // Random Pan
+            (DrumNoteField::ReverbSend, 5, 80),
+            (DrumNoteField::ChorusSend, 6, 32),
+            (DrumNoteField::RxNoteOff, 7, 1),
+            (DrumNoteField::RxNoteOn, 8, 0),
+            (DrumNoteField::DelaySend, 9, 45),
+        ];
+        let note = 36u8;
+        for map in [0u8, 1u8] {
+            for (field, nibble, val) in test_vals {
+                q.clear();
+                dev.apply_edit(
+                    &mut state,
+                    Sc88ProCmd::SetParamRaw {
+                        id: Sc88ProParamId::DrumNote { map, note, field },
+                        value: val,
+                    },
+                    &mut q,
+                );
+                let pkt = q.pop_ready().unwrap();
+                let mid = (map << 4) | nibble;
+                let sum = (0x41u32 + u32::from(mid) + u32::from(note) + u32::from(val)) % 128;
+                let csum = ((128 - sum) % 128) as u8;
+                assert_eq!(
+                    pkt.as_slice(),
+                    &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x41, mid, note, val, csum, 0xF7]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_drum_diff_reset_sync_scope_and_context_bank() {
+        let dev = Sc88Pro::new();
+        let mut state = Sc88ProState::default();
+        let mut q = OutboundQueue::default();
+
+        // Default state emits zero 0x41 packets
+        dev.sync_hardware(&state, &mut q);
+        let pkts = drain_all_packets(&mut q);
+        assert!(!pkts.iter().any(|p| p.is_sysex && p.as_slice()[5] == 0x41));
+
+        // Modify 2 parameters on note 36 in Map 1 -> sync_hardware emits exactly 2 0x41 DT1 packets
+        let mut discard = OutboundQueue::default();
+        let id_pitch = Sc88ProParamId::DrumNote {
+            map: 0,
+            note: 36,
+            field: DrumNoteField::PitchCoarse,
+        };
+        let id_level = Sc88ProParamId::DrumNote {
+            map: 0,
+            note: 36,
+            field: DrumNoteField::Level,
+        };
+        let id_rev = Sc88ProParamId::DrumNote {
+            map: 0,
+            note: 36,
+            field: DrumNoteField::ReverbSend,
+        };
+        assert!(!dev.is_param_dirty(&state, &id_pitch));
+
+        dev.apply_edit(&mut state, Sc88ProCmd::SetParamRaw { id: id_pitch, value: 40 }, &mut discard);
+        dev.apply_edit(&mut state, Sc88ProCmd::SetParamRaw { id: id_level, value: 105 }, &mut discard);
+        assert!(dev.is_param_dirty(&state, &id_pitch));
+        assert!(dev.is_param_dirty(&state, &id_level));
+        assert!(!dev.is_param_dirty(&state, &id_rev));
+
+        q.clear();
+        dev.sync_hardware(&state, &mut q);
+        let drum_addrs: Vec<[u8; 3]> = drain_all_packets(&mut q)
+            .into_iter()
+            .filter(|p| p.is_sysex && p.as_slice()[5] == 0x41)
+            .map(|p| [p.as_slice()[5], p.as_slice()[6], p.as_slice()[7]])
+            .collect();
+        assert_eq!(drum_addrs, vec![[0x41, 0x01, 36], [0x41, 0x02, 36]]);
+
+        // SyncScope::ActivePart on Part 10 (rhythm_mode == DrumMap1) includes Map 1 overrides
+        state.selected_part = 9;
+        q.clear();
+        dev.sync_scope(&state, SyncScope::ActivePart, &mut q);
+        let scope_addrs: Vec<[u8; 3]> = drain_all_packets(&mut q)
+            .into_iter()
+            .filter(|p| p.is_sysex)
+            .map(|p| [p.as_slice()[5], p.as_slice()[6], p.as_slice()[7]])
+            .collect();
+        assert!(scope_addrs.contains(&[0x41, 0x01, 36]));
+        assert!(scope_addrs.contains(&[0x41, 0x02, 36]));
+
+        // ResetDrumNote clears map entry and emits defaults, subsequent sync_hardware emits 0 41 packets
+        q.clear();
+        dev.apply_edit(&mut state, Sc88ProCmd::ResetDrumNote { map: 0, note: 36 }, &mut q);
+        assert!(!state.drum_maps[0].contains_key(&36));
+        assert!(!dev.is_param_dirty(&state, &id_pitch));
+        let reset_addrs: Vec<[u8; 3]> = drain_all_packets(&mut q)
+            .into_iter()
+            .map(|p| [p.as_slice()[5], p.as_slice()[6], p.as_slice()[7]])
+            .collect();
+        assert_eq!(reset_addrs, vec![[0x41, 0x01, 36], [0x41, 0x02, 36]]);
+
+        q.clear();
+        dev.sync_hardware(&state, &mut q);
+        assert!(!drain_all_packets(&mut q)
+            .iter()
+            .any(|p| p.is_sysex && p.as_slice()[5] == 0x41));
+
+        // ResetDrumMap clears multiple notes
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::DrumNote {
+                    map: 1,
+                    note: 38,
+                    field: DrumNoteField::Pan,
+                },
+                value: 20,
+            },
+            &mut discard,
+        );
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw {
+                id: Sc88ProParamId::DrumNote {
+                    map: 1,
+                    note: 42,
+                    field: DrumNoteField::DelaySend,
+                },
+                value: 55,
+            },
+            &mut discard,
+        );
+        assert_eq!(state.drum_maps[1].len(), 2);
+        q.clear();
+        dev.apply_edit(&mut state, Sc88ProCmd::ResetDrumMap(1), &mut q);
+        assert!(state.drum_maps[1].is_empty());
+        assert_eq!(drain_all_packets(&mut q).len(), 2);
+
+        // Context bank tab 6 follows SelectDrumNote
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SelectDrumNote { map: 1, note: 42 },
+            &mut discard,
+        );
+        let bank = dev.context_bank(&state, 6);
+        assert_eq!(
+            bank,
+            [
+                Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::PitchCoarse }),
+                Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::Level }),
+                Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::Pan }),
+                Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::ReverbSend }),
+                Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::ChorusSend }),
+                Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::DelaySend }),
+                Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::AssignGroup }),
+                Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::RxNoteOff }),
+            ]
+        );
+    }
+
+    #[test]
+    fn multibyte_drum_dt1_ingest_syx_roundtrip_and_gs_params_parity() {
+        let dev = Sc88Pro::new();
+        let mut src = Sc88ProState::default();
+        let mut discard = OutboundQueue::default();
+
+        // Assign Part 11 (idx 10) to Drum Map 2 with TR-808 kit (prog 25), Part 10 stays Map 1
+        dev.apply_edit(
+            &mut src,
+            Sc88ProCmd::SetPartRhythmMode {
+                part: 10,
+                mode: RhythmMode::DrumMap2,
+            },
+            &mut discard,
+        );
+        dev.apply_edit(
+            &mut src,
+            Sc88ProCmd::SelectDrumSet {
+                part: 10,
+                map: ToneMap::Sc88Pro,
+                program: 25,
+            },
+            &mut discard,
+        );
+
+        // Multi-byte DT1 across consecutive notes rr = 35..=38 on Map 1 (Level 41 02 23) and Map 2 (Delay 41 19 24)
+        let multi1 = encode_gs_dt1(0, 0x10, [0x41, 0x02, 35], &[90, 120, 85, 115], false);
+        let multi2 = encode_gs_dt1(0, 0x10, [0x41, 0x19, 36], &[40, 0, 55], false);
+        let mut ing = Sc88ProState::default();
+        assert!(dev.ingest_hardware_midi(&mut ing, 0, multi1.as_slice()).is_state_changed());
+        assert!(dev.ingest_hardware_midi(&mut ing, 0, multi2.as_slice()).is_state_changed());
+        assert_eq!(ing.drum_maps[0].get(&35).and_then(|d| d.level), Some(90));
+        assert_eq!(ing.drum_maps[0].get(&36).and_then(|d| d.level), Some(120));
+        assert_eq!(ing.drum_maps[0].get(&37).and_then(|d| d.level), Some(85));
+        assert_eq!(ing.drum_maps[0].get(&38).and_then(|d| d.level), Some(115));
+        assert_eq!(ing.drum_maps[1].get(&36).and_then(|d| d.delay_send), Some(40));
+        assert_eq!(ing.drum_maps[1].get(&37).and_then(|d| d.delay_send), Some(0));
+        assert_eq!(ing.drum_maps[1].get(&38).and_then(|d| d.delay_send), Some(55));
+
+        // Full .syx export -> ingest round-trip with Map 1 + Map 2 overrides and multi-kit parts
+        for (map, note, field, val) in [
+            (0u8, 36u8, DrumNoteField::PitchCoarse, 42u8),
+            (0, 36, DrumNoteField::Pan, 0),
+            (0, 38, DrumNoteField::RxNoteOff, 1),
+            (0, 42, DrumNoteField::AssignGroup, 9),
+            (1, 36, DrumNoteField::Level, 118),
+            (1, 39, DrumNoteField::DelaySend, 64),
+            (1, 40, DrumNoteField::RxNoteOn, 0),
+        ] {
+            dev.apply_edit(
+                &mut src,
+                Sc88ProCmd::SetParamRaw {
+                    id: Sc88ProParamId::DrumNote { map, note, field },
+                    value: val,
+                },
+                &mut discard,
+            );
+        }
+
+        let syx = Sc88Pro::export_syx(&src, false);
+        let mut dst = Sc88ProState::default();
+        for frame in midi_host_core::split_syx_frames(&syx) {
+            assert!(dev.ingest_hardware_midi(&mut dst, 0, frame).is_state_changed());
+        }
+        assert_eq!(dst.parts[9].effective_rhythm_mode(), RhythmMode::DrumMap1);
+        assert_eq!(dst.parts[10].effective_rhythm_mode(), RhythmMode::DrumMap2);
+        assert_eq!(dst.parts[10].program, 25);
+        assert_eq!(dst.drum_maps, src.drum_maps);
+
+        // Verify gs_params.json drum_part entries 41 m1..m9 rr match DrumNoteField
+        let cat = catalog();
+        for entry in &cat.gs_params.sections.drum_part {
+            let nibble = entry.address_bytes[1] & 0x0F;
+            if nibble == 0 {
+                continue; // 41 m0 00 DRUM MAP NAME
+            }
+            let field = DrumNoteField::from_addr_nibble(nibble)
+                .expect("every 41 m1..m9 entry must decode to DrumNoteField");
+            assert_eq!(
+                field.bounds(),
+                (entry.min, entry.max),
+                "drum_part bounds mismatch for {}",
+                entry.address_hex
+            );
+        }
     }
 }

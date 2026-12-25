@@ -324,6 +324,14 @@ impl Sc88ProCatalog {
         ]
     }
 
+    /// Finds the default GS drum instrument entry for MIDI note `note` (`0..=127`).
+    pub fn find_drum_note(&self, note: u8) -> Option<&DrumNoteEntry> {
+        self.drums
+            .default_gs_drum_notes
+            .iter()
+            .find(|n| n.note == note)
+    }
+
     /// Finds an EFX algorithm by `(type_msb, type_lsb)`.
     pub fn find_efx_by_type(&self, type_msb: u8, type_lsb: u8) -> Option<&EfxAlgorithm> {
         self.efx
