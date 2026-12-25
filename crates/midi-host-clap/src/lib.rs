@@ -612,14 +612,11 @@ impl<D: SynthDevice> SceneWorkerParts<D> {
         self.midir_conn = None;
         self.midir_ingest_rx = None;
 
-        if !cfg.enabled {
-            return;
-        }
         let Some(port_name) = cfg.port_name else {
             return;
         };
 
-        let (tx, rx) = rtrb::RingBuffer::new(256);
+        let (tx, rx) = rtrb::RingBuffer::new(512);
         let mut tx = tx;
         let thread_ref = Arc::clone(&self.self_thread);
         let res = (|| -> Result<midir::MidiInputConnection<()>, String> {

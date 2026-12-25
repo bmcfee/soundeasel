@@ -5,15 +5,18 @@
 
 mod browser;
 mod efx;
+mod viz_ui;
 
-use egui::{Color32, CornerRadius, Frame, Margin, Pos2, RichText, Sense, Stroke, Vec2};
+use egui::{Color32, CornerRadius, Frame, Margin, RichText, Sense, Stroke, Vec2};
 use midi_host_core::{subdivision_ms, NoteSubdivision};
-use midi_host_ui::{HostUiContext, SynthUi};
+use midi_host_ui::{default_patches_dir, HostUiContext, SynthUi};
 
 use crate::data::{catalog, ToneMap};
-use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId};
+use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId, Sc88ProPullScope};
+use crate::sc88pro_viz::global_delay_ratio_multiplier;
 use crate::state::Sc88ProState;
 
+pub use crate::sc88pro_viz::{global_delay_center_ms, nearest_global_delay_center_byte};
 pub use efx::format_efx_value;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,6 +46,12 @@ pub struct Sc88ProUi {
     pub(crate) efx_search: String,
     // Per-algorithm draggable pedalboard panel positions & measured sizes
     pub(crate) efx_board: efx::EfxPanelBoard,
+    // Visualization workspace toggles
+    pub(crate) show_signal_flow: bool,
+    pub(crate) hovered_flow_part: Option<u8>,
+    pub(crate) show_mix_stage: bool,
+    pub(crate) mix_stage_y: viz_ui::MixStageYAxis,
+    pub(crate) last_archive_slug: String,
 }
 
 impl Default for Sc88ProUi {
@@ -58,6 +67,11 @@ impl Default for Sc88ProUi {
             cm64_bank_filter: None,
             efx_search: String::new(),
             efx_board: efx::EfxPanelBoard::default(),
+            show_signal_flow: true,
+            hovered_flow_part: None,
+            show_mix_stage: true,
+            mix_stage_y: viz_ui::MixStageYAxis::Reverb,
+            last_archive_slug: "all".to_string(),
         }
     }
 }
@@ -71,6 +85,26 @@ impl SynthUi<Sc88Pro> for Sc88ProUi {
         self.render_header(ui, ctx);
         ctx.active_tab_id = self.active_tab as u8;
         ui.separator();
+
+        if self.show_signal_flow && ui.available_height() >= 360.0 {
+            let state_snapshot = ctx.device_state().clone();
+            let mut switch_tab = None;
+            viz_ui::render_signal_flow_strip(
+                ui,
+                &state_snapshot,
+                &mut self.hovered_flow_part,
+                ctx,
+                &mut switch_tab,
+            );
+            if let Some(next_tab) = switch_tab {
+                if self.active_tab != next_tab {
+                    self.active_tab = next_tab;
+                    ctx.active_tab_id = next_tab as u8;
+                    ctx.unlatch_context_bank();
+                }
+            }
+            ui.add_space(2.0);
+        }
 
         match self.active_tab {
             Sc88ProTab::Mixer => self.render_mixer_tab(ui, device, ctx),
@@ -104,6 +138,7 @@ impl Sc88ProUi {
         let current_dev_id = state.device_id;
 
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(5.0, 3.0);
             for (tab, label) in [
                 (Sc88ProTab::Mixer, "Mixer"),
                 (Sc88ProTab::Browser, "Browser"),
@@ -133,26 +168,26 @@ impl Sc88ProUi {
                 .fill(Color32::from_rgb(26, 30, 38))
                 .stroke(Stroke::new(1.0, Color32::from_rgb(56, 68, 86)))
                 .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::symmetric(8, 2))
+                .inner_margin(Margin::symmetric(6, 2))
                 .show(ui, |ui| {
                     ui.label(
                         RichText::new(format!(
-                            "Part {:02}: {active_tone_label}",
+                            "P{:02}: {active_tone_label}",
                             active_part + 1
                         ))
                         .strong()
-                        .size(11.5)
+                        .size(11.0)
                         .color(Color32::from_rgb(170, 215, 255)),
                     );
                 });
 
             ui.separator();
 
-            ui.label(RichText::new("Device ID:").weak());
+            ui.label(RichText::new("Dev ID:").weak());
             let mut new_dev_id: Option<u8> = None;
             egui::ComboBox::from_id_salt("sc88pro_device_id")
                 .selected_text(format!("{} (0x{:02X})", current_dev_id + 1, current_dev_id))
-                .width(96.0)
+                .width(84.0)
                 .show_ui(ui, |ui| {
                     for id in 0u8..=0x1Fu8 {
                         let label = format!("{} (0x{id:02X})", id + 1);
@@ -168,6 +203,151 @@ impl Sc88ProUi {
                     ctx.set_status(format!("Roland Device ID set to {} (0x{id:02X})", id + 1));
                 }
             }
+
+            ui.separator();
+            if ui
+                .add(egui::Button::new("Flow").selected(self.show_signal_flow))
+                .on_hover_text("Toggle live multitimbral signal-flow & EFX topology diagram")
+                .clicked()
+            {
+                self.show_signal_flow = !self.show_signal_flow;
+            }
+
+            ui.separator();
+            let pull_tip = "Requires SC-88Pro MIDI OUT cable and MIDI OUT/THRU set to OUT (power cycle required; disables MIDI THRU).";
+            let menu_resp = ui.menu_button("Pull / Backup", |ui| {
+                ui.label(RichText::new("Live State Pull (RQ1)").size(10.5).weak());
+                for scope in [
+                    Sc88ProPullScope::ActiveSession,
+                    Sc88ProPullScope::SystemAndEfx,
+                    Sc88ProPullScope::ActivePartParams,
+                    Sc88ProPullScope::PartGroupA,
+                ] {
+                    if ui.button(scope.label()).clicked() {
+                        self.last_archive_slug = scope.slug().to_string();
+                        ctx.push_cmd(Sc88ProCmd::RequestBulkScope(scope));
+                        ctx.set_status(format!("Requested {} from SC-88Pro...", scope.label()));
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                ui.label(RichText::new("Raw Bulk Dump Archive (.syx)").size(10.5).weak());
+                for (label, scope) in [
+                    ("Archive Active Session (GS 2, .syx)", Sc88ProPullScope::ActiveSession),
+                    ("Archive User Instruments (.syx)", Sc88ProPullScope::UserInstruments),
+                    ("Archive User Drum Sets (.syx)", Sc88ProPullScope::UserDrumSets),
+                    ("Archive User Effects (.syx)", Sc88ProPullScope::UserEffects),
+                    ("Archive User Patches (.syx)", Sc88ProPullScope::UserPatches),
+                    ("Archive ALL (~25s, .syx)", Sc88ProPullScope::All),
+                ] {
+                    if ui.button(label).clicked() {
+                        self.last_archive_slug = scope.slug().to_string();
+                        ctx.push_cmd(Sc88ProCmd::StartRawSyxArchive(scope));
+                        ctx.set_status(format!("Archiving {} (.syx) — awaiting DT1 frames...", scope.label()));
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                let mut omni = state.omni_device_rx;
+                if ui
+                    .checkbox(&mut omni, "Omni Device ID RX")
+                    .on_hover_text("Accept incoming DT1 SysEx from any Roland Device ID")
+                    .changed()
+                {
+                    ctx.push_cmd(Sc88ProCmd::SetOmniDeviceRx(omni));
+                }
+                let mut mode2 = state.double_module_mode;
+                if ui
+                    .checkbox(&mut mode2, "Double Module Mode (Mode 2)")
+                    .on_hover_text("System Mode Set (00 00 7F): bypasses Global Delay and 2-Band EQ")
+                    .changed()
+                {
+                    ctx.push_cmd(Sc88ProCmd::SetDoubleModuleMode(mode2));
+                }
+            });
+            menu_resp.response.on_hover_text(pull_tip);
+
+            let cap = state.syx_capture.snapshot();
+            if cap.armed || cap.packet_count > 0 {
+                let kb = (cap.byte_count as f32) / 1024.0;
+                if cap.is_streaming {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(100));
+                    let prog = match cap.expected_packets {
+                        Some(exp) => format!("RX {}/{exp} pkts • {kb:.1} KB", cap.packet_count),
+                        None => format!("RX {} pkts • {kb:.1} KB", cap.packet_count),
+                    };
+                    Frame::new()
+                        .fill(Color32::from_rgb(56, 40, 14))
+                        .stroke(Stroke::new(1.0, Color32::from_rgb(255, 169, 14)))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::symmetric(6, 2))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(prog)
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(Color32::from_rgb(255, 220, 145)),
+                            );
+                        });
+                } else if cap.is_complete {
+                    Frame::new()
+                        .fill(Color32::from_rgb(20, 48, 34))
+                        .stroke(Stroke::new(1.0, Color32::from_rgb(80, 210, 140)))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::symmetric(6, 2))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("{} pkts • {kb:.1} KB", cap.packet_count))
+                                        .monospace()
+                                        .size(10.5)
+                                        .color(Color32::from_rgb(160, 245, 195)),
+                                );
+                                if ui.small_button("Save Archive .syx").clicked() {
+                                    let dir = default_patches_dir();
+                                    let ts = std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map(|d| d.as_secs())
+                                        .unwrap_or(0);
+                                    let filename = format!(
+                                        "sc88pro_{}_{ts}.syx",
+                                        self.last_archive_slug
+                                    );
+                                    let path = dir.join(filename);
+                                    let bytes = state.syx_capture.bytes();
+                                    let res = std::fs::create_dir_all(&dir)
+                                        .and_then(|_| std::fs::write(&path, &bytes));
+                                    match res {
+                                        Ok(()) => {
+                                            ctx.set_status(format!(
+                                                "Saved {} ({} bytes) to {}",
+                                                cap.scope_label,
+                                                bytes.len(),
+                                                path.display()
+                                            ));
+                                        }
+                                        Err(e) => {
+                                            ctx.set_status(format!(
+                                                "Failed to save archive: {e}"
+                                            ));
+                                        }
+                                    }
+                                }
+                                if ui.small_button("X").on_hover_text("Dismiss capture").clicked() {
+                                    state.syx_capture.clear();
+                                }
+                            });
+                        });
+                } else if cap.packet_count == 0
+                    && ui
+                        .small_button("RX Idle (Clear)")
+                        .on_hover_text("No DT1 packets received yet — check MIDI OUT cable & OUT/THRU switch")
+                        .clicked()
+                {
+                    state.syx_capture.clear();
+                }
+            }
         });
     }
 
@@ -179,11 +359,51 @@ impl Sc88ProUi {
     ) {
         let state = ctx.device_state().clone();
         let any_solo = state.parts.iter().any(|p| p.soloed);
+        let viewport_w = (ui.available_width() - 14.0).max(240.0);
 
         egui::ScrollArea::both()
             .id_salt("mixer_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add(egui::Button::new("2D Mix Stage").selected(self.show_mix_stage))
+                        .on_hover_text("Toggle interactive Pan × Wet Send stereo mix stage")
+                        .clicked()
+                    {
+                        self.show_mix_stage = !self.show_mix_stage;
+                    }
+                    if self.show_mix_stage {
+                        ui.label(RichText::new("Y-Axis:").size(11.0).weak());
+                        for axis in [
+                            viz_ui::MixStageYAxis::Reverb,
+                            viz_ui::MixStageYAxis::Chorus,
+                            viz_ui::MixStageYAxis::Delay,
+                            viz_ui::MixStageYAxis::MaxWet,
+                        ] {
+                            if ui
+                                .selectable_label(self.mix_stage_y == axis, axis.label())
+                                .clicked()
+                            {
+                                self.mix_stage_y = axis;
+                            }
+                        }
+                    }
+                });
+
+                if self.show_mix_stage {
+                    ui.add_space(4.0);
+                    viz_ui::render_mix_stage(
+                        ui,
+                        device,
+                        &state,
+                        self.mix_stage_y,
+                        viewport_w,
+                        ctx,
+                    );
+                    ui.add_space(6.0);
+                }
+
                 egui::Grid::new("sc88pro_mixer_grid")
                     .striped(true)
                     .spacing([8.0, 4.0])
@@ -536,7 +756,14 @@ impl Sc88ProUi {
                                         });
                                     }
                                 });
-                                draw_tvf_plot(ui, (max_w - 20.0).max(120.0), p.cutoff, p.resonance);
+                                viz_ui::render_bipolar_delta_bars(
+                                    ui,
+                                    (max_w - 20.0).max(160.0),
+                                    "TVF Offset (relative, not absolute Hz)",
+                                    "-64",
+                                    "+63",
+                                    &[("Cutoff", p.cutoff), ("Reso", p.resonance)],
+                                );
                             },
                         );
 
@@ -577,12 +804,17 @@ impl Sc88ProUi {
                                         }
                                     }
                                 });
-                                draw_tva_envelope_plot(
+                                viz_ui::render_bipolar_delta_bars(
                                     ui,
-                                    (max_w - 20.0).max(120.0),
-                                    p.attack,
-                                    p.decay,
-                                    p.release,
+                                    (max_w - 20.0).max(160.0),
+                                    "TVA/TVF Env Offset (relative, not absolute ms)",
+                                    "Faster (-64)",
+                                    "Slower (+63)",
+                                    &[
+                                        ("Attack", p.attack),
+                                        ("Decay", p.decay),
+                                        ("Release", p.release),
+                                    ],
                                 );
                             },
                         );
@@ -1172,7 +1404,7 @@ impl Sc88ProUi {
                             );
                             for sub in NoteSubdivision::ALL {
                                 let target_ms = subdivision_ms(host_bpm, sub);
-                                let snapped_byte = nearest_global_delay_center_byte(target_ms);
+                                let snapped_byte = nearest_global_delay_center_byte(target_ms as f32);
                                 let actual_ms = global_delay_center_ms(snapped_byte);
                                 let is_cur = state.delay.time_center == snapped_byte;
                                 if ui
@@ -1297,7 +1529,128 @@ impl Sc88ProUi {
                                     value: to_rev,
                                 });
                             }
+
+                            let mut rat_l = state.delay.time_ratio_left;
+                            let rat_l_disp =
+                                format!("{:.0}%", global_delay_ratio_multiplier(rat_l) * 100.0);
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::DelayTimeRatioLeft,
+                                "Ratio L",
+                                &mut rat_l,
+                                0x01..=0x78,
+                                1,
+                                false,
+                                Color32::from_rgb(0x3F, 0x90, 0xDA),
+                                42.0,
+                                &rat_l_disp,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::DelayTimeRatioLeft,
+                                    value: rat_l,
+                                });
+                            }
+
+                            let mut rat_r = state.delay.time_ratio_right;
+                            let rat_r_disp =
+                                format!("{:.0}%", global_delay_ratio_multiplier(rat_r) * 100.0);
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::DelayTimeRatioRight,
+                                "Ratio R",
+                                &mut rat_r,
+                                0x01..=0x78,
+                                1,
+                                false,
+                                Color32::from_rgb(0xFF, 0xA9, 0x0E),
+                                42.0,
+                                &rat_r_disp,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::DelayTimeRatioRight,
+                                    value: rat_r,
+                                });
+                            }
+
+                            let mut lvl_l = state.delay.level_left;
+                            let lvl_l_disp = format!("{lvl_l}");
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::DelayLevelLeft,
+                                "Lvl L",
+                                &mut lvl_l,
+                                0..=127,
+                                0,
+                                false,
+                                Color32::from_rgb(0x3F, 0x90, 0xDA),
+                                42.0,
+                                &lvl_l_disp,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::DelayLevelLeft,
+                                    value: lvl_l,
+                                });
+                            }
+
+                            let mut lvl_c = state.delay.level_center;
+                            let lvl_c_disp = format!("{lvl_c}");
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::DelayLevelCenter,
+                                "Lvl C",
+                                &mut lvl_c,
+                                0..=127,
+                                127,
+                                false,
+                                Color32::from_rgb(205, 220, 235),
+                                42.0,
+                                &lvl_c_disp,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::DelayLevelCenter,
+                                    value: lvl_c,
+                                });
+                            }
+
+                            let mut lvl_r = state.delay.level_right;
+                            let lvl_r_disp = format!("{lvl_r}");
+                            if ctx.learnable_knob(
+                                ui,
+                                device,
+                                Sc88ProParamId::DelayLevelRight,
+                                "Lvl R",
+                                &mut lvl_r,
+                                0..=127,
+                                0,
+                                false,
+                                Color32::from_rgb(0xFF, 0xA9, 0x0E),
+                                42.0,
+                                &lvl_r_disp,
+                                None,
+                            ) {
+                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                    id: Sc88ProParamId::DelayLevelRight,
+                                    value: lvl_r,
+                                });
+                            }
                         });
+
+                        ui.add_space(6.0);
+                        viz_ui::render_global_delay_impulse_plot(
+                            ui,
+                            &state,
+                            host_bpm,
+                            (viewport_w - 24.0).min(780.0),
+                            112.0,
+                        );
                     },
                 );
 
@@ -1309,6 +1662,15 @@ impl Sc88ProUi {
                     "GLOBAL 2-BAND EQ (40 02 00..03)",
                     Color32::from_rgb(120, 215, 145),
                     |ui| {
+                        viz_ui::render_global_eq_bode_plot(
+                            ui,
+                            device,
+                            &state,
+                            (viewport_w - 24.0).min(780.0),
+                            126.0,
+                            ctx,
+                        );
+                        ui.add_space(6.0);
                         ui.horizontal_wrapped(|ui| {
                             let mut lf = state.eq.low_freq;
                             if ctx.learnable_combo(
@@ -1392,36 +1754,6 @@ impl Sc88ProUi {
                 );
             });
     }
-}
-
-/// Evaluates the SC-88Pro Global Delay Time Center (`0x01..=0x73`) piecewise table in ms.
-pub fn global_delay_center_ms(byte: u8) -> f64 {
-    let clamped = byte.clamp(0x01, 0x73);
-    for seg in &catalog().gs_params.delay_time_center_table {
-        if clamped >= seg.min_byte && clamped <= seg.max_byte {
-            let steps = f64::from(clamped - seg.min_byte);
-            return (f64::from(seg.min_ms) + steps * f64::from(seg.resolution_ms))
-                .min(f64::from(seg.max_ms));
-        }
-    }
-    f64::from(clamped)
-}
-
-/// Maps `target_ms` (clamped to hardware range) to the nearest valid Global Delay Time Center byte (`0x01..=0x73`).
-pub fn nearest_global_delay_center_byte(target_ms: f64) -> u8 {
-    let min_ms = global_delay_center_ms(0x01);
-    let max_ms = global_delay_center_ms(0x73);
-    let clamped = target_ms.clamp(min_ms, max_ms);
-    let mut best_byte = 0x01u8;
-    let mut best_err = f64::INFINITY;
-    for b in 0x01u8..=0x73u8 {
-        let err = (global_delay_center_ms(b) - clamped).abs();
-        if err < best_err {
-            best_err = err;
-            best_byte = b;
-        }
-    }
-    best_byte
 }
 
 fn render_activity_led(ui: &mut egui::Ui, intensity: f32, silenced: bool) {
@@ -1512,120 +1844,6 @@ pub(crate) fn hardware_module_frame(
         });
 }
 
-fn draw_tvf_plot(ui: &mut egui::Ui, max_w: f32, cutoff: u8, resonance: u8) {
-    let plot_w = ui.available_width().min(max_w).max(120.0);
-    let desired = Vec2::new(plot_w, 86.0);
-    let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
-    let painter = ui.painter_at(rect);
-
-    painter.rect_filled(rect, CornerRadius::same(4), Color32::from_gray(20));
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(4),
-        Stroke::new(1.0, Color32::from_gray(58)),
-        egui::StrokeKind::Inside,
-    );
-
-    let inner = rect.shrink(10.0);
-    let sample_curve = |cut: u8, res: u8, steps: usize| -> Vec<Pos2> {
-        let fc = 0.15 + (f32::from(cut) / 127.0) * 0.72;
-        let q_boost = ((f32::from(res) - 64.0) / 63.0).clamp(-1.0, 1.0);
-        let mut pts = Vec::with_capacity(steps + 1);
-        for i in 0..=steps {
-            let x_norm = (i as f32) / (steps as f32);
-            let ratio = x_norm / fc.max(0.05);
-            let rolloff = 1.0 / (1.0 + ratio.powi(4)).sqrt();
-            let peak_dist = (x_norm - fc) / 0.085;
-            let peak = (q_boost * 0.42) * (-peak_dist * peak_dist).exp();
-            let y_norm = (rolloff * 0.62 + peak).clamp(0.02, 0.96);
-            let px = inner.left() + x_norm * inner.width();
-            let py = inner.bottom() - y_norm * inner.height();
-            pts.push(Pos2::new(px, py));
-        }
-        pts
-    };
-
-    painter.add(egui::Shape::line(
-        sample_curve(64, 64, 64),
-        Stroke::new(1.2, Color32::from_gray(85)),
-    ));
-    painter.add(egui::Shape::line(
-        sample_curve(cutoff, resonance, 64),
-        Stroke::new(2.0, Color32::from_rgb(80, 195, 255)),
-    ));
-
-    painter.text(
-        Pos2::new(inner.left(), inner.top()),
-        egui::Align2::LEFT_TOP,
-        format!(
-            "TVF Cutoff {:+} / Reso {:+}",
-            i32::from(cutoff) - 64,
-            i32::from(resonance) - 64
-        ),
-        egui::FontId::monospace(10.0),
-        Color32::from_gray(190),
-    );
-}
-
-fn draw_tva_envelope_plot(ui: &mut egui::Ui, max_w: f32, attack: u8, decay: u8, release: u8) {
-    let plot_w = ui.available_width().min(max_w).max(120.0);
-    let desired = Vec2::new(plot_w, 86.0);
-    let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
-    let painter = ui.painter_at(rect);
-
-    painter.rect_filled(rect, CornerRadius::same(4), Color32::from_gray(20));
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(4),
-        Stroke::new(1.0, Color32::from_gray(58)),
-        egui::StrokeKind::Inside,
-    );
-
-    let inner = rect.shrink(10.0);
-    let env_points = |atk: u8, dec: u8, rel: u8| -> Vec<Pos2> {
-        let a_w = 0.04 + (f32::from(atk) / 127.0) * 0.24;
-        let d_w = 0.06 + (f32::from(dec) / 127.0) * 0.26;
-        let r_w = 0.06 + (f32::from(rel) / 127.0) * 0.28;
-        let s_end = (1.0 - r_w).max(a_w + d_w + 0.08).min(0.94);
-
-        let pt = |xn: f32, yn: f32| {
-            Pos2::new(
-                inner.left() + xn.clamp(0.0, 1.0) * inner.width(),
-                inner.bottom() - yn.clamp(0.0, 1.0) * inner.height(),
-            )
-        };
-        vec![
-            pt(0.0, 0.0),
-            pt(a_w, 0.92),
-            pt((a_w + d_w).min(s_end), 0.56),
-            pt(s_end, 0.56),
-            pt((s_end + r_w).min(1.0), 0.0),
-        ]
-    };
-
-    painter.add(egui::Shape::line(
-        env_points(64, 64, 64),
-        Stroke::new(1.2, Color32::from_gray(85)),
-    ));
-    painter.add(egui::Shape::line(
-        env_points(attack, decay, release),
-        Stroke::new(2.0, Color32::from_rgb(120, 230, 145)),
-    ));
-
-    painter.text(
-        Pos2::new(inner.left(), inner.top()),
-        egui::Align2::LEFT_TOP,
-        format!(
-            "ENV A:{:+} D:{:+} R:{:+}",
-            i32::from(attack) - 64,
-            i32::from(decay) - 64,
-            i32::from(release) - 64
-        ),
-        egui::FontId::monospace(10.0),
-        Color32::from_gray(190),
-    );
-}
-
 pub(crate) fn format_pan_gs(raw: u8) -> String {
     match raw {
         0 => "RND".to_string(),
@@ -1703,6 +1921,7 @@ pub(crate) fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Pos2;
     use midi_host_core::{HostPersistedState, MidiLearnEngine, OutboundQueue};
     use midi_host_ui::{render_host_toolbar, HostToolbarState};
 

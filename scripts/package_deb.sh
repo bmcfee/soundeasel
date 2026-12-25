@@ -49,7 +49,7 @@ fi
 
 # Extract workspace Cargo.toml version as fallback when --version is omitted or non-numeric.
 CARGO_VER="$(awk -F'"' '/^version *= *"/ { print $2; exit }' "${ROOT_DIR}/Cargo.toml")"
-CARGO_VER="${CARGO_VER:-0.4.0}"
+CARGO_VER="${CARGO_VER:-0.5.0}"
 
 # Normalize version into valid Debian version syntax (must start with a digit).
 if [[ -z "${RAW_VERSION}" ]]; then

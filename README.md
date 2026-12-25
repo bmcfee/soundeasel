@@ -12,13 +12,21 @@ A Rust hardware MIDI / SysEx synthesizer controller framework — delivered as *
 
 ## Screenshots
 
+### Roland SC-88Pro — Signal-Flow Graph, 2D Stereo Mix Stage & 16-Part Mixer
+
+![SoundEasel Roland SC-88Pro Signal-Flow, 2D Mix Stage & Mixer](assets/screenshots/sc88pro-mixer.png)
+
+### Roland SC-88Pro — Insertion Effect (EFX) Pedalboard & Bode Plot
+
+![SoundEasel Roland SC-88Pro Insertion Effect Pedalboard](assets/screenshots/efx.png)
+
+### Roland SC-88Pro — 3-Tap Stereo Delay Impulse & Global 2-Band EQ Bode
+
+![SoundEasel Roland SC-88Pro 3-Tap Delay Impulse & 2-Band EQ Bode](assets/screenshots/sc88pro-delay-eq.png)
+
 ### Roland SC-88Pro — 3-Pane Tone & Drum Browser
 
 ![SoundEasel Roland SC-88Pro Tone & Drum Browser](assets/screenshots/browser.png)
-
-### Roland SC-88Pro — Insertion Effect (EFX) Pedalboard
-
-![SoundEasel Roland SC-88Pro Insertion Effect Pedalboard](assets/screenshots/efx.png)
 
 ### Yamaha Reface DX — Interactive FM Algorithm Graph, 4-Op Envelopes & Sideband Ruler
 
@@ -35,10 +43,12 @@ A Rust hardware MIDI / SysEx synthesizer controller framework — delivered as *
 ### Supported Synthesizers
 
 #### Roland SC-88Pro
-- **16-Part Mixer & Stem Bouncing**: Per-part MIDI channel, real-time note activity LEDs, active tone/drum jump-to-browser, level, pan, Reverb/Chorus/Delay sends, Insertion Effect (EFX) assign toggle, and Mute/Solo wired directly to a stuck-note-safe `StemGate` for clean audio stem recording.
+- **Multitimbral Signal-Flow & EFX Topology Graph**: Collapsible overview strip showing `Direct` vs. `To EFX` part routing, live `Single` / `Dual Serial` / `Dual Parallel` EFX topologies, Global Reverb/Chorus/Delay sends and cross-sends, `2B EQ`, and `OUT1` / dry `OUT2` lanes with hover path highlighting and click-to-tab navigation.
+- **16-Part Mixer, 2D Stereo Mix Stage & Stem Bouncing**: Toggleable **2D Mix Stage** (`Pan × Wet Send` with selectable `Reverb`/`Chorus`/`Delay`/`Max Wet` Y-axis, radius scaled by `Level`, diamond drum markers, `Shift` fine precision, `Alt+drag`/scroll-wheel `Level`, and right-click MIDI Learn) paired with the 16-part mixer grid (channel, activity LEDs, jump-to-browser, sends, EFX assign, and stuck-note-safe `StemGate` Mute/Solo).
 - **3-Pane Tone & Drum Browser**: Browse all 1,117 unique preset tones (1,610 selectable entries) across **SC-88Pro**, **SC-88**, and **SC-55** maps grouped by GM/GS instrument family, base program, and variation bank (`CC#0` / `CC#32`), plus all 42 preset drum sets, one-click tone/drum-hit audition previews, GS drum note maps, and instant cross-family fuzzy search.
-- **Part Synth & Global FX Editors**: TVF Cutoff/Resonance, TVA/TVF Attack/Decay/Release, Vibrato LFO, Pitch Bend Range, Coarse/Fine Tune, Portamento, and Part FX sends with live vector filter/envelope plots, plus dedicated **Rev & Cho** and **Delay & EQ** tabs with BPM-to-ms delay subdivision buttons (`1/4`, `1/8`, `1/8D`, `1/16`, `1/16T`).
-- **64-Algorithm Insertion Effect (EFX) Pedalboard**: Data-driven hardware-style faceplates for all 64 SC-88Pro EFX algorithms styled after BOSS compact-pedal colors with draggable `::` panel headers, 8px grid snapping, signal-chain patch cables, and EFX Control Source/Depth 1 & 2 routing.
+- **Part Synth, 3-Tap Delay & 2-Band EQ Visualizations**: Centered bipolar delta bars (`-64 .. 0 [ROM Default] .. +63`) for relative GS TVF/TVA synth offsets, alongside **Rev & Cho** and **Delay & EQ** tabs featuring an interactive **Global 2-Band EQ Bode Plot** (draggable `200/400 Hz` and `3/6 kHz` shelving handles, dimmed with a bypass overlay in Double Module Mode) and a **Global 3-Tap Stereo Delay Impulse Plot** (`L`/`C`/`R` stems, polarity-aware feedback echoes, and host BPM subdivision ticks with `1/4`, `1/8`, `1/8D`, `1/16`, `1/16T` presets).
+- **64-Algorithm Insertion Effect (EFX) Pedalboard**: Data-driven hardware-style faceplates for all 64 SC-88Pro EFX algorithms styled after BOSS compact-pedal colors with draggable `::` panel headers, 8px grid snapping, signal-chain patch cables, EFX Control Source/Depth 1 & 2 routing, plus automatic **EFX Bode** (`Stereo-EQ`, `Spectrum`, `Enhancer`, `Phaser`, `Auto Wah`, `Lo-Fi 2`, and multi-FX 3-band EQs) and **EFX Multi-Tap Delay** impulse plots when applicable.
+- **Roland GS `DT1`/`RQ1` Hardware Sync & Scoped `.syx` Archiving**: Send active-session `RQ1` (`11h`) requests (`Pull Active Session (Part A + FX)`) or bulk `0C 00 00` archive pulls (`Archive User Memory (.syx)` / `Archive ALL`), ingest multi-byte GS `DT1` (`12h`) packets and channel CCs/Program Changes with strict zero-echo prevention, track live incoming `DT1` progress with one-click `Save Archive .syx`, and use **Live HW Sync** / direct CLAP `midir` **HW Sync Port** monitoring *(requires SC-88Pro MIDI OUT connected and rear/panel `MIDI OUT/THRU` switched to `OUT`, which requires a power cycle and disables MIDI THRU)*.
 - **Static DAW Bank Exports**: Pre-generated [exports/sc88pro.reabank](exports/sc88pro.reabank) (REAPER) and [exports/sc88pro.midnam](exports/sc88pro.midnam) (Ardour/Mixbus/Pro Tools).
 
 #### Yamaha Reface CS
@@ -74,10 +84,10 @@ A Rust hardware MIDI / SysEx synthesizer controller framework — delivered as *
 | Path | Description |
 | --- | --- |
 | [crates/midi-host-core](crates/midi-host-core) | Pure-Rust host primitives: `OutboundPacket`, dual-lane `OutboundQueue`, Roland/Yamaha 7-bit checksums, `SynthDevice` (with bidirectional pull/ingest hooks), `MidiLearnEngine`, diff Scenes / `StateHistory` / `AbBuffer`, `InputRouter` / `StemGate` / `AuditionScheduler`, `WireTelemetry` / `VoiceActivityTracker`, tempo subdivisions, `.syx` & paced `.mid` SMF export. |
-| [crates/midi-host-ui](crates/midi-host-ui) | Pure-`egui` shared theme, host toolbar (Pull from Hardware, Live HW Sync + activity LED, Import `.syx`, Scenes, Undo/Redo, A/B, Follow Part, Audition, Panic, Sync scopes, Setup `.mid` export, DIN telemetry strip), and MIDI-learnable knobs, faders, sliders, combos, and toggles with hardware-touch highlight rings shared identically by standalone and CLAP targets. |
+| [crates/midi-host-ui](crates/midi-host-ui) | Pure-`egui` shared theme, synth-agnostic visualization primitives (`viz`: colorblind-safe palette, log-frequency/time axis helpers, grid/painter utilities), host toolbar (Pull from Hardware, Live HW Sync + activity LED, Import `.syx`, Scenes, Undo/Redo, A/B, Follow Part, Audition, Panic, Sync scopes, Setup `.mid` export, DIN telemetry strip), and MIDI-learnable knobs, faders, sliders, combos, and toggles with hardware-touch highlight rings shared identically by standalone and CLAP targets. |
 | [crates/midi-host-standalone](crates/midi-host-standalone) | Generic `eframe` + `midir` standalone runner with separate Synth Hardware In/Out and Controller MIDI In ports, desktop `app_id` & window icons, manual BPM control, and optional Unix (ALSA / CoreMIDI) virtual MIDI input port. |
 | [crates/midi-host-clap](crates/midi-host-clap) | Reusable CLAP-only plugin shell built on `nice-plug`, `nice-plug-egui`, and lock-free `rtrb` SPSC ring buffers (`macro_1..macro_8` + `scene_select` automation, direct read-only `midir` `HW Sync Port` monitor + zero-echo `Host Track In` fallback, bidirectional `NoteEvent::MidiSysEx` ingestion without feedback loops, closed-GUI scene worker, transport tempo, telemetry, and `state_json` persistence). |
-| [crates/dev-sc88pro](crates/dev-sc88pro) | Roland SC-88Pro protocol driver, embedded Appendix JSON tables, state model, golden-byte tests, and `egui` UI. |
+| [crates/dev-sc88pro](crates/dev-sc88pro) | Roland SC-88Pro GS `DT1`/`RQ1` protocol driver, embedded Appendix JSON tables, backward-compatible state model, pure parameter-space Bode/delay/topology math (`sc88pro_viz`), golden-byte & ingestion tests, and `egui` visualizations & UI. |
 | [crates/dev-reface](crates/dev-reface) | Shared Yamaha `F0 43` SysEx codec (`yamaha.rs`), Yamaha Reface CS & Reface DX drivers, embedded Data List JSON tables, SoundMondo `.syx` library browser + DX 4×8 bank stager, golden-byte tests, and `egui` UIs. |
 | [crates/sc88pro-standalone](crates/sc88pro-standalone) | Standalone SC-88Pro desktop binary (`soundeasel-sc88pro`) plus CLI `smoke_test`. |
 | [crates/sc88pro-clap](crates/sc88pro-clap) | Thin CLAP-only `cdylib` target exporting `SoundEasel: Roland SC-88Pro` (`com.soundeasel.sc88pro`). |
@@ -144,13 +154,13 @@ make package-deb       # Builds dist/soundeasel_<version>_<arch>.deb
 1. Install the `.clap` bundles into your CLAP folder (or via the `.deb` package) and rescan plugins in your DAW.
 2. Insert **SoundEasel: Roland SC-88Pro**, **SoundEasel — Yamaha Reface CS**, or **SoundEasel — Yamaha Reface DX** on a MIDI track.
 3. Route the track's **MIDI Hardware Output** to the MIDI port connected to your synthesizer (make sure SysEx output is enabled on that MIDI device in your DAW preferences).
-4. For **Reface CS / DX bidirectional pull & Live Hardware Sync**, either select your synth's USB-MIDI port directly in the plugin toolbar's **HW Sync Port** dropdown (recommended in REAPER — opens a read-only `midir` monitor outside REAPER's track MIDI bus to eliminate feedback loops) and enable **Live HW Sync**, or leave **HW Sync Port** on **Host Track In (fallback)** and route your synth's MIDI input into the track (recognized hardware CCs, PCs, and SysEx are ingested and consumed with zero echo).
+4. For **SC-88Pro / Reface CS / DX bidirectional pull, `.syx` archiving, and Live Hardware Sync**, either select your synth's MIDI/USB-MIDI input port directly in the plugin toolbar's **HW Sync Port** dropdown (recommended in REAPER — opens a read-only `midir` monitor outside REAPER's track MIDI bus to eliminate feedback loops and stay ready for SysEx pulls) and enable **Live HW Sync** (if desired), or leave **HW Sync Port** on **Host Track In (fallback)** and route your synth's MIDI input into the track (recognized hardware CCs, PCs, and SysEx are ingested and consumed with zero echo). *(For SC-88Pro pulls/sync, connect its MIDI OUT port and set the hardware `MIDI OUT/THRU` switch to `OUT` + power cycle.)*
 5. Incoming track notes, pitch bend, sustain (`CC#64`), and unmapped CCs pass straight through, while UI edits, **Macro 1–8** / **Scene Select** automation lanes, and learned CCs emit coalesced/paced MIDI and SysEx directly onto the track's MIDI output.
 6. Saving your DAW project stores the full synth state, 16 scenes, and MIDI Learn bindings inside the project; reopening automatically queues a paced hardware sync when **Auto-Sync on Load** is enabled.
 
 ### Using the Standalone Apps
 
-1. Launch any SoundEasel app (from your desktop application menu or via `soundeasel-sc88pro`, `soundeasel-reface-cs`, `soundeasel-reface-dx`) and select your synth under **Synth Out** (and **Synth In** on Reface CS/DX for **Pull from Hardware** and **Live HW Sync**). Toggle **Live HW Sync** in the toolbar to automatically enable `MIDI Control = ON` on the synth and mirror physical controls into the UI in real time.
+1. Launch any SoundEasel app (from your desktop application menu or via `soundeasel-sc88pro`, `soundeasel-reface-cs`, `soundeasel-reface-dx`) and select your synth under **Synth Out** and **Synth In** (for **Pull from Hardware**, SC-88Pro **Pull / Backup** `.syx` archiving, and **Live HW Sync**). Toggle **Live HW Sync** in the toolbar to mirror incoming physical controls into the UI in real time (automatically enabling `MIDI Control = ON` on Reface CS/DX; on SC-88Pro, connect MIDI OUT and set `MIDI OUT/THRU` to `OUT` + power cycle).
 2. Optionally select a separate MIDI keyboard/controller under **Ctrl In** for MIDI CC Learn, Context Bank, and MIDI Scene Trigger control.
 3. On Linux/macOS, enable the virtual MIDI input toggle to expose an ALSA/CoreMIDI virtual MIDI input port so REAPER, Renoise, or another sequencer can send notes through the standalone editor for clean note + SysEx merging onto a single hardware port.
 4. On Reface CS/DX, open the left **Library / Banks** sidebar to browse SoundMondo or custom `.syx` folders (click **Open...** for a native OS folder picker, star favorites, use Up/Down arrows to audition patches, and on Reface DX stage voices across Banks 1–4).

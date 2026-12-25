@@ -1,9 +1,156 @@
 //! Serializable Roland SC-88Pro synthesizer state model.
 
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
 use serde::{Deserialize, Serialize};
 
 use crate::data::ToneMap;
 use crate::protocol::DEFAULT_DEVICE_ID;
+
+fn default_true() -> bool {
+    true
+}
+
+/// Snapshot of an active or completed raw `.syx` bulk-dump capture buffer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SyxCaptureSnapshot {
+    pub armed: bool,
+    pub scope_label: String,
+    pub expected_packets: Option<usize>,
+    pub packet_count: usize,
+    pub byte_count: usize,
+    pub is_streaming: bool,
+    pub is_complete: bool,
+}
+
+#[derive(Debug, Default)]
+struct SyxCaptureBuffer {
+    armed: bool,
+    scope_label: String,
+    expected_packets: Option<usize>,
+    packet_count: usize,
+    raw_bytes: Vec<u8>,
+    started_at: Option<Instant>,
+    last_packet_at: Option<Instant>,
+}
+
+/// Shared, `#[serde(skip)]` handle for verbatim `.syx` bulk-dump capture.
+///
+/// Cloning shares the underlying buffer (`Arc`), and `PartialEq`/`Eq` always
+/// yield `true` so undo history, scene diffs, and patch round-trip equality
+/// compare only synthesizer parameter state.
+#[derive(Clone, Debug, Default)]
+pub struct SyxCaptureHandle {
+    inner: Arc<Mutex<SyxCaptureBuffer>>,
+}
+
+impl PartialEq for SyxCaptureHandle {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for SyxCaptureHandle {}
+
+impl SyxCaptureHandle {
+    /// Arms a fresh `.syx` archive capture for `scope_label`.
+    pub fn arm(&self, scope_label: impl Into<String>, expected_packets: Option<usize>) {
+        if let Ok(mut buf) = self.inner.lock() {
+            buf.armed = true;
+            buf.scope_label = scope_label.into();
+            buf.expected_packets = expected_packets;
+            buf.packet_count = 0;
+            buf.raw_bytes.clear();
+            buf.started_at = Some(Instant::now());
+            buf.last_packet_at = None;
+        }
+    }
+
+    /// Clears any captured `.syx` data and disarms capture.
+    pub fn clear(&self) {
+        if let Ok(mut buf) = self.inner.lock() {
+            *buf = SyxCaptureBuffer::default();
+        }
+    }
+
+    /// Records a checksum-verified incoming `DT1` frame verbatim when capture is
+    /// armed or when `is_bulk_addr` indicates a bulk-dump frame (`08/28..2B/48..59 xx xx`).
+    pub fn record_dt1_frame(&self, raw: &[u8], is_bulk_addr: bool) {
+        let Ok(mut buf) = self.inner.lock() else {
+            return;
+        };
+        let now = Instant::now();
+        if !buf.armed {
+            if !is_bulk_addr {
+                return;
+            }
+            buf.armed = true;
+            buf.scope_label = "Bulk Dump".to_string();
+            buf.expected_packets = None;
+            buf.packet_count = 0;
+            buf.raw_bytes.clear();
+            buf.started_at = Some(now);
+            buf.last_packet_at = None;
+        } else if !is_bulk_addr
+            && buf.packet_count > 0
+            && buf
+                .last_packet_at
+                .is_some_and(|t| now.duration_since(t) >= Duration::from_millis(1500))
+        {
+            // Previous capture finished; do not append unrelated single DT1 edits.
+            return;
+        } else if is_bulk_addr
+            && buf.packet_count > 0
+            && buf.scope_label == "Bulk Dump"
+            && buf
+                .last_packet_at
+                .is_some_and(|t| now.duration_since(t) >= Duration::from_millis(1500))
+        {
+            // New passive bulk dump started after previous completed.
+            buf.packet_count = 0;
+            buf.raw_bytes.clear();
+            buf.started_at = Some(now);
+        }
+
+        buf.raw_bytes.extend_from_slice(raw);
+        buf.packet_count += 1;
+        buf.last_packet_at = Some(now);
+    }
+
+    /// Returns a non-blocking status snapshot of the capture buffer.
+    pub fn snapshot(&self) -> SyxCaptureSnapshot {
+        let Ok(buf) = self.inner.lock() else {
+            return SyxCaptureSnapshot::default();
+        };
+        let since_last = buf.last_packet_at.map(|t| t.elapsed());
+        let is_streaming = buf.armed
+            && (since_last.is_some_and(|d| d < Duration::from_millis(1500))
+                || (buf.packet_count == 0
+                    && buf
+                        .started_at
+                        .is_some_and(|t| t.elapsed() < Duration::from_secs(3))));
+        let is_complete =
+            buf.packet_count > 0 && since_last.is_some_and(|d| d >= Duration::from_millis(1500));
+        SyxCaptureSnapshot {
+            armed: buf.armed,
+            scope_label: buf.scope_label.clone(),
+            expected_packets: buf.expected_packets,
+            packet_count: buf.packet_count,
+            byte_count: buf.raw_bytes.len(),
+            is_streaming,
+            is_complete,
+        }
+    }
+
+    /// Clones the captured `.syx` bytes for saving to disk.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.inner
+            .lock()
+            .map(|buf| buf.raw_bytes.clone())
+            .unwrap_or_default()
+    }
+}
 
 /// Per-part SC-88Pro state (16 parts per port).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -287,15 +434,30 @@ pub struct Sc88ProState {
     /// 16 multi-timbral parts.
     pub parts: [PartState; 16],
     /// Global Reverb state.
+    #[serde(default)]
     pub reverb: ReverbState,
     /// Global Chorus state.
+    #[serde(default)]
     pub chorus: ChorusState,
     /// Global Delay state.
+    #[serde(default)]
     pub delay: DelayState,
     /// Global 2-band Equalizer state.
+    #[serde(default)]
     pub eq: EqState,
     /// Insertion Effect (EFX) state.
+    #[serde(default)]
     pub efx: EfxState,
+    /// System Mode Set (`00 00 7F`: `false` = MODE-1 Single Module, `true` = MODE-2 Double Module).
+    /// When active, Global 2-Band EQ and Global Delay are bypassed by SC-88Pro hardware.
+    #[serde(default)]
+    pub double_module_mode: bool,
+    /// Accept incoming Roland GS `DT1` SysEx regardless of Device ID (`true` for `.syx` imports & plug-and-play RX).
+    #[serde(default = "default_true")]
+    pub omni_device_rx: bool,
+    /// Verbatim `.syx` raw capture handle for bulk dump archiving.
+    #[serde(skip)]
+    pub syx_capture: SyxCaptureHandle,
 }
 
 impl Default for Sc88ProState {
@@ -310,6 +472,9 @@ impl Default for Sc88ProState {
             delay: DelayState::default(),
             eq: EqState::default(),
             efx: EfxState::default(),
+            double_module_mode: false,
+            omni_device_rx: true,
+            syx_capture: SyxCaptureHandle::default(),
         }
     }
 }

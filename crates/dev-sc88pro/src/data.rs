@@ -240,6 +240,16 @@ pub struct DelayTimeRange {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+pub struct BulkDumpRequestEntry {
+    pub id: String,
+    pub name: String,
+    pub address_bytes: [u8; 3],
+    pub size_bytes: [u8; 3],
+    pub packet_count: usize,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 pub struct GsParamCatalog {
     pub device: String,
     pub source: String,
@@ -249,6 +259,8 @@ pub struct GsParamCatalog {
     pub port_b_address_msb: u8,
     pub sections: GsParamSections,
     pub delay_time_center_table: Vec<DelayTimeRange>,
+    #[serde(default)]
+    pub bulk_dump_requests: Vec<BulkDumpRequestEntry>,
 }
 
 /// Complete deserialized Roland SC-88Pro Appendix catalog.
