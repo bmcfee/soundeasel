@@ -8,7 +8,9 @@
 
 use std::f32::consts::TAU;
 
-use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
+use egui::{
+    Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2,
+};
 use midi_host_ui::HostUiContext;
 
 use crate::cs::{RefaceCs, RefaceCsCmd, RefaceCsParamId};
@@ -103,8 +105,15 @@ pub fn render_cs_viz_workspace(
             out.osc_pad_rect = render_cs_osc_workspace(ui, device, ctx, &snap, left_w);
             ui.add_space(gap);
             ui.vertical(|ui| {
-                out.bode_rect =
-                    render_cs_bode_and_ruler(ui, device, ctx, cfg, &snap, eval.effective_cutoff_hz, right_w);
+                out.bode_rect = render_cs_bode_and_ruler(
+                    ui,
+                    device,
+                    ctx,
+                    cfg,
+                    &snap,
+                    eval.effective_cutoff_hz,
+                    right_w,
+                );
                 ui.add_space(4.0);
                 let (plot_r, ruler_r, handles) =
                     render_cs_envelope_plot(ui, device, ctx, cfg, &snap, right_w);
@@ -464,7 +473,13 @@ fn draw_osc_schematic(
                 Vec2::new((w * 0.42).min(96.0), 21.0),
             );
             let sum_c = Pos2::new(b_saw.right() + 26.0, cy);
-            draw_box(b_saw, "5× SAW", "Mod:Detune", COLOR_PRIMARY_BLUE, lfo_osc_active);
+            draw_box(
+                b_saw,
+                "5× SAW",
+                "Mod:Detune",
+                COLOR_PRIMARY_BLUE,
+                lfo_osc_active,
+            );
             draw_box(b_sub, "SUB -1oct", "Tex:Lvl", COLOR_SECONDARY_AMBER, false);
             painter.circle(
                 sum_c,
@@ -472,11 +487,38 @@ fn draw_osc_schematic(
                 Color32::from_rgb(24, 30, 38),
                 Stroke::new(1.2, COLOR_PRIMARY_BLUE),
             );
-            painter.text(sum_c, egui::Align2::CENTER_CENTER, "+", egui::FontId::monospace(10.0), Color32::WHITE);
-            painter.line_segment([Pos2::new(b_saw.right(), b_saw.center().y), Pos2::new(sum_c.x - 8.0, cy - 3.0)], Stroke::new(1.2, COLOR_PRIMARY_BLUE));
-            painter.line_segment([Pos2::new(b_sub.right(), b_sub.center().y), Pos2::new(sum_c.x - 8.0, cy + 3.0)], Stroke::new(1.2, COLOR_SECONDARY_AMBER));
-            painter.line_segment([Pos2::new(sum_c.x + 8.0, cy), Pos2::new(x_out - 4.0, cy)], Stroke::new(1.4, COLOR_PRIMARY_BLUE));
-            draw_arrowhead(painter, Pos2::new(x_out - 2.0, cy), Vec2::X, 5.0, COLOR_PRIMARY_BLUE);
+            painter.text(
+                sum_c,
+                egui::Align2::CENTER_CENTER,
+                "+",
+                egui::FontId::monospace(10.0),
+                Color32::WHITE,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(b_saw.right(), b_saw.center().y),
+                    Pos2::new(sum_c.x - 8.0, cy - 3.0),
+                ],
+                Stroke::new(1.2, COLOR_PRIMARY_BLUE),
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(b_sub.right(), b_sub.center().y),
+                    Pos2::new(sum_c.x - 8.0, cy + 3.0),
+                ],
+                Stroke::new(1.2, COLOR_SECONDARY_AMBER),
+            );
+            painter.line_segment(
+                [Pos2::new(sum_c.x + 8.0, cy), Pos2::new(x_out - 4.0, cy)],
+                Stroke::new(1.4, COLOR_PRIMARY_BLUE),
+            );
+            draw_arrowhead(
+                painter,
+                Pos2::new(x_out - 2.0, cy),
+                Vec2::X,
+                5.0,
+                COLOR_PRIMARY_BLUE,
+            );
         }
         CsOscType::Pulse => {
             let b_pwm = Rect::from_min_size(
@@ -488,26 +530,94 @@ fn draw_osc_schematic(
                 Vec2::new((w * 0.42).min(96.0), 21.0),
             );
             let sum_c = Pos2::new(b_pwm.right() + 26.0, cy);
-            draw_box(b_pwm, "PWM", "Mod:Width", COLOR_PRIMARY_BLUE, lfo_osc_active);
+            draw_box(
+                b_pwm,
+                "PWM",
+                "Mod:Width",
+                COLOR_PRIMARY_BLUE,
+                lfo_osc_active,
+            );
             draw_box(b_sq2, "SQ 2", "Tex:Pitch", COLOR_SECONDARY_AMBER, false);
-            painter.circle(sum_c, 8.0, Color32::from_rgb(24, 30, 38), Stroke::new(1.2, COLOR_PRIMARY_BLUE));
-            painter.text(sum_c, egui::Align2::CENTER_CENTER, "+", egui::FontId::monospace(10.0), Color32::WHITE);
-            painter.line_segment([Pos2::new(b_pwm.right(), b_pwm.center().y), Pos2::new(sum_c.x - 8.0, cy - 3.0)], Stroke::new(1.2, COLOR_PRIMARY_BLUE));
-            painter.line_segment([Pos2::new(b_sq2.right(), b_sq2.center().y), Pos2::new(sum_c.x - 8.0, cy + 3.0)], Stroke::new(1.2, COLOR_SECONDARY_AMBER));
-            painter.line_segment([Pos2::new(sum_c.x + 8.0, cy), Pos2::new(x_out - 4.0, cy)], Stroke::new(1.4, COLOR_PRIMARY_BLUE));
-            draw_arrowhead(painter, Pos2::new(x_out - 2.0, cy), Vec2::X, 5.0, COLOR_PRIMARY_BLUE);
+            painter.circle(
+                sum_c,
+                8.0,
+                Color32::from_rgb(24, 30, 38),
+                Stroke::new(1.2, COLOR_PRIMARY_BLUE),
+            );
+            painter.text(
+                sum_c,
+                egui::Align2::CENTER_CENTER,
+                "+",
+                egui::FontId::monospace(10.0),
+                Color32::WHITE,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(b_pwm.right(), b_pwm.center().y),
+                    Pos2::new(sum_c.x - 8.0, cy - 3.0),
+                ],
+                Stroke::new(1.2, COLOR_PRIMARY_BLUE),
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(b_sq2.right(), b_sq2.center().y),
+                    Pos2::new(sum_c.x - 8.0, cy + 3.0),
+                ],
+                Stroke::new(1.2, COLOR_SECONDARY_AMBER),
+            );
+            painter.line_segment(
+                [Pos2::new(sum_c.x + 8.0, cy), Pos2::new(x_out - 4.0, cy)],
+                Stroke::new(1.4, COLOR_PRIMARY_BLUE),
+            );
+            draw_arrowhead(
+                painter,
+                Pos2::new(x_out - 2.0, cy),
+                Vec2::X,
+                5.0,
+                COLOR_PRIMARY_BLUE,
+            );
         }
         CsOscType::Sync => {
             let bw = ((w - 72.0) * 0.46).clamp(58.0, 88.0);
-            let b1 = Rect::from_center_size(Pos2::new(rect.left() + 8.0 + bw * 0.5, cy), Vec2::new(bw, 32.0));
-            let b2 = Rect::from_center_size(Pos2::new(b1.right() + 34.0 + bw * 0.5, cy), Vec2::new(bw, 32.0));
+            let b1 = Rect::from_center_size(
+                Pos2::new(rect.left() + 8.0 + bw * 0.5, cy),
+                Vec2::new(bw, 32.0),
+            );
+            let b2 = Rect::from_center_size(
+                Pos2::new(b1.right() + 34.0 + bw * 0.5, cy),
+                Vec2::new(bw, 32.0),
+            );
             draw_box(b1, "OSC 1", "Master", COLOR_SECONDARY_AMBER, false);
             draw_box(b2, "OSC 2", "Tex/Mod", COLOR_PRIMARY_BLUE, lfo_osc_active);
-            painter.line_segment([Pos2::new(b1.right(), cy), Pos2::new(b2.left() - 3.0, cy)], Stroke::new(1.5, COLOR_SECONDARY_AMBER));
-            draw_arrowhead(painter, Pos2::new(b2.left(), cy), Vec2::X, 5.0, COLOR_SECONDARY_AMBER);
-            painter.text(Pos2::new(0.5 * (b1.right() + b2.left()), cy - 8.0), egui::Align2::CENTER_CENTER, "sync", egui::FontId::monospace(7.5), COLOR_SECONDARY_AMBER);
-            painter.line_segment([Pos2::new(b2.right(), cy), Pos2::new(x_out - 4.0, cy)], Stroke::new(1.4, COLOR_PRIMARY_BLUE));
-            draw_arrowhead(painter, Pos2::new(x_out - 2.0, cy), Vec2::X, 5.0, COLOR_PRIMARY_BLUE);
+            painter.line_segment(
+                [Pos2::new(b1.right(), cy), Pos2::new(b2.left() - 3.0, cy)],
+                Stroke::new(1.5, COLOR_SECONDARY_AMBER),
+            );
+            draw_arrowhead(
+                painter,
+                Pos2::new(b2.left(), cy),
+                Vec2::X,
+                5.0,
+                COLOR_SECONDARY_AMBER,
+            );
+            painter.text(
+                Pos2::new(0.5 * (b1.right() + b2.left()), cy - 8.0),
+                egui::Align2::CENTER_CENTER,
+                "sync",
+                egui::FontId::monospace(7.5),
+                COLOR_SECONDARY_AMBER,
+            );
+            painter.line_segment(
+                [Pos2::new(b2.right(), cy), Pos2::new(x_out - 4.0, cy)],
+                Stroke::new(1.4, COLOR_PRIMARY_BLUE),
+            );
+            draw_arrowhead(
+                painter,
+                Pos2::new(x_out - 2.0, cy),
+                Vec2::X,
+                5.0,
+                COLOR_PRIMARY_BLUE,
+            );
         }
         CsOscType::RingMod => {
             let b1 = Rect::from_min_size(
@@ -521,24 +631,95 @@ fn draw_osc_schematic(
             let mul_c = Pos2::new(b1.right() + 26.0, cy);
             draw_box(b1, "OSC 1", "Tex:F1", COLOR_PRIMARY_BLUE, false);
             draw_box(b2, "OSC 2", "Mod:F2", COLOR_SECONDARY_AMBER, lfo_osc_active);
-            painter.circle(mul_c, 8.5, Color32::from_rgb(24, 30, 38), Stroke::new(1.3, COLOR_ALERT_VERMILION));
-            painter.text(mul_c, egui::Align2::CENTER_CENTER, "×", egui::FontId::monospace(10.5), Color32::WHITE);
-            painter.line_segment([Pos2::new(b1.right(), b1.center().y), Pos2::new(mul_c.x - 8.5, cy - 3.0)], Stroke::new(1.2, COLOR_PRIMARY_BLUE));
-            painter.line_segment([Pos2::new(b2.right(), b2.center().y), Pos2::new(mul_c.x - 8.5, cy + 3.0)], Stroke::new(1.2, COLOR_SECONDARY_AMBER));
-            painter.line_segment([Pos2::new(mul_c.x + 8.5, cy), Pos2::new(x_out - 4.0, cy)], Stroke::new(1.4, COLOR_PRIMARY_BLUE));
-            draw_arrowhead(painter, Pos2::new(x_out - 2.0, cy), Vec2::X, 5.0, COLOR_PRIMARY_BLUE);
+            painter.circle(
+                mul_c,
+                8.5,
+                Color32::from_rgb(24, 30, 38),
+                Stroke::new(1.3, COLOR_ALERT_VERMILION),
+            );
+            painter.text(
+                mul_c,
+                egui::Align2::CENTER_CENTER,
+                "×",
+                egui::FontId::monospace(10.5),
+                Color32::WHITE,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(b1.right(), b1.center().y),
+                    Pos2::new(mul_c.x - 8.5, cy - 3.0),
+                ],
+                Stroke::new(1.2, COLOR_PRIMARY_BLUE),
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(b2.right(), b2.center().y),
+                    Pos2::new(mul_c.x - 8.5, cy + 3.0),
+                ],
+                Stroke::new(1.2, COLOR_SECONDARY_AMBER),
+            );
+            painter.line_segment(
+                [Pos2::new(mul_c.x + 8.5, cy), Pos2::new(x_out - 4.0, cy)],
+                Stroke::new(1.4, COLOR_PRIMARY_BLUE),
+            );
+            draw_arrowhead(
+                painter,
+                Pos2::new(x_out - 2.0, cy),
+                Vec2::X,
+                5.0,
+                COLOR_PRIMARY_BLUE,
+            );
         }
         CsOscType::Fm => {
             let bw = ((w - 72.0) * 0.46).clamp(58.0, 88.0);
-            let b_mod = Rect::from_center_size(Pos2::new(rect.left() + 8.0 + bw * 0.5, cy), Vec2::new(bw, 32.0));
-            let b_car = Rect::from_center_size(Pos2::new(b_mod.right() + 34.0 + bw * 0.5, cy), Vec2::new(bw, 32.0));
-            draw_box(b_mod, "OSC 2", "Mod:Ratio", COLOR_SECONDARY_AMBER, lfo_osc_active);
+            let b_mod = Rect::from_center_size(
+                Pos2::new(rect.left() + 8.0 + bw * 0.5, cy),
+                Vec2::new(bw, 32.0),
+            );
+            let b_car = Rect::from_center_size(
+                Pos2::new(b_mod.right() + 34.0 + bw * 0.5, cy),
+                Vec2::new(bw, 32.0),
+            );
+            draw_box(
+                b_mod,
+                "OSC 2",
+                "Mod:Ratio",
+                COLOR_SECONDARY_AMBER,
+                lfo_osc_active,
+            );
             draw_box(b_car, "OSC 1", "Carrier", COLOR_PRIMARY_BLUE, false);
-            painter.line_segment([Pos2::new(b_mod.right(), cy), Pos2::new(b_car.left() - 3.0, cy)], Stroke::new(1.5, COLOR_SECONDARY_AMBER));
-            draw_arrowhead(painter, Pos2::new(b_car.left(), cy), Vec2::X, 5.0, COLOR_SECONDARY_AMBER);
-            painter.text(Pos2::new(0.5 * (b_mod.right() + b_car.left()), cy - 8.0), egui::Align2::CENTER_CENTER, "FM", egui::FontId::monospace(8.0), COLOR_SECONDARY_AMBER);
-            painter.line_segment([Pos2::new(b_car.right(), cy), Pos2::new(x_out - 4.0, cy)], Stroke::new(1.4, COLOR_PRIMARY_BLUE));
-            draw_arrowhead(painter, Pos2::new(x_out - 2.0, cy), Vec2::X, 5.0, COLOR_PRIMARY_BLUE);
+            painter.line_segment(
+                [
+                    Pos2::new(b_mod.right(), cy),
+                    Pos2::new(b_car.left() - 3.0, cy),
+                ],
+                Stroke::new(1.5, COLOR_SECONDARY_AMBER),
+            );
+            draw_arrowhead(
+                painter,
+                Pos2::new(b_car.left(), cy),
+                Vec2::X,
+                5.0,
+                COLOR_SECONDARY_AMBER,
+            );
+            painter.text(
+                Pos2::new(0.5 * (b_mod.right() + b_car.left()), cy - 8.0),
+                egui::Align2::CENTER_CENTER,
+                "FM",
+                egui::FontId::monospace(8.0),
+                COLOR_SECONDARY_AMBER,
+            );
+            painter.line_segment(
+                [Pos2::new(b_car.right(), cy), Pos2::new(x_out - 4.0, cy)],
+                Stroke::new(1.4, COLOR_PRIMARY_BLUE),
+            );
+            draw_arrowhead(
+                painter,
+                Pos2::new(x_out - 2.0, cy),
+                Vec2::X,
+                5.0,
+                COLOR_PRIMARY_BLUE,
+            );
         }
     }
 
@@ -1037,7 +1218,11 @@ fn render_cs_envelope_plot(
                         cfg.env_log_time = false;
                     }
 
-                    ui.label(RichText::new("Hold:").size(9.5).color(Color32::from_gray(185)));
+                    ui.label(
+                        RichText::new("Hold:")
+                            .size(9.5)
+                            .color(Color32::from_gray(185)),
+                    );
                     ui.add(
                         egui::DragValue::new(&mut cfg.note_hold_s)
                             .range(0.25..=4.0)
@@ -1129,8 +1314,8 @@ fn render_cs_envelope_plot(
                         any_drag = true;
                         if let Some(ptr) = h_resp.interact_pointer_pos() {
                             let target_t = px_to_t(ptr.x);
-                            let target_y = ((plot.bottom() - ptr.y) / plot.height().max(1.0))
-                                .clamp(0.0, 1.0);
+                            let target_y =
+                                ((plot.bottom() - ptr.y) / plot.height().max(1.0)).clamp(0.0, 1.0);
                             match idx {
                                 0 => {
                                     let p = RefaceCsParamId::EgAttack;
@@ -1142,15 +1327,23 @@ fn render_cs_envelope_plot(
                                 }
                                 1 => {
                                     let pd = RefaceCsParamId::EgDecay;
-                                    let vd = cs_eg_seconds_to_param((target_t - traj.t_attack).max(0.001));
+                                    let vd = cs_eg_seconds_to_param(
+                                        (target_t - traj.t_attack).max(0.001),
+                                    );
                                     if vd != snap.decay {
-                                        ctx.push_cmd(RefaceCsCmd::SetParam { param: pd, value: vd });
+                                        ctx.push_cmd(RefaceCsCmd::SetParam {
+                                            param: pd,
+                                            value: vd,
+                                        });
                                         ctx.unlatch_param(device, &pd);
                                     }
                                     let ps = RefaceCsParamId::EgSustain;
                                     let vs = (target_y * 127.0).round().clamp(0.0, 127.0) as u8;
                                     if vs != snap.sustain {
-                                        ctx.push_cmd(RefaceCsCmd::SetParam { param: ps, value: vs });
+                                        ctx.push_cmd(RefaceCsCmd::SetParam {
+                                            param: ps,
+                                            value: vs,
+                                        });
                                         ctx.unlatch_param(device, &ps);
                                     }
                                 }
@@ -1158,7 +1351,10 @@ fn render_cs_envelope_plot(
                                     let ps = RefaceCsParamId::EgSustain;
                                     let vs = (target_y * 127.0).round().clamp(0.0, 127.0) as u8;
                                     if vs != snap.sustain {
-                                        ctx.push_cmd(RefaceCsCmd::SetParam { param: ps, value: vs });
+                                        ctx.push_cmd(RefaceCsCmd::SetParam {
+                                            param: ps,
+                                            value: vs,
+                                        });
                                         ctx.unlatch_param(device, &ps);
                                     }
                                 }
@@ -1168,7 +1364,10 @@ fn render_cs_envelope_plot(
                                         (target_t - traj.t_release_start).max(0.001),
                                     );
                                     if vr != snap.release {
-                                        ctx.push_cmd(RefaceCsCmd::SetParam { param: pr, value: vr });
+                                        ctx.push_cmd(RefaceCsCmd::SetParam {
+                                            param: pr,
+                                            value: vr,
+                                        });
                                         ctx.unlatch_param(device, &pr);
                                     }
                                 }
@@ -1177,10 +1376,23 @@ fn render_cs_envelope_plot(
                     }
 
                     let tip = match idx {
-                        0 => format!("Attack: {} ({})", snap.attack, format_time_short(cs_eg_param_to_seconds(snap.attack))),
-                        1 => format!("Decay: {} ({}), Sustain: {}", snap.decay, format_time_short(cs_eg_param_to_seconds(snap.decay)), snap.sustain),
+                        0 => format!(
+                            "Attack: {} ({})",
+                            snap.attack,
+                            format_time_short(cs_eg_param_to_seconds(snap.attack))
+                        ),
+                        1 => format!(
+                            "Decay: {} ({}), Sustain: {}",
+                            snap.decay,
+                            format_time_short(cs_eg_param_to_seconds(snap.decay)),
+                            snap.sustain
+                        ),
                         2 => format!("Sustain: {} ({:.0}%)", snap.sustain, traj.sustain * 100.0),
-                        _ => format!("Release: {} ({})", snap.release, format_time_short(cs_eg_param_to_seconds(snap.release))),
+                        _ => format!(
+                            "Release: {} ({})",
+                            snap.release,
+                            format_time_short(cs_eg_param_to_seconds(snap.release))
+                        ),
                     };
                     h_resp.clone().on_hover_text(tip);
                     h_states[idx] = (pt, h_resp.hovered(), h_resp.dragged());
@@ -1203,7 +1415,11 @@ fn render_cs_envelope_plot(
 
                 // ---- Paint Envelope Canvas ----
                 let painter = ui.painter_at(full_rect);
-                painter.rect_filled(full_rect, CornerRadius::same(4), Color32::from_rgb(13, 16, 21));
+                painter.rect_filled(
+                    full_rect,
+                    CornerRadius::same(4),
+                    Color32::from_rgb(13, 16, 21),
+                );
                 painter.rect_filled(
                     ruler_rect,
                     CornerRadius {
@@ -1254,7 +1470,10 @@ fn render_cs_envelope_plot(
                 let hold_x = t_to_px(cfg.note_hold_s);
                 draw_dashed_polyline(
                     &painter,
-                    &[Pos2::new(hold_x, plot.top()), Pos2::new(hold_x, plot.bottom())],
+                    &[
+                        Pos2::new(hold_x, plot.top()),
+                        Pos2::new(hold_x, plot.bottom()),
+                    ],
                     Stroke::new(1.0, color_with_alpha(COLOR_SECONDARY_AMBER, 0.55)),
                     3.5,
                     3.0,
@@ -1285,7 +1504,8 @@ fn render_cs_envelope_plot(
 
                 // Target-anchored LFO -> Amp vertical modulation band over AEG sustain segment
                 if snap.lfo_assign == CsLfoAssign::Amp && snap.lfo_depth > 0 {
-                    let sus_eval = evaluate_cs_envelopes_at(snap, cfg.note_hold_s, traj.t_decay_end);
+                    let sus_eval =
+                        evaluate_cs_envelopes_at(snap, cfg.note_hold_s, traj.t_decay_end);
                     let amp_mod = (f32::from(snap.lfo_depth) / 127.0) * 0.45 * sus_eval.aeg;
                     let y_top = y_to_px((sus_eval.aeg + amp_mod).min(1.0));
                     let y_bot = y_to_px((sus_eval.aeg - amp_mod).max(0.0));
@@ -1331,13 +1551,14 @@ fn render_cs_envelope_plot(
 
                 // A / D / S / R handles
                 for &(pt, hov, drg) in &h_states {
-                    let r = if drg { 5.8 } else if hov { 5.0 } else { 4.0 };
-                    painter.circle(
-                        pt,
-                        r,
-                        COLOR_PRIMARY_BLUE,
-                        Stroke::new(1.4, Color32::WHITE),
-                    );
+                    let r = if drg {
+                        5.8
+                    } else if hov {
+                        5.0
+                    } else {
+                        4.0
+                    };
+                    painter.circle(pt, r, COLOR_PRIMARY_BLUE, Stroke::new(1.4, Color32::WHITE));
                 }
 
                 // Scrubber cursor + intersection dots
@@ -1369,7 +1590,8 @@ pub fn render_cs_lfo_preview(ui: &mut egui::Ui, snap: &CsSynthSnapshot, width: f
     let audio_rate = is_lfo_audio_rate(snap.lfo_speed);
     let active = snap.lfo_assign != CsLfoAssign::Off && snap.lfo_depth > 0;
     if active {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(33));
     }
 
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width.max(110.0), 30.0), Sense::hover());
@@ -1432,7 +1654,11 @@ pub fn render_cs_lfo_preview(ui: &mut egui::Ui, snap: &CsSynthSnapshot, width: f
     }
     resp.on_hover_text(format!(
         "LFO rate ≈ {hz:.2} Hz{}",
-        if audio_rate { " (Audio-Rate FM/AM range)" } else { "" }
+        if audio_rate {
+            " (Audio-Rate FM/AM range)"
+        } else {
+            ""
+        }
     ));
 }
 
@@ -1565,7 +1791,10 @@ pub fn render_cs_effect_mini_plot(
                 .map(|&(x, y)| {
                     let u = 0.5 * (x + 1.0);
                     let v = 0.5 * (y + 1.0);
-                    Pos2::new(plot.left() + u * plot.width(), plot.bottom() - v * plot.height())
+                    Pos2::new(
+                        plot.left() + u * plot.width(),
+                        plot.bottom() - v * plot.height(),
+                    )
                 })
                 .collect();
             painter.add(Shape::line(pts, Stroke::new(1.7, COLOR_ALERT_VERMILION)));
@@ -1626,7 +1855,11 @@ pub fn render_cs_effect_mini_plot(
                 CornerRadius::same(2),
                 Color32::from_rgba_unmultiplied(14, 17, 23, 215),
             );
-            painter.galley(badge.min + Vec2::new(2.0, 1.0), galley, Color32::from_gray(220));
+            painter.galley(
+                badge.min + Vec2::new(2.0, 1.0),
+                galley,
+                Color32::from_gray(220),
+            );
         }
         CsEffectPlot::ModFilter { points, is_phaser } => {
             let pts: Vec<Pos2> = points

@@ -30,7 +30,13 @@ fn emit_dt1_if_diff(
     out: &mut OutboundQueue,
 ) {
     if val != default_val {
-        out.push(encode_gs_dt1(state.port, state.device_id, addr, &[val], true));
+        out.push(encode_gs_dt1(
+            state.port,
+            state.device_id,
+            addr,
+            &[val],
+            true,
+        ));
     }
 }
 
@@ -142,9 +148,8 @@ pub(super) fn emit_part_diff_for_slice(
     emit_dt1_if_diff(to, [msb, mid, 0x16], p.key_shift, fp.key_shift, out);
     if p.pitch_offset_fine_tenths != fp.pitch_offset_fine_tenths {
         if group_b {
-            let nibs = crate::protocol::pitch_offset_fine_tenths_to_nibbles(
-                p.pitch_offset_fine_tenths,
-            );
+            let nibs =
+                crate::protocol::pitch_offset_fine_tenths_to_nibbles(p.pitch_offset_fine_tenths);
             out.push(encode_part_group_dt1(
                 to.port,
                 to.device_id,
@@ -201,8 +206,6 @@ pub(super) fn emit_part_diff_for_slice(
         fp.effective_pan_byte(),
         out,
     );
-    let mut temp_from = to.clone_single_part(from_parts, part_idx);
-    let mut temp_to = to.clone_single_part(to_parts, part_idx);
     for spec in PART_PARAM_SPECS {
         let id = (spec.make_id)(part_idx);
         if matches!(
@@ -225,12 +228,11 @@ pub(super) fn emit_part_diff_for_slice(
         }
         if let Some(mut addr) = Sc88Pro::param_gs_address(&id) {
             addr[0] = msb;
-            let tv = Sc88Pro::get_param_raw(&temp_to, &id).unwrap_or(0);
-            let fv = Sc88Pro::get_param_raw(&temp_from, &id).unwrap_or(0);
+            let tv = Sc88Pro::get_part_param_raw(p, &id).unwrap_or(0);
+            let fv = Sc88Pro::get_part_param_raw(fp, &id).unwrap_or(0);
             emit_dt1_if_diff(to, addr, tv, fv, out);
         }
     }
-    let _ = (&mut temp_from, &mut temp_to);
     for src in ModSource::ALL {
         for dst in ModDest::ALL {
             let to_v = if src == ModSource::Bend && dst == ModDest::Pitch {
@@ -253,8 +255,7 @@ pub(super) fn emit_part_diff_for_slice(
         }
     }
     if force_efx_toggle || p.efx_enabled != fp.efx_enabled {
-        if let Some(mut addr) =
-            Sc88Pro::param_gs_address(&Sc88ProParamId::PartEfxEnabled(part_idx))
+        if let Some(mut addr) = Sc88Pro::param_gs_address(&Sc88ProParamId::PartEfxEnabled(part_idx))
         {
             addr[0] = msb;
             emit_dt1_always(to, addr, u8::from(p.efx_enabled), true, out);
@@ -291,18 +292,6 @@ fn effective_level_on_slice(parts: &[PartState; 16], part: u8) -> u8 {
         0
     } else {
         p.level
-    }
-}
-
-trait PartViewHelper {
-    fn clone_single_part(&self, slice: &[PartState; 16], part_idx: u8) -> Sc88ProState;
-}
-
-impl PartViewHelper for Sc88ProState {
-    fn clone_single_part(&self, slice: &[PartState; 16], part_idx: u8) -> Sc88ProState {
-        let mut s = Sc88ProState::default();
-        s.parts[usize::from(part_idx)] = slice[usize::from(part_idx)].clone();
-        s
     }
 }
 
@@ -355,7 +344,8 @@ fn sanitize_part_slice(parts: &mut [PartState; 16]) {
         p.mod_matrix.sanitize();
         let bend_pitch = p.effective_bend_pitch().clamp(0x40, 0x58);
         p.pitch_bend_range = bend_pitch;
-        p.mod_matrix.set(ModSource::Bend, ModDest::Pitch, bend_pitch);
+        p.mod_matrix
+            .set(ModSource::Bend, ModDest::Pitch, bend_pitch);
         p.fine_tune &= 0x7F;
         p.pitch_offset_fine_tenths = p.pitch_offset_fine_tenths.clamp(-120, 120);
         p.vel_sense_depth &= 0x7F;
@@ -454,11 +444,7 @@ pub(super) fn sanitize_state_impl(state: &mut Sc88ProState) {
     }
 }
 
-pub(super) fn diff_states_impl(
-    from: &Sc88ProState,
-    to: &Sc88ProState,
-    out: &mut OutboundQueue,
-) {
+pub(super) fn diff_states_impl(from: &Sc88ProState, to: &Sc88ProState, out: &mut OutboundQueue) {
     if to.double_module_mode != from.double_module_mode {
         out.push_sysex_with_min_cooldown(
             encode_gs_dt1(
@@ -559,15 +545,7 @@ pub(super) fn diff_states_impl(
 
     if to.double_module_mode || to.parts_b != from.parts_b {
         for part_idx in 0u8..16u8 {
-            emit_part_diff_for_slice(
-                &from.parts_b,
-                to,
-                part_idx,
-                true,
-                false,
-                false,
-                out,
-            );
+            emit_part_diff_for_slice(&from.parts_b, to, part_idx, true, false, false, out);
         }
     }
 
@@ -672,8 +650,7 @@ pub(super) fn sync_scope_impl(
                 &[state.efx.type_msb, state.efx.type_lsb],
                 false,
             ));
-            if let Some(algo) = catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)
-            {
+            if let Some(algo) = catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb) {
                 for param in &algo.parameters {
                     if (1..=20).contains(&param.param_index) {
                         let val = state.efx.params[usize::from(param.param_index - 1)];

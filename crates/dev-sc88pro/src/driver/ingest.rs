@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 use crate::data::{catalog, ToneMap};
 use crate::protocol::{
     advance_gs_address, encode_gs_rq1_on_port, gs_block_to_part, master_tune_nibbles_to_tenths,
-    master_tune_tenths_to_nibbles, parse_gs_dt1, part_ctrl_addr_mid, part_ext_addr_mid,
-    part_patch_addr_mid, pitch_offset_fine_nibbles_to_tenths,
+    master_tune_tenths_to_nibbles, parse_gs_dt1, parse_roland_dt1, part_ctrl_addr_mid,
+    part_ext_addr_mid, part_patch_addr_mid, pitch_offset_fine_nibbles_to_tenths,
     pitch_offset_fine_tenths_to_nibbles, sanitize_patch_name_bytes, sanitize_voice_reserves,
-    unpack_lcd_bitmap_16x16, DISPLAY_MODEL_ID, DT1_COMMAND_ID, ROLAND_MANUFACTURER_ID,
+    unpack_lcd_bitmap_16x16, DISPLAY_MODEL_ID,
 };
 use crate::state::{
     source_byte_to_tone_map, user_instrument_key, DrumNoteField, ModSource, Sc88ProState,
@@ -280,29 +280,13 @@ fn ingest_gs_sysex(
     raw_msg: &[u8],
 ) -> IngestOutcome<Sc88ProParamId> {
     // Handle Roland LCD Frame Draw / Display Model ID 0x45 (10 00 00 text, 10 0p 00/40 bitmap)
-    if raw_msg.len() >= 11
-        && raw_msg[0] == 0xF0
-        && raw_msg.last().copied() == Some(0xF7)
-        && raw_msg[1] == ROLAND_MANUFACTURER_ID
-        && raw_msg[3] == DISPLAY_MODEL_ID
-        && raw_msg[4] == DT1_COMMAND_ID
-    {
-        let dev_id = raw_msg[2] & 0x7F;
-        if !state.omni_device_rx && dev_id != state.device_id {
+    if let Some(lcd) = parse_roland_dt1(raw_msg, DISPLAY_MODEL_ID) {
+        if !state.omni_device_rx && lcd.device_id != state.device_id {
             return IngestOutcome::Ignored;
         }
-        let body = &raw_msg[5..raw_msg.len() - 2];
-        let cs = raw_msg[raw_msg.len() - 2];
-        if body.iter().any(|&b| b > 0x7F)
-            || cs > 0x7F
-            || midi_host_core::checksum::roland_7bit(body) != cs
-        {
-            return IngestOutcome::Ignored;
-        }
-        let addr = [body[0], body[1], body[2]];
-        let data = &body[3..];
-        if addr == [0x10, 0x00, 0x00] && !data.is_empty() {
-            state.lcd_text = data
+        if lcd.addr == [0x10, 0x00, 0x00] && !lcd.data.is_empty() {
+            state.lcd_text = lcd
+                .data
                 .iter()
                 .take(32)
                 .map(|&b| {
@@ -318,9 +302,9 @@ fn ingest_gs_sysex(
                 request_pull: false,
             };
         }
-        if matches!(addr, [0x10, 0x01..=0x05, 0x00 | 0x40]) && data.len() == 64 {
+        if matches!(lcd.addr, [0x10, 0x01..=0x05, 0x00 | 0x40]) && lcd.data.len() == 64 {
             let mut buf = [0u8; 64];
-            for (i, &b) in data.iter().enumerate() {
+            for (i, &b) in lcd.data.iter().enumerate() {
                 buf[i] = b & 0x1F;
             }
             state.lcd_bitmap = unpack_lcd_bitmap_16x16(&buf);
@@ -411,20 +395,26 @@ fn ingest_gs_sysex(
             [0x21, bb @ 0x00..=0x19, rr] if !is_group_b => {
                 let d_idx = usize::from((bb >> 4) & 0x01);
                 let field_nib = bb & 0x0F;
-                let slot = state.user_memory.drum_sets[d_idx]
-                    .get_or_insert_with(UserDrumSetSlot::default);
+                let slot =
+                    state.user_memory.drum_sets[d_idx].get_or_insert_with(UserDrumSetSlot::default);
                 if field_nib == 0 && rr < 12 {
                     let mut chars: [u8; 12] = [b' '; 12];
                     for (slot_b, b) in chars.iter_mut().zip(slot.name.bytes()) {
                         *slot_b = b;
                     }
-                    chars[usize::from(rr)] = if (0x20..=0x7F).contains(&val) { val } else { b' ' };
+                    chars[usize::from(rr)] = if (0x20..=0x7F).contains(&val) {
+                        val
+                    } else {
+                        b' '
+                    };
                     slot.name = String::from_utf8_lossy(&chars)
                         .trim_end_matches(' ')
                         .to_string();
                 } else if let Some(field) = DrumNoteField::from_addr_nibble(field_nib) {
                     let (lo, hi) = field.bounds();
-                    slot.notes.get_mut_or_default(rr).set(field, val.clamp(lo, hi));
+                    slot.notes
+                        .get_mut_or_default(rr)
+                        .set(field, val.clamp(lo, hi));
                 }
                 mutated = true;
                 multi_param = true;
@@ -446,8 +436,11 @@ fn ingest_gs_sysex(
                 for (b_slot, b) in chars.iter_mut().zip(slot.name.bytes()) {
                     *b_slot = b;
                 }
-                chars[usize::from(sub - 0x08)] =
-                    if (0x20..=0x7F).contains(&val) { val } else { b' ' };
+                chars[usize::from(sub - 0x08)] = if (0x20..=0x7F).contains(&val) {
+                    val
+                } else {
+                    b' '
+                };
                 slot.name = String::from_utf8_lossy(&chars)
                     .trim_end_matches(' ')
                     .to_string();
@@ -460,8 +453,11 @@ fn ingest_gs_sysex(
                 mutated = true;
             }
             [0x40, 0x01, sub @ 0x00..=0x0F] if !is_group_b => {
-                patch_buf[usize::from(sub)] =
-                    if (0x20..=0x7F).contains(&val) { val } else { b' ' };
+                patch_buf[usize::from(sub)] = if (0x20..=0x7F).contains(&val) {
+                    val
+                } else {
+                    b' '
+                };
                 patch_touched = true;
                 mutated = true;
                 multi_param = true;
@@ -483,9 +479,8 @@ fn ingest_gs_sysex(
                         (&state.parts, &mut pof_nibbles_a, &mut pof_touched_a)
                     };
                     if !touched[p] {
-                        nibs[p] = pitch_offset_fine_tenths_to_nibbles(
-                            parts[p].pitch_offset_fine_tenths,
-                        );
+                        nibs[p] =
+                            pitch_offset_fine_tenths_to_nibbles(parts[p].pitch_offset_fine_tenths);
                         touched[p] = true;
                     }
                     nibs[p][usize::from(sub - 0x17)] = val & 0x0F;
@@ -503,7 +498,8 @@ fn ingest_gs_sysex(
             [0x40, 0x03, 0x01] if !is_group_b => {
                 state.efx.type_lsb = val;
                 state.efx.params = [0u8; 20];
-                if let Some(algo) = catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)
+                if let Some(algo) =
+                    catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)
                 {
                     for param in &algo.parameters {
                         if (1..=20).contains(&param.param_index) {

@@ -138,12 +138,7 @@ pub fn init_part(state: &mut Sc88ProState, part: u8) {
 }
 
 /// Applies bounded musical randomization across selected sections of `part` and/or `state.efx`.
-pub fn randomize_section(
-    state: &mut Sc88ProState,
-    part: u8,
-    seed: u64,
-    opts: RandomizeOptions,
-) {
+pub fn randomize_section(state: &mut Sc88ProState, part: u8, seed: u64, opts: RandomizeOptions) {
     if part >= 16 {
         return;
     }

@@ -414,11 +414,24 @@ impl Sc88ProUi {
                 }
             }
             ui.separator();
-            ui.label(RichText::new("Raw Bulk Dump Archive (.syx)").size(10.5).weak());
+            ui.label(
+                RichText::new("Raw Bulk Dump Archive (.syx)")
+                    .size(10.5)
+                    .weak(),
+            );
             for (label, scope) in [
-                ("Archive Active Session (GS 2, .syx)", Sc88ProPullScope::ActiveSession),
-                ("Archive User Instruments (.syx)", Sc88ProPullScope::UserInstruments),
-                ("Archive User Drum Sets (.syx)", Sc88ProPullScope::UserDrumSets),
+                (
+                    "Archive Active Session (GS 2, .syx)",
+                    Sc88ProPullScope::ActiveSession,
+                ),
+                (
+                    "Archive User Instruments (.syx)",
+                    Sc88ProPullScope::UserInstruments,
+                ),
+                (
+                    "Archive User Drum Sets (.syx)",
+                    Sc88ProPullScope::UserDrumSets,
+                ),
                 ("Archive User Effects (.syx)", Sc88ProPullScope::UserEffects),
                 ("Archive User Patches (.syx)", Sc88ProPullScope::UserPatches),
                 ("Archive ALL (~25s, .syx)", Sc88ProPullScope::All),
@@ -496,10 +509,8 @@ impl Sc88ProUi {
                                     .duration_since(std::time::UNIX_EPOCH)
                                     .map(|d| d.as_secs())
                                     .unwrap_or(0);
-                                let filename = format!(
-                                    "sc88pro_{}_{ts}.syx",
-                                    self.last_archive_slug
-                                );
+                                let filename =
+                                    format!("sc88pro_{}_{ts}.syx", self.last_archive_slug);
                                 let path = dir.join(filename);
                                 let bytes = state.syx_capture.bytes();
                                 let res = std::fs::create_dir_all(&dir)
@@ -514,13 +525,15 @@ impl Sc88ProUi {
                                         ));
                                     }
                                     Err(e) => {
-                                        ctx.set_status(format!(
-                                            "Failed to save archive: {e}"
-                                        ));
+                                        ctx.set_status(format!("Failed to save archive: {e}"));
                                     }
                                 }
                             }
-                            if ui.small_button("X").on_hover_text("Dismiss capture").clicked() {
+                            if ui
+                                .small_button("X")
+                                .on_hover_text("Dismiss capture")
+                                .clicked()
+                            {
                                 state.syx_capture.clear();
                             }
                         });
@@ -622,7 +635,10 @@ pub(crate) fn render_part_strip(
             format!("P{:02}", i + 1)
         };
         let text = if is_sel {
-            RichText::new(lbl).monospace().strong().color(Color32::WHITE)
+            RichText::new(lbl)
+                .monospace()
+                .strong()
+                .color(Color32::WHITE)
         } else if p.efx_enabled {
             RichText::new(lbl)
                 .monospace()

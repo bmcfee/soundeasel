@@ -720,7 +720,10 @@ mod tests {
         let mut q = OutboundQueue::default();
 
         // First step emits CC 64 once; subsequent steps emit nothing because quantized value is unchanged
-        assert_eq!(eng.step_duration(Duration::from_millis(50), 120.0, 0, 0.0, &mut q), 1);
+        assert_eq!(
+            eng.step_duration(Duration::from_millis(50), 120.0, 0, 0.0, &mut q),
+            1
+        );
         assert_eq!(drain_ccs(&mut q), vec![64]);
         for _ in 0..10 {
             assert_eq!(
@@ -793,7 +796,11 @@ mod tests {
         eng.step_duration(Duration::from_millis(1), 120.0, 0, 0.0, &mut q);
         let vals = drain_ccs(&mut q);
         assert_eq!(vals.len(), 1);
-        assert!(vals[0] <= 2, "expected retriggered phase near 0, got {}", vals[0]);
+        assert!(
+            vals[0] <= 2,
+            "expected retriggered phase near 0, got {}",
+            vals[0]
+        );
     }
 
     #[test]
@@ -826,7 +833,10 @@ mod tests {
         let halved_count = measure(0.75);
         let paused_count = measure(0.90);
 
-        assert!(normal_count >= 9, "expected ~10 packets at 20Hz over 0.5s, got {normal_count}");
+        assert!(
+            normal_count >= 9,
+            "expected ~10 packets at 20Hz over 0.5s, got {normal_count}"
+        );
         assert!(
             halved_count < normal_count && halved_count >= 4,
             "expected halved rate at 0.75 utilization: normal={normal_count}, halved={halved_count}"
@@ -841,9 +851,21 @@ mod tests {
             ModLaneConfig::default_for_lane(3),
         ]);
         let mut q = OutboundQueue::default();
-        assert_eq!(eng.step_duration(Duration::from_millis(50), 120.0, 0, 0.90, &mut q), 0);
-        assert_eq!(eng.snapshot().lanes[0].backpressure, ModBackpressure::Paused);
-        assert_eq!(eng.step_duration(Duration::from_millis(50), 120.0, 0, 0.40, &mut q), 1);
-        assert_eq!(eng.snapshot().lanes[0].backpressure, ModBackpressure::Normal);
+        assert_eq!(
+            eng.step_duration(Duration::from_millis(50), 120.0, 0, 0.90, &mut q),
+            0
+        );
+        assert_eq!(
+            eng.snapshot().lanes[0].backpressure,
+            ModBackpressure::Paused
+        );
+        assert_eq!(
+            eng.step_duration(Duration::from_millis(50), 120.0, 0, 0.40, &mut q),
+            1
+        );
+        assert_eq!(
+            eng.snapshot().lanes[0].backpressure,
+            ModBackpressure::Normal
+        );
     }
 }

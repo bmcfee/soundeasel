@@ -36,7 +36,9 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
             "--list" | "-l" => args.list_only = true,
             "--dry-run" => args.dry_run = true,
             "--port" | "-p" => {
-                let val = it.next().ok_or("--port requires an index or name substring")?;
+                let val = it
+                    .next()
+                    .ok_or("--port requires an index or name substring")?;
                 args.port_selector = Some(val);
             }
             "--cooldown-ms" => {
@@ -136,7 +138,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             Some(sel) => {
                 if let Ok(idx) = sel.parse::<usize>() {
                     if idx >= ports.len() {
-                        return Err(format!("Port index {idx} out of range (0..{})", ports.len()).into());
+                        return Err(
+                            format!("Port index {idx} out of range (0..{})", ports.len()).into(),
+                        );
                     }
                     idx
                 } else {
@@ -185,7 +189,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("SC-88Pro: European Pf", ToneMap::Sc88Pro, 16u8, 0u8),
     ];
     for (label, map, bank_msb, program) in map_tones {
-        println!("Selecting {label} (CC#0={bank_msb}, CC#32={}, PC={program})", map.bank_lsb());
+        println!(
+            "Selecting {label} (CC#0={bank_msb}, CC#32={}, PC={program})",
+            map.bank_lsb()
+        );
         dev.apply_edit(
             &mut state,
             Sc88ProCmd::SelectTone {

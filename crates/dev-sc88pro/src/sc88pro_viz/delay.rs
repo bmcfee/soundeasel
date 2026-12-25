@@ -228,13 +228,7 @@ pub fn compute_efx_delay_taps(efx_def: &EfxDef, values: &[u8]) -> Option<Vec<Del
                 right: amp_r,
                 is_feedback: false,
             });
-            append_feedback_train(
-                &mut taps,
-                tm_c,
-                amp_c.max(amp_l),
-                amp_c.max(amp_r),
-                fb,
-            );
+            append_feedback_train(&mut taps, tm_c, amp_c.max(amp_l), amp_c.max(amp_r), fb);
         }
         // 24: 4 Tap Delay (Table 2)
         (0x01, 0x53) => {
@@ -340,8 +334,7 @@ fn append_feedback_train(
     base_r: f32,
     fb: f32,
 ) {
-    if fb.abs() < 1e-4 || (base_l.abs() < FEEDBACK_FLOOR_AMP && base_r.abs() < FEEDBACK_FLOOR_AMP)
-    {
+    if fb.abs() < 1e-4 || (base_l.abs() < FEEDBACK_FLOOR_AMP && base_r.abs() < FEEDBACK_FLOOR_AMP) {
         return;
     }
     let mut gain = fb;

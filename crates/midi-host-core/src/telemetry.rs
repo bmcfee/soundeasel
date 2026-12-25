@@ -76,10 +76,7 @@ impl WireTelemetry {
     /// Returns total transmitted bytes across the trailing 1.0-second window.
     #[inline]
     pub fn bytes_per_sec(&self) -> u32 {
-        self.buckets
-            .iter()
-            .copied()
-            .fold(0u32, u32::saturating_add)
+        self.buckets.iter().copied().fold(0u32, u32::saturating_add)
     }
 
     /// Returns DIN MIDI wire utilization (`bytes_per_sec / 3125.0`).
@@ -103,7 +100,11 @@ impl WireTelemetry {
     }
 
     /// Captures a lightweight, Copy-able [`TelemetrySnapshot`] for UI rendering.
-    pub fn snapshot(&self, pending_sysex: usize, voices: &VoiceActivityTracker) -> TelemetrySnapshot {
+    pub fn snapshot(
+        &self,
+        pending_sysex: usize,
+        voices: &VoiceActivityTracker,
+    ) -> TelemetrySnapshot {
         TelemetrySnapshot {
             bytes_per_sec: self.bytes_per_sec(),
             peak_bytes_per_sec: self.peak_bytes_per_sec(),

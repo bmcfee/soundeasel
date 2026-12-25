@@ -89,7 +89,10 @@ where
             .field("active_scene", &self.active_scene)
             .field("scene_trigger", &self.scene_trigger)
             .field("hardware_sync_enabled", &self.hardware_sync_enabled)
-            .field("hardware_monitor_port_name", &self.hardware_monitor_port_name)
+            .field(
+                "hardware_monitor_port_name",
+                &self.hardware_monitor_port_name,
+            )
             .field("modulators", &self.modulators)
             .finish()
     }
@@ -142,8 +145,8 @@ impl<D: SynthDevice> HostPersistedState<D> {
         self.scenes.resize(NUM_SCENE_SLOTS, None);
         self.scene_trigger.sanitize();
         if let Some(idx) = self.active_scene {
-            let valid = usize::from(idx) < NUM_SCENE_SLOTS
-                && self.scenes[usize::from(idx)].is_some();
+            let valid =
+                usize::from(idx) < NUM_SCENE_SLOTS && self.scenes[usize::from(idx)].is_some();
             if !valid {
                 self.active_scene = None;
             }
@@ -301,10 +304,8 @@ mod tests {
 
     #[test]
     fn persisted_state_serde_roundtrip() {
-        let mut state = HostPersistedState::<DummyDevice>::for_device(
-            &DummyDevice,
-            DummyState { level: 96 },
-        );
+        let mut state =
+            HostPersistedState::<DummyDevice>::for_device(&DummyDevice, DummyState { level: 96 });
         state
             .midi_learn
             .bind(MidiBindingKey::channel_cc(0, 74), DummyParam::Level);

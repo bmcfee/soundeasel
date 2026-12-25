@@ -218,7 +218,12 @@ fn render_autowah_pedal(
     let filter_env: Vec<&EfxParameter> = algo
         .parameters
         .iter()
-        .filter(|p| matches!(p.name.as_str(), "Fil Type" | "Polarity" | "Sens" | "Manual" | "Peak"))
+        .filter(|p| {
+            matches!(
+                p.name.as_str(),
+                "Fil Type" | "Polarity" | "Sens" | "Manual" | "Peak"
+            )
+        })
         .collect();
     let lfo: Vec<&EfxParameter> = algo
         .parameters
@@ -232,9 +237,25 @@ fn render_autowah_pedal(
         .collect();
 
     let panels = vec![
-        make_param_panel("FILTER & ENVELOPE", aw, None, Some(true), filter_env, "", rack_w),
+        make_param_panel(
+            "FILTER & ENVELOPE",
+            aw,
+            None,
+            Some(true),
+            filter_env,
+            "",
+            rack_w,
+        ),
         make_param_panel("AUTO LFO", boss_theme_trem(), None, None, lfo, "", rack_w),
-        make_param_panel("TONE & OUTPUT", boss_theme_out(), None, None, out, "", rack_w),
+        make_param_panel(
+            "TONE & OUTPUT",
+            boss_theme_out(),
+            None,
+            None,
+            out,
+            "",
+            rack_w,
+        ),
     ];
 
     render_draggable_rack(
@@ -276,7 +297,9 @@ fn render_rotary_cabinet(
     let motor_out: Vec<&EfxParameter> = algo
         .parameters
         .iter()
-        .filter(|p| matches!(p.name.as_str(), "Speed" | "Separate") || is_post_eq_or_output(&p.name))
+        .filter(|p| {
+            matches!(p.name.as_str(), "Speed" | "Separate") || is_post_eq_or_output(&p.name)
+        })
         .collect();
 
     let woofer_theme = BossTheme {
@@ -284,9 +307,25 @@ fn render_rotary_cabinet(
         accent: Color32::from_rgb(100, 185, 248),
     };
     let panels = vec![
-        make_param_panel("WOOFER (LOW ROTOR)", woofer_theme, None, None, low_params, "", rack_w),
+        make_param_panel(
+            "WOOFER (LOW ROTOR)",
+            woofer_theme,
+            None,
+            None,
+            low_params,
+            "",
+            rack_w,
+        ),
         make_param_panel("HORN (HIGH ROTOR)", rt, None, None, hi_params, "", rack_w),
-        make_param_panel("MOTOR, EQ & OUT", boss_theme_out(), None, None, motor_out, "", rack_w),
+        make_param_panel(
+            "MOTOR, EQ & OUT",
+            boss_theme_out(),
+            None,
+            None,
+            motor_out,
+            "",
+            rack_w,
+        ),
     ];
 
     render_draggable_rack(
@@ -338,7 +377,15 @@ fn render_hexa_chorus_pedal(
     let panels = vec![
         make_param_panel("CHORUS CORE", cho, None, Some(true), core, "", rack_w),
         make_param_panel("6-VOICE SPREAD", dev_theme, None, None, dev, "", rack_w),
-        make_param_panel("TONE & OUTPUT", boss_theme_out(), None, None, out, "", rack_w),
+        make_param_panel(
+            "TONE & OUTPUT",
+            boss_theme_out(),
+            None,
+            None,
+            out,
+            "",
+            rack_w,
+        ),
     ];
 
     render_draggable_rack(
@@ -387,7 +434,15 @@ fn render_tremolo_chorus_pedal(
     let panels = vec![
         make_param_panel("CHORUS", cho, None, Some(true), cho_p, "", rack_w),
         make_param_panel("TREMOLO", trem, None, Some(true), trem_p, "", rack_w),
-        make_param_panel("TONE & OUTPUT", boss_theme_out(), None, None, out_p, "", rack_w),
+        make_param_panel(
+            "TONE & OUTPUT",
+            boss_theme_out(),
+            None,
+            None,
+            out_p,
+            "",
+            rack_w,
+        ),
     ];
 
     render_draggable_rack(
@@ -434,8 +489,24 @@ fn render_mod_delay_pedal(
 
     let panels = vec![
         make_param_panel("DELAY & FEEDBACK", dly, None, Some(true), dly_p, "", rack_w),
-        make_param_panel("MODULATION", boss_theme_chorus(), None, None, mod_p, "", rack_w),
-        make_param_panel("TONE & OUTPUT", boss_theme_out(), None, None, out_p, "", rack_w),
+        make_param_panel(
+            "MODULATION",
+            boss_theme_chorus(),
+            None,
+            None,
+            mod_p,
+            "",
+            rack_w,
+        ),
+        make_param_panel(
+            "TONE & OUTPUT",
+            boss_theme_out(),
+            None,
+            None,
+            out_p,
+            "",
+            rack_w,
+        ),
     ];
 
     render_draggable_rack(
@@ -494,7 +565,15 @@ fn render_multitap_delay_rack(
                 levels: tap_levels,
             },
         },
-        make_param_panel("FEEDBACK, EQ & OUT", boss_theme_out(), None, None, rest, "", rack_w),
+        make_param_panel(
+            "FEEDBACK, EQ & OUT",
+            boss_theme_out(),
+            None,
+            None,
+            rest,
+            "",
+            rack_w,
+        ),
     ];
 
     let title = format!(
@@ -551,7 +630,15 @@ fn render_dual_pitch_shifter(
     let panels = vec![
         make_param_panel("PITCH VOICE A", ps, None, Some(true), v1, "", rack_w),
         make_param_panel("PITCH VOICE B", v2_theme, None, Some(true), v2, "", rack_w),
-        make_param_panel("MODE, MIX & OUT", boss_theme_out(), None, None, rest, "", rack_w),
+        make_param_panel(
+            "MODE, MIX & OUT",
+            boss_theme_out(),
+            None,
+            None,
+            rest,
+            "",
+            rack_w,
+        ),
     ];
 
     render_draggable_rack(

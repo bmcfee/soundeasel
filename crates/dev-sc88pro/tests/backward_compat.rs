@@ -17,12 +17,219 @@ const STATE_S4_JSON: &str = include_str!("fixtures/state_s4.json");
 const STATE_S5_JSON: &str = include_str!("fixtures/state_s5.json");
 const STATE_S6_JSON: &str = include_str!("fixtures/state_s6.json");
 
+fn assert_expected_hw_match(
+    label: &str,
+    ingested: &Sc88ProState,
+    state: &Sc88ProState,
+    dev: &Sc88Pro,
+) {
+    assert_eq!(
+        ingested.double_module_mode, state.double_module_mode,
+        "{label}: mode"
+    );
+    assert_eq!(
+        ingested.system.master_tune_tenths, state.system.master_tune_tenths,
+        "{label}: master_tune"
+    );
+    assert_eq!(
+        ingested.system.master_volume, state.system.master_volume,
+        "{label}: master_volume"
+    );
+    assert_eq!(
+        ingested.system.master_key_shift, state.system.master_key_shift,
+        "{label}: master_key_shift"
+    );
+    assert_eq!(
+        ingested.system.master_pan, state.system.master_pan,
+        "{label}: master_pan"
+    );
+    assert_eq!(
+        ingested.system.voice_reserve, state.system.voice_reserve,
+        "{label}: voice_reserve"
+    );
+    assert_eq!(
+        sanitize_patch_name_bytes(&ingested.system.patch_name),
+        sanitize_patch_name_bytes(&state.system.patch_name),
+        "{label}: patch_name"
+    );
+    assert_eq!(ingested.reverb, state.reverb, "{label}: reverb");
+    assert_eq!(ingested.chorus, state.chorus, "{label}: chorus");
+    assert_eq!(ingested.delay, state.delay, "{label}: delay");
+    if !state.double_module_mode {
+        assert_eq!(ingested.eq, state.eq, "{label}: eq");
+    }
+    assert_eq!(ingested.efx, state.efx, "{label}: efx");
+    assert_eq!(ingested.drum_maps, state.drum_maps, "{label}: drum_maps");
+
+    let mut expected_hw = state.clone();
+    expected_hw.system.sync_scene_name_to_lcd = ingested.system.sync_scene_name_to_lcd;
+    expected_hw.editing_group_b = ingested.editing_group_b;
+    expected_hw.lcd_sync_scene_efx = ingested.lcd_sync_scene_efx;
+    expected_hw.lcd_text = ingested.lcd_text.clone();
+    expected_hw.lcd_bitmap = ingested.lcd_bitmap;
+    expected_hw.user_memory = ingested.user_memory.clone();
+    if state.double_module_mode {
+        expected_hw.eq = ingested.eq.clone();
+    }
+
+    let check_slice = |prefix: &str,
+                       ing_slice: &[dev_sc88pro::PartState; 16],
+                       src_slice: &[dev_sc88pro::PartState; 16],
+                       exp_slice: &mut [dev_sc88pro::PartState; 16]| {
+        let any_solo = src_slice.iter().any(|p| p.soloed);
+        for i in 0..16usize {
+            let ip = &ing_slice[i];
+            let sp = &src_slice[i];
+            let eff_lvl = if sp.muted || (any_solo && !sp.soloed) {
+                0
+            } else {
+                sp.level
+            };
+            assert_eq!(
+                ip.midi_channel,
+                sp.midi_channel,
+                "{label} {prefix}{}: ch",
+                i + 1
+            );
+            assert_eq!(
+                ip.effective_rhythm_mode(),
+                sp.effective_rhythm_mode(),
+                "{label} {prefix}{}: rhythm",
+                i + 1
+            );
+            assert_eq!(ip.map, sp.map, "{label} {prefix}{}: map", i + 1);
+            assert_eq!(ip.bank_msb, sp.bank_msb, "{label} {prefix}{}: msb", i + 1);
+            assert_eq!(ip.program, sp.program, "{label} {prefix}{}: prog", i + 1);
+            assert_eq!(ip.level, eff_lvl, "{label} {prefix}{}: eff_level", i + 1);
+            assert_eq!(
+                ip.random_pan,
+                sp.random_pan,
+                "{label} {prefix}{}: random_pan",
+                i + 1
+            );
+            assert_eq!(ip.pan, sp.pan, "{label} {prefix}{}: pan", i + 1);
+            if !state.double_module_mode {
+                assert_eq!(
+                    ip.eq_enabled,
+                    sp.eq_enabled,
+                    "{label} {prefix}{}: eq_enabled",
+                    i + 1
+                );
+                assert_eq!(
+                    ip.output_assign,
+                    sp.output_assign,
+                    "{label} {prefix}{}: output_assign",
+                    i + 1
+                );
+            } else {
+                exp_slice[i].eq_enabled = ip.eq_enabled;
+                exp_slice[i].output_assign = ip.output_assign;
+            }
+            assert_eq!(
+                ip.efx_enabled,
+                sp.efx_enabled,
+                "{label} {prefix}{}: efx_enabled",
+                i + 1
+            );
+            assert_eq!(
+                ip.mod_matrix,
+                sp.mod_matrix,
+                "{label} {prefix}{}: mod_matrix",
+                i + 1
+            );
+            assert_eq!(
+                ip.scale_tuning,
+                sp.scale_tuning,
+                "{label} {prefix}{}: scale_tuning",
+                i + 1
+            );
+            assert_eq!(
+                ip.poly_mode,
+                sp.poly_mode,
+                "{label} {prefix}{}: poly_mode",
+                i + 1
+            );
+            assert_eq!(
+                ip.pitch_offset_fine_tenths,
+                sp.pitch_offset_fine_tenths,
+                "{label} {prefix}{}: pitch_offset_fine",
+                i + 1
+            );
+            assert_eq!(
+                ip.vel_sense_depth,
+                sp.vel_sense_depth,
+                "{label} {prefix}{}: vel_sense_depth",
+                i + 1
+            );
+            assert_eq!(
+                ip.vel_sense_offset,
+                sp.vel_sense_offset,
+                "{label} {prefix}{}: vel_sense_offset",
+                i + 1
+            );
+            assert_eq!(
+                ip.key_range_low,
+                sp.key_range_low,
+                "{label} {prefix}{}: key_range_low",
+                i + 1
+            );
+            assert_eq!(
+                ip.key_range_high,
+                sp.key_range_high,
+                "{label} {prefix}{}: key_range_high",
+                i + 1
+            );
+            assert_eq!(
+                ip.tone_map0_number,
+                sp.tone_map0_number,
+                "{label} {prefix}{}: tone_map0_number",
+                i + 1
+            );
+            assert_eq!(
+                ip.rx_filters,
+                sp.rx_filters,
+                "{label} {prefix}{}: rx_filters",
+                i + 1
+            );
+
+            exp_slice[i].level = eff_lvl;
+            exp_slice[i].muted = false;
+            exp_slice[i].soloed = false;
+            exp_slice[i].portamento_on = ip.portamento_on;
+            exp_slice[i].portamento_time = ip.portamento_time;
+        }
+    };
+
+    check_slice("A-P", &ingested.parts, &state.parts, &mut expected_hw.parts);
+    if state.double_module_mode {
+        check_slice(
+            "B-P",
+            &ingested.parts_b,
+            &state.parts_b,
+            &mut expected_hw.parts_b,
+        );
+    }
+
+    let mut q = OutboundQueue::new(0);
+    dev.diff_states(ingested, &expected_hw, &mut q);
+    assert!(
+        q.is_empty(),
+        "{label}: zero diff packets expected after round-trip"
+    );
+}
+
 fn assert_syx_roundtrip(label: &str, dev: &Sc88Pro, state: &Sc88ProState) {
     let syx = export_device_sync_syx(dev, state, false);
-    assert!(!syx.is_empty(), "{label}: export_device_sync_syx produced empty output");
+    assert!(
+        !syx.is_empty(),
+        "{label}: export_device_sync_syx produced empty output"
+    );
 
     let frames = split_syx_frames(&syx);
-    assert!(!frames.is_empty(), "{label}: split_syx_frames produced zero frames");
+    assert!(
+        !frames.is_empty(),
+        "{label}: split_syx_frames produced zero frames"
+    );
 
     let mut ingested = Sc88ProState {
         device_id: state.device_id,
@@ -31,8 +238,16 @@ fn assert_syx_roundtrip(label: &str, dev: &Sc88Pro, state: &Sc88ProState) {
     };
 
     for (idx, frame) in frames.iter().enumerate() {
-        assert_eq!(frame.first().copied(), Some(0xF0), "{label} frame {idx}: missing F0");
-        assert_eq!(frame.last().copied(), Some(0xF7), "{label} frame {idx}: missing F7");
+        assert_eq!(
+            frame.first().copied(),
+            Some(0xF0),
+            "{label} frame {idx}: missing F0"
+        );
+        assert_eq!(
+            frame.last().copied(),
+            Some(0xF7),
+            "{label} frame {idx}: missing F7"
+        );
         for &b in &frame[1..frame.len() - 1] {
             assert!(b <= 0x7F, "{label} frame {idx}: non-7-bit byte 0x{b:02X}");
         }
@@ -51,67 +266,26 @@ fn assert_syx_roundtrip(label: &str, dev: &Sc88Pro, state: &Sc88ProState) {
         );
     }
 
-    assert_eq!(ingested.double_module_mode, state.double_module_mode, "{label}: mode");
-    assert_eq!(ingested.system.master_tune_tenths, state.system.master_tune_tenths, "{label}: master_tune");
-    assert_eq!(ingested.system.master_volume, state.system.master_volume, "{label}: master_volume");
-    assert_eq!(ingested.system.master_key_shift, state.system.master_key_shift, "{label}: master_key_shift");
-    assert_eq!(ingested.system.master_pan, state.system.master_pan, "{label}: master_pan");
-    assert_eq!(ingested.system.voice_reserve, state.system.voice_reserve, "{label}: voice_reserve");
-    assert_eq!(
-        sanitize_patch_name_bytes(&ingested.system.patch_name),
-        sanitize_patch_name_bytes(&state.system.patch_name),
-        "{label}: patch_name"
+    assert_expected_hw_match(&format!("{label}-syx"), &ingested, state, dev);
+}
+
+fn assert_smf_roundtrip(label: &str, dev: &Sc88Pro, state: &Sc88ProState) {
+    let smf_bytes = export_device_setup_smf(dev, state, false, 120.0, 480, 30);
+    assert!(
+        !smf_bytes.is_empty(),
+        "{label}: export_device_setup_smf produced empty bytes"
     );
-    assert_eq!(ingested.reverb, state.reverb, "{label}: reverb");
-    assert_eq!(ingested.chorus, state.chorus, "{label}: chorus");
-    assert_eq!(ingested.delay, state.delay, "{label}: delay");
-    assert_eq!(ingested.eq, state.eq, "{label}: eq");
-    assert_eq!(ingested.efx, state.efx, "{label}: efx");
-    assert_eq!(ingested.drum_maps, state.drum_maps, "{label}: drum_maps");
 
-    let any_solo = state.parts.iter().any(|p| p.soloed);
-    let mut expected_hw = state.clone();
-    expected_hw.system.sync_scene_name_to_lcd = ingested.system.sync_scene_name_to_lcd;
-    for i in 0..16usize {
-        let ip = &ingested.parts[i];
-        let sp = &state.parts[i];
-        let eff_lvl = if sp.muted || (any_solo && !sp.soloed) {
-            0
-        } else {
-            sp.level
-        };
-        assert_eq!(ip.midi_channel, sp.midi_channel, "{label} P{}: ch", i + 1);
-        assert_eq!(ip.effective_rhythm_mode(), sp.effective_rhythm_mode(), "{label} P{}: rhythm", i + 1);
-        assert_eq!(ip.map, sp.map, "{label} P{}: map", i + 1);
-        assert_eq!(ip.bank_msb, sp.bank_msb, "{label} P{}: msb", i + 1);
-        assert_eq!(ip.program, sp.program, "{label} P{}: prog", i + 1);
-        assert_eq!(ip.level, eff_lvl, "{label} P{}: eff_level", i + 1);
-        assert_eq!(ip.random_pan, sp.random_pan, "{label} P{}: random_pan", i + 1);
-        assert_eq!(ip.pan, sp.pan, "{label} P{}: pan", i + 1);
-        assert_eq!(ip.eq_enabled, sp.eq_enabled, "{label} P{}: eq_enabled", i + 1);
-        assert_eq!(ip.output_assign, sp.output_assign, "{label} P{}: output_assign", i + 1);
-        assert_eq!(ip.efx_enabled, sp.efx_enabled, "{label} P{}: efx_enabled", i + 1);
-        assert_eq!(ip.mod_matrix, sp.mod_matrix, "{label} P{}: mod_matrix", i + 1);
-        assert_eq!(ip.scale_tuning, sp.scale_tuning, "{label} P{}: scale_tuning", i + 1);
-        assert_eq!(ip.poly_mode, sp.poly_mode, "{label} P{}: poly_mode", i + 1);
-        assert_eq!(ip.pitch_offset_fine_tenths, sp.pitch_offset_fine_tenths, "{label} P{}: pitch_offset_fine", i + 1);
-        assert_eq!(ip.vel_sense_depth, sp.vel_sense_depth, "{label} P{}: vel_sense_depth", i + 1);
-        assert_eq!(ip.vel_sense_offset, sp.vel_sense_offset, "{label} P{}: vel_sense_offset", i + 1);
-        assert_eq!(ip.key_range_low, sp.key_range_low, "{label} P{}: key_range_low", i + 1);
-        assert_eq!(ip.key_range_high, sp.key_range_high, "{label} P{}: key_range_high", i + 1);
-        assert_eq!(ip.tone_map0_number, sp.tone_map0_number, "{label} P{}: tone_map0_number", i + 1);
-        assert_eq!(ip.rx_filters, sp.rx_filters, "{label} P{}: rx_filters", i + 1);
+    let mut ingested = Sc88ProState {
+        device_id: state.device_id,
+        port: state.port,
+        ..Default::default()
+    };
+    let rep = import_smf_setup(&smf_bytes, dev, &mut ingested, true)
+        .unwrap_or_else(|e| panic!("{label}: setup SMF import failed: {e}"));
+    assert!(rep.events_processed > 0, "{label}: SMF imported 0 events");
 
-        expected_hw.parts[i].level = eff_lvl;
-        expected_hw.parts[i].muted = false;
-        expected_hw.parts[i].soloed = false;
-        expected_hw.parts[i].portamento_on = ip.portamento_on;
-        expected_hw.parts[i].portamento_time = ip.portamento_time;
-    }
-
-    let mut q = OutboundQueue::new(0);
-    dev.diff_states(&ingested, &expected_hw, &mut q);
-    assert!(q.is_empty(), "{label}: zero diff packets expected after syx round-trip");
+    assert_expected_hw_match(&format!("{label}-smf"), &ingested, state, dev);
 }
 
 #[test]
@@ -240,8 +414,14 @@ fn loads_v1_fixture_preserving_all_fields_and_defaulting_new_ones() {
     // v1 defaults drum_maps to empty and migrates Part 10 legacy rhythm_map=1 -> RhythmMode::DrumMap1
     assert!(persisted.device_state.drum_maps[0].is_empty());
     assert!(persisted.device_state.drum_maps[1].is_empty());
-    assert_eq!(persisted.device_state.parts[9].rhythm_mode, RhythmMode::DrumMap1);
-    assert_eq!(persisted.device_state.parts[0].rhythm_mode, RhythmMode::Normal);
+    assert_eq!(
+        persisted.device_state.parts[9].rhythm_mode,
+        RhythmMode::DrumMap1
+    );
+    assert_eq!(
+        persisted.device_state.parts[0].rhythm_mode,
+        RhythmMode::Normal
+    );
     for p in &persisted.device_state.parts {
         assert_eq!(p.scale_tuning, [0; 12]);
     }
@@ -251,6 +431,7 @@ fn loads_v1_fixture_preserving_all_fields_and_defaulting_new_ones() {
         std::array::from_fn(ModLaneConfig::default_for_lane)
     );
     assert_syx_roundtrip("state_v1", &dev, &persisted.device_state);
+    assert_smf_roundtrip("state_v1", &dev, &persisted.device_state);
 }
 
 #[test]
@@ -269,7 +450,9 @@ fn loads_s2_fixture_preserving_mod_matrix_and_sparse_drum_maps() {
     assert_eq!(s.parts[0].mod_matrix.cc1_num, 74);
     assert_eq!(s.parts[0].mod_matrix.cc2_num, 71);
     assert_eq!(
-        s.parts[0].mod_matrix.get(ModSource::Cc1, ModDest::TvfCutoff),
+        s.parts[0]
+            .mod_matrix
+            .get(ModSource::Cc1, ModDest::TvfCutoff),
         92
     );
     assert!(s.parts[0].random_pan);
@@ -283,38 +466,52 @@ fn loads_s2_fixture_preserving_mod_matrix_and_sparse_drum_maps() {
     // Sparse drum overrides preserved
     assert_eq!(s.drum_maps[0].len(), 2);
     assert_eq!(
-        s.drum_maps[0].get(&36).and_then(|d| d.get(DrumNoteField::PitchCoarse)),
+        s.drum_maps[0]
+            .get(&36)
+            .and_then(|d| d.get(DrumNoteField::PitchCoarse)),
         Some(42)
     );
     assert_eq!(
-        s.drum_maps[0].get(&36).and_then(|d| d.get(DrumNoteField::Level)),
+        s.drum_maps[0]
+            .get(&36)
+            .and_then(|d| d.get(DrumNoteField::Level)),
         Some(118)
     );
     assert_eq!(
-        s.drum_maps[0].get(&42).and_then(|d| d.get(DrumNoteField::Pan)),
+        s.drum_maps[0]
+            .get(&42)
+            .and_then(|d| d.get(DrumNoteField::Pan)),
         Some(0)
     );
     assert_eq!(s.drum_maps[1].len(), 2);
     assert_eq!(
-        s.drum_maps[1].get(&38).and_then(|d| d.get(DrumNoteField::DelaySend)),
+        s.drum_maps[1]
+            .get(&38)
+            .and_then(|d| d.get(DrumNoteField::DelaySend)),
         Some(48)
     );
     assert_eq!(
-        s.drum_maps[1].get(&38).and_then(|d| d.get(DrumNoteField::RxNoteOff)),
+        s.drum_maps[1]
+            .get(&38)
+            .and_then(|d| d.get(DrumNoteField::RxNoteOff)),
         Some(1)
     );
     assert_eq!(
-        s.drum_maps[1].get(&39).and_then(|d| d.get(DrumNoteField::AssignGroup)),
+        s.drum_maps[1]
+            .get(&39)
+            .and_then(|d| d.get(DrumNoteField::AssignGroup)),
         Some(5)
     );
 
     // MIDI learn binding on DrumNote preserved
     assert_eq!(
-        persisted.midi_learn.find_by_param(&Sc88ProParamId::DrumNote {
-            map: 1,
-            note: 38,
-            field: DrumNoteField::PitchCoarse,
-        }),
+        persisted
+            .midi_learn
+            .find_by_param(&Sc88ProParamId::DrumNote {
+                map: 1,
+                note: 38,
+                field: DrumNoteField::PitchCoarse,
+            }),
         Some(MidiBindingKey::channel_cc(9, 21))
     );
 
@@ -352,6 +549,7 @@ fn loads_s2_fixture_preserving_mod_matrix_and_sparse_drum_maps() {
         std::array::from_fn(ModLaneConfig::default_for_lane)
     );
     assert_syx_roundtrip("state_s2", &dev, s);
+    assert_smf_roundtrip("state_s2", &dev, s);
 }
 
 #[test]
@@ -403,7 +601,11 @@ fn loads_s3_fixture_preserving_scale_tuning_and_modulators() {
     let mut scale_pkts = Vec::new();
     while !q.is_empty() {
         q.drain_ready(|p| {
-            if p.is_sysex && p.as_slice().len() >= 8 && p.as_slice()[5] == 0x40 && p.as_slice()[7] == 0x40 {
+            if p.is_sysex
+                && p.as_slice().len() >= 8
+                && p.as_slice()[5] == 0x40
+                && p.as_slice()[7] == 0x40
+            {
                 let mid = p.as_slice()[6];
                 if (0x10..=0x1F).contains(&mid) {
                     scale_pkts.push((mid, p.as_slice().len()));
@@ -414,12 +616,10 @@ fn loads_s3_fixture_preserving_scale_tuning_and_modulators() {
             q.advance_ms(30);
         }
     }
-    assert_eq!(
-        scale_pkts,
-        vec![(0x11, 22), (0x12, 22)]
-    );
+    assert_eq!(scale_pkts, vec![(0x11, 22), (0x12, 22)]);
     assert_eq!(persisted.device_state.system, SystemState::default());
     assert_syx_roundtrip("state_s3", &dev, s);
+    assert_smf_roundtrip("state_s3", &dev, s);
 }
 
 #[test]
@@ -470,6 +670,7 @@ fn loads_s4_fixture_preserving_system_patch_name_fx_and_output_routing() {
     assert!(addrs.contains(&([0x40, 0x40, 0x21], 11)));
     assert!(addrs.contains(&([0x40, 0x4F, 0x21], 11)));
     assert_syx_roundtrip("state_s4", &dev, s);
+    assert_smf_roundtrip("state_s4", &dev, s);
 }
 
 #[test]
@@ -552,7 +753,10 @@ fn loads_s6_fixture_preserving_mode2_group_b_user_memory_and_lcd() {
         s.user_memory.drum_sets[0].as_ref().map(|d| d.name.as_str()),
         Some("Live Kit 65")
     );
-    assert!(s.user_memory.instruments.contains_key(&dev_sc88pro::user_instrument_key(0, 7)));
+    assert!(s
+        .user_memory
+        .instruments
+        .contains_key(&dev_sc88pro::user_instrument_key(0, 7)));
 
     // MODE-2 constraint: sync_hardware() must emit ZERO 40 02 xx, EQ (40/50 4x 20), or Out (40/50 4x 21),
     // and Group B edits emit [0x50, ...] DT1 that round-trips cleanly back into parts_b.
@@ -563,7 +767,10 @@ fn loads_s6_fixture_preserving_mode2_group_b_user_memory_and_lcd() {
         q.drain_ready(|pkt| {
             let b = pkt.as_slice();
             if pkt.is_sysex && b.len() >= 9 && b[3] == 0x42 && b[4] == 0x12 {
-                assert!(b[5] != 0x40 || b[6] != 0x02, "MODE-2 must not emit Global EQ");
+                assert!(
+                    b[5] != 0x40 || b[6] != 0x02,
+                    "MODE-2 must not emit Global EQ"
+                );
                 if matches!(b[5], 0x40 | 0x50) && (0x40..=0x4F).contains(&b[6]) {
                     assert!(
                         !matches!(b[7], 0x20 | 0x21),
@@ -582,4 +789,7 @@ fn loads_s6_fixture_preserving_mode2_group_b_user_memory_and_lcd() {
     assert_eq!(ing.parts_b[0].pan, s.parts_b[0].pan);
     assert_eq!(ing.parts_b[15].bank_msb, s.parts_b[15].bank_msb);
     assert_eq!(ing.parts_b[15].program, s.parts_b[15].program);
+
+    assert_syx_roundtrip("state_s6", &dev, s);
+    assert_smf_roundtrip("state_s6", &dev, s);
 }

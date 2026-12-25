@@ -388,7 +388,13 @@ pub fn compute_cs_spectrum(
             for k in 1u32..=24u32 {
                 let amp = 1.0 / (k as f32);
                 let fk = (k as f32) * f0;
-                stems.push(make_cs_stem(fk, amp, f0, effective_cutoff_hz, snap.resonance));
+                stems.push(make_cs_stem(
+                    fk,
+                    amp,
+                    f0,
+                    effective_cutoff_hz,
+                    snap.resonance,
+                ));
                 if mod_n > 0.04 && k <= 12 {
                     let spread = 0.018 * mod_n;
                     let side_amp = 0.36 * mod_n * amp;
@@ -503,7 +509,13 @@ pub fn compute_cs_spectrum(
             let fm = r_m * f0;
             let j0 = bessel_jn(0, idx).abs();
             if j0 >= 0.015 {
-                stems.push(make_cs_stem(f0, j0, f0, effective_cutoff_hz, snap.resonance));
+                stems.push(make_cs_stem(
+                    f0,
+                    j0,
+                    f0,
+                    effective_cutoff_hz,
+                    snap.resonance,
+                ));
             }
             for n in 1usize..=12usize {
                 let amp = bessel_jn(n, idx).abs();
@@ -622,11 +634,7 @@ fn modulated_cutoff_hz(base_cutoff_hz: f32, bal: f32, feg_norm: f32) -> f32 {
 }
 
 /// Evaluates the coupled `AEG` and `FEG` envelopes and instantaneous filter cutoff at `t_s`.
-pub fn evaluate_cs_envelopes_at(
-    snap: &CsSynthSnapshot,
-    note_hold_s: f32,
-    t_s: f32,
-) -> CsEnvEval {
+pub fn evaluate_cs_envelopes_at(snap: &CsSynthSnapshot, note_hold_s: f32, t_s: f32) -> CsEnvEval {
     let traj = CsEnvTrajectory::from_snapshot(snap, note_hold_s);
     let bal = f32::from(snap.eg_balance.min(127)) / 127.0;
     let base_fc = cutoff_param_to_hz(snap.cutoff);
@@ -899,7 +907,10 @@ mod tests {
         tg[0x0B] = 127;
         let snap_feg = CsSynthSnapshot::from_tg_bytes(&tg);
         let (lo_fc, hi_fc) = feg_cutoff_excursion_hz(&snap_feg);
-        assert!(hi_fc > lo_fc * 4.0, "expected wide FEG excursion, got ({lo_fc}, {hi_fc})");
+        assert!(
+            hi_fc > lo_fc * 4.0,
+            "expected wide FEG excursion, got ({lo_fc}, {hi_fc})"
+        );
         let peak_feg = evaluate_cs_envelopes_at(&snap_feg, 1.5, traj.t_attack);
         let sus_feg = evaluate_cs_envelopes_at(&snap_feg, 1.5, traj.t_release_start);
         assert!((peak_feg.feg_norm - 1.0).abs() < 1e-4);
@@ -929,8 +940,12 @@ mod tests {
         tg[0x07] = 0;
         tg[0x08] = 0;
         let pulse_stems = compute_cs_spectrum(&CsSynthSnapshot::from_tg_bytes(&tg), f0, open_fc);
-        assert!(pulse_stems.iter().any(|s| (s.ratio_to_f0 - 1.0).abs() < 1e-3));
-        assert!(pulse_stems.iter().any(|s| (s.ratio_to_f0 - 3.0).abs() < 1e-3));
+        assert!(pulse_stems
+            .iter()
+            .any(|s| (s.ratio_to_f0 - 1.0).abs() < 1e-3));
+        assert!(pulse_stems
+            .iter()
+            .any(|s| (s.ratio_to_f0 - 3.0).abs() < 1e-3));
         assert!(
             !pulse_stems
                 .iter()
@@ -989,7 +1004,12 @@ mod tests {
                     assert_eq!(points.len(), 48);
                     assert!(is_phaser);
                 }
-                (3, CsEffectPlot::Delay { taps, bpm_ticks_ms, .. }) => {
+                (
+                    3,
+                    CsEffectPlot::Delay {
+                        taps, bpm_ticks_ms, ..
+                    },
+                ) => {
                     assert!(taps.len() >= 2);
                     assert!(!bpm_ticks_ms.is_empty());
                 }

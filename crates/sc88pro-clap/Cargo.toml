@@ -10,5 +10,4 @@ crate-type = ["cdylib"]
 [dependencies]
 dev-sc88pro = { workspace = true }
 midi-host-clap = { workspace = true }
-midi-host-core = { workspace = true }
 nice-plug = { workspace = true }

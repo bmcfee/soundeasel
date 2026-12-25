@@ -220,12 +220,12 @@ pub fn evaluate_efx_bode_db(efx_def: &EfxDef, values: &[u8], freq_hz: f32) -> Op
                 8000.0
             };
             let hg = efx_gain_db(efx_slot_val(efx_def, values, 4));
-            let m1_f = parse_efx_table_value_f32(10, efx_slot_val(efx_def, values, 5))
-                .unwrap_or(1000.0);
+            let m1_f =
+                parse_efx_table_value_f32(10, efx_slot_val(efx_def, values, 5)).unwrap_or(1000.0);
             let m1_q = efx_q_index_to_q(efx_slot_val(efx_def, values, 6));
             let m1_g = efx_gain_db(efx_slot_val(efx_def, values, 7));
-            let m2_f = parse_efx_table_value_f32(10, efx_slot_val(efx_def, values, 8))
-                .unwrap_or(2000.0);
+            let m2_f =
+                parse_efx_table_value_f32(10, efx_slot_val(efx_def, values, 8)).unwrap_or(2000.0);
             let m2_q = efx_q_index_to_q(efx_slot_val(efx_def, values, 9));
             let m2_g = efx_gain_db(efx_slot_val(efx_def, values, 10));
 
@@ -261,8 +261,8 @@ pub fn evaluate_efx_bode_db(efx_def: &EfxDef, values: &[u8], freq_hz: f32) -> Op
         }
         // 07: Phaser (4-stage notch/comb response anchored at Manual Hz + post 2-band EQ)
         (0x01, 0x20) => {
-            let manual_hz = parse_efx_table_value_f32(12, efx_slot_val(efx_def, values, 1))
-                .unwrap_or(620.0);
+            let manual_hz =
+                parse_efx_table_value_f32(12, efx_slot_val(efx_def, values, 1)).unwrap_or(620.0);
             let reso = f32::from(efx_slot_val(efx_def, values, 4)) / 127.0;
             let mix = f32::from(efx_slot_val(efx_def, values, 5)) / 127.0;
             let lg = efx_gain_db(efx_slot_val(efx_def, values, 17));
@@ -309,9 +309,7 @@ pub fn evaluate_efx_bode_db(efx_def: &EfxDef, values: &[u8], freq_hz: f32) -> Op
         }
         // Multi-FX algorithms with a built-in 3-band EQ stage:
         // 47: Rotary Multi (3..7), 55: Keyboard Multi (3..7)
-        (0x02, 0x0C) | (0x05, 0x00) => {
-            Some(eval_multi_3band_eq(efx_def, values, f, 3, 4, 5, 6, 7))
-        }
+        (0x02, 0x0C) | (0x05, 0x00) => Some(eval_multi_3band_eq(efx_def, values, f, 3, 4, 5, 6, 7)),
         // 49: GTR Multi 2 (10..14), 53: Bass Multi (10..14)
         (0x04, 0x01) | (0x04, 0x05) => {
             Some(eval_multi_3band_eq(efx_def, values, f, 10, 11, 12, 13, 14))
@@ -336,8 +334,8 @@ fn eval_multi_3band_eq(
     high_g_slot: u8,
 ) -> f32 {
     let lg = efx_gain_db(efx_slot_val(efx_def, values, low_g_slot));
-    let mf = parse_efx_table_value_f32(10, efx_slot_val(efx_def, values, mid_f_slot))
-        .unwrap_or(1000.0);
+    let mf =
+        parse_efx_table_value_f32(10, efx_slot_val(efx_def, values, mid_f_slot)).unwrap_or(1000.0);
     let mq = efx_q_index_to_q(efx_slot_val(efx_def, values, mid_q_slot));
     let mg = efx_gain_db(efx_slot_val(efx_def, values, mid_g_slot));
     let hg = efx_gain_db(efx_slot_val(efx_def, values, high_g_slot));
@@ -429,7 +427,9 @@ mod tests {
 
     #[test]
     fn eq_2band_bode_flat_and_shelving_asymptotes() {
-        for &f in &[20.0f32, 60.0, 200.0, 400.0, 1000.0, 3000.0, 6000.0, 20_000.0] {
+        for &f in &[
+            20.0f32, 60.0, 200.0, 400.0, 1000.0, 3000.0, 6000.0, 20_000.0,
+        ] {
             let g = eq_2band_gain_db(f, 200.0, 0.0, 3000.0, 0.0);
             assert!(g.abs() < 1e-4, "expected 0 dB at {f} Hz, got {g}");
         }
@@ -473,7 +473,9 @@ mod tests {
 
         let taps = compute_global_delay_taps(&state);
         assert_eq!(taps.len(), 3);
-        assert!(taps.iter().all(|t| t.time_ms.is_finite() && t.time_ms > 0.0));
+        assert!(taps
+            .iter()
+            .all(|t| t.time_ms.is_finite() && t.time_ms > 0.0));
         assert!(taps.iter().all(|t| !t.is_feedback));
         assert!((taps[0].time_ms - 100.0).abs() < 0.1);
         assert!((taps[1].time_ms - 200.0).abs() < 0.1);

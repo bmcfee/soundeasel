@@ -4,8 +4,7 @@ use egui::{
     Color32, CornerRadius, CursorIcon, Frame, Margin, Pos2, Rect, Sense, Shape, Stroke, Vec2,
 };
 use midi_host_ui::viz::{
-    color_with_alpha, draw_arrowhead, COLOR_MUTED_SLATE, COLOR_PRIMARY_BLUE,
-    COLOR_SECONDARY_AMBER,
+    color_with_alpha, draw_arrowhead, COLOR_MUTED_SLATE, COLOR_PRIMARY_BLUE, COLOR_SECONDARY_AMBER,
 };
 use midi_host_ui::HostUiContext;
 

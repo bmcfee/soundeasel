@@ -76,7 +76,11 @@ mod tests {
         let mut q = OutboundQueue::new(30);
         q.push(OutboundPacket::channel_3(0, 0xB0, 0x07, 100));
         q.push(OutboundPacket::sysex(0, &[0xF0, 0x41, 0x10, 0xF7], None));
-        q.push(OutboundPacket::sysex(0, &[0xF0, 0x41, 0x11, 0xF7], Some([0, 1, 2, 3])));
+        q.push(OutboundPacket::sysex(
+            0,
+            &[0xF0, 0x41, 0x11, 0xF7],
+            Some([0, 1, 2, 3]),
+        ));
 
         let raw = drain_syx_bytes(&mut q);
         assert_eq!(raw, vec![0xF0, 0x41, 0x10, 0xF7, 0xF0, 0x41, 0x11, 0xF7]);

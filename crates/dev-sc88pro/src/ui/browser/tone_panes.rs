@@ -44,7 +44,9 @@ impl Sc88ProUi {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 self.render_family_pane(ui, w1, pane_h);
-                self.render_program_pane(ui, w2, pane_h, part_idx, cur_map, cur_bank, cur_prog, ctx);
+                self.render_program_pane(
+                    ui, w2, pane_h, part_idx, cur_map, cur_bank, cur_prog, ctx,
+                );
                 self.render_variations_pane(
                     ui, w3, pane_h, part_idx, cur_map, cur_bank, cur_prog, ctx,
                 );
@@ -202,7 +204,9 @@ impl Sc88ProUi {
 
                         let selected = self.selected_program == *prog;
                         let is_assigned = cur_prog == *prog
-                            && list.iter().any(|t| t.map == cur_map && t.bank_msb == cur_bank);
+                            && list
+                                .iter()
+                                .any(|t| t.map == cur_map && t.bank_msb == cur_bank);
 
                         let left_lbl = format!("{:03}  {headline}", prog + 1);
                         let right_lbl = format!("{}v", banks.len());
@@ -224,7 +228,9 @@ impl Sc88ProUi {
                             if let Some(cap) = list
                                 .iter()
                                 .find(|t| t.map == cur_map && t.bank_msb == 0)
-                                .or_else(|| list.iter().find(|t| t.map == cur_map && t.bank_msb == 127))
+                                .or_else(|| {
+                                    list.iter().find(|t| t.map == cur_map && t.bank_msb == 127)
+                                })
                                 .or_else(|| {
                                     list.iter()
                                         .find(|t| t.map == ToneMap::Sc88Pro && t.bank_msb == 0)
@@ -264,10 +270,7 @@ impl Sc88ProUi {
                     t.instrument_category == self.selected_family
                         && t.program == self.selected_program
                         && self.map_enabled(t.map)
-                        && (!is_cm64
-                            || self
-                                .cm64_bank_filter
-                                .is_none_or(|bf| t.bank_msb == bf))
+                        && (!is_cm64 || self.cm64_bank_filter.is_none_or(|bf| t.bank_msb == bf))
                 })
                 .collect();
 
@@ -370,59 +373,55 @@ impl Sc88ProUi {
 
             let tone_tags = &mut self.tone_tags;
             let tags_path = &self.tags_path;
-            let render_rows =
-                |ui: &mut egui::Ui,
-                 ctx: &mut HostUiContext<'_, Sc88Pro>,
-                 tone_tags: &mut ToneTagStore| {
-                    for (row_idx, (bank_msb, (t_pro, t_88, t_55))) in
-                        by_bank.iter().enumerate()
-                    {
-                        let row_bg = if row_idx % 2 == 0 {
-                            Color32::from_rgb(28, 31, 38)
-                        } else {
-                            Color32::TRANSPARENT
-                        };
-                        Frame::new()
-                            .fill(row_bg)
-                            .corner_radius(CornerRadius::same(3))
-                            .inner_margin(Margin::symmetric(2, 2))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = col_gap;
-                                    let bank_tag = if *bank_msb == 0 {
-                                        "000 *".to_string()
-                                    } else {
-                                        format!("{bank_msb:03}")
-                                    };
-                                    ui.add_sized(
-                                        Vec2::new(bank_col_w, 24.0),
-                                        egui::Label::new(
-                                            RichText::new(bank_tag)
-                                                .monospace()
-                                                .size(11.0)
-                                                .color(if *bank_msb == 0 {
-                                                    Color32::from_rgb(245, 200, 90)
-                                                } else {
-                                                    Color32::from_gray(165)
-                                                }),
+            let render_rows = |ui: &mut egui::Ui,
+                               ctx: &mut HostUiContext<'_, Sc88Pro>,
+                               tone_tags: &mut ToneTagStore| {
+                for (row_idx, (bank_msb, (t_pro, t_88, t_55))) in by_bank.iter().enumerate() {
+                    let row_bg = if row_idx % 2 == 0 {
+                        Color32::from_rgb(28, 31, 38)
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    Frame::new()
+                        .fill(row_bg)
+                        .corner_radius(CornerRadius::same(3))
+                        .inner_margin(Margin::symmetric(2, 2))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = col_gap;
+                                let bank_tag = if *bank_msb == 0 {
+                                    "000 *".to_string()
+                                } else {
+                                    format!("{bank_msb:03}")
+                                };
+                                ui.add_sized(
+                                    Vec2::new(bank_col_w, 24.0),
+                                    egui::Label::new(
+                                        RichText::new(bank_tag).monospace().size(11.0).color(
+                                            if *bank_msb == 0 {
+                                                Color32::from_rgb(245, 200, 90)
+                                            } else {
+                                                Color32::from_gray(165)
+                                            },
                                         ),
-                                    );
+                                    ),
+                                );
 
-                                    for &m in &active_maps {
-                                        let tone = match m {
-                                            ToneMap::Sc88Pro => *t_pro,
-                                            ToneMap::Sc88 => *t_88,
-                                            ToneMap::Sc55 => *t_55,
-                                        };
-                                        render_tone_cell(
-                                            ui, tone, map_col_w, part_idx, cur_map, cur_bank,
-                                            cur_prog, tone_tags, tags_path, ctx,
-                                        );
-                                    }
-                                });
+                                for &m in &active_maps {
+                                    let tone = match m {
+                                        ToneMap::Sc88Pro => *t_pro,
+                                        ToneMap::Sc88 => *t_88,
+                                        ToneMap::Sc55 => *t_55,
+                                    };
+                                    render_tone_cell(
+                                        ui, tone, map_col_w, part_idx, cur_map, cur_bank, cur_prog,
+                                        tone_tags, tags_path, ctx,
+                                    );
+                                }
                             });
-                    }
-                };
+                        });
+                }
+            };
 
             if needs_hscroll {
                 egui::ScrollArea::both()
@@ -634,7 +633,12 @@ fn render_tone_cell(
             Stroke::new(1.0, Color32::from_rgb(50, 56, 68))
         };
         painter.rect_filled(rect, CornerRadius::same(4), fill);
-        painter.rect_stroke(rect, CornerRadius::same(4), stroke, egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(4),
+            stroke,
+            egui::StrokeKind::Inside,
+        );
 
         painter.text(
             egui::Pos2::new(rect.left() + 6.0, rect.center().y),

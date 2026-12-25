@@ -1,18 +1,20 @@
 //! Annotated interactive FM Algorithm Graph and compact 12-algorithm thumbnail strip
 //! for the Yamaha Reface DX.
 
-use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
+use egui::{
+    Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2,
+};
 use midi_host_core::BindingBadge;
 use midi_host_ui::HostUiContext;
 
 use crate::data::{dx_algorithms, DxAlgorithm};
 use crate::dx::{RefaceDx, RefaceDxCmd, RefaceDxParamId};
 use crate::dx_viz::{format_op_freq_compact, sample_feedback_cycle};
+use crate::viz_common::draw_arrowhead;
 pub use crate::viz_common::{
     color_with_alpha, COLOR_ALERT_VERMILION as COLOR_FEEDBACK, COLOR_MUTED_SLATE as COLOR_MUTED,
     COLOR_PRIMARY_BLUE as COLOR_CARRIER, COLOR_SECONDARY_AMBER as COLOR_MODULATOR,
 };
-use crate::viz_common::draw_arrowhead;
 
 /// Layout & hover results returned from [`render_annotated_algorithm_graph`].
 #[derive(Clone, Copy, Debug)]
@@ -69,27 +71,20 @@ pub fn render_annotated_algorithm_graph(
     let active_algo = &algos.algorithms[active_algo_idx];
     let active_op = st.active_op.min(3);
 
-    let op_on = std::array::from_fn::<bool, 4, _>(|i| {
-        st.param(RefaceDxParamId::OpEnabled(i as u8)) != 0
-    });
-    let op_levels = std::array::from_fn::<u8, 4, _>(|i| {
-        st.param(RefaceDxParamId::OpLevel(i as u8))
-    });
-    let fb_levels = std::array::from_fn::<u8, 4, _>(|i| {
-        st.param(RefaceDxParamId::OpFeedbackLevel(i as u8))
-    });
-    let fb_types = std::array::from_fn::<u8, 4, _>(|i| {
-        st.param(RefaceDxParamId::OpFeedbackType(i as u8))
-    });
-    let freq_modes = std::array::from_fn::<u8, 4, _>(|i| {
-        st.param(RefaceDxParamId::OpFreqMode(i as u8))
-    });
-    let freq_coarse = std::array::from_fn::<u8, 4, _>(|i| {
-        st.param(RefaceDxParamId::OpFreqCoarse(i as u8))
-    });
-    let freq_fine = std::array::from_fn::<u8, 4, _>(|i| {
-        st.param(RefaceDxParamId::OpFreqFine(i as u8))
-    });
+    let op_on =
+        std::array::from_fn::<bool, 4, _>(|i| st.param(RefaceDxParamId::OpEnabled(i as u8)) != 0);
+    let op_levels =
+        std::array::from_fn::<u8, 4, _>(|i| st.param(RefaceDxParamId::OpLevel(i as u8)));
+    let fb_levels =
+        std::array::from_fn::<u8, 4, _>(|i| st.param(RefaceDxParamId::OpFeedbackLevel(i as u8)));
+    let fb_types =
+        std::array::from_fn::<u8, 4, _>(|i| st.param(RefaceDxParamId::OpFeedbackType(i as u8)));
+    let freq_modes =
+        std::array::from_fn::<u8, 4, _>(|i| st.param(RefaceDxParamId::OpFreqMode(i as u8)));
+    let freq_coarse =
+        std::array::from_fn::<u8, 4, _>(|i| st.param(RefaceDxParamId::OpFreqCoarse(i as u8)));
+    let freq_fine =
+        std::array::from_fn::<u8, 4, _>(|i| st.param(RefaceDxParamId::OpFreqFine(i as u8)));
 
     let mut out = AlgoGraphOutput::default();
     let inner_w = (card_width - 20.0).max(240.0);
@@ -791,7 +786,10 @@ fn draw_algo_thumbnail(
     let node_r = 3.2f32;
     let op_pos = |op_1: u8| -> Pos2 {
         let [nx, ny] = algo.pos(op_1);
-        Pos2::new(plot.left() + nx * plot.width(), plot.top() + ny * plot.height())
+        Pos2::new(
+            plot.left() + nx * plot.width(),
+            plot.top() + ny * plot.height(),
+        )
     };
 
     // Output bus
@@ -818,7 +816,10 @@ fn draw_algo_thumbnail(
     for &[s, d] in &algo.edges {
         let p0 = op_pos(s);
         let p1 = op_pos(d);
-        painter.line_segment([p0, p1], Stroke::new(0.9, color_with_alpha(COLOR_MODULATOR, 0.8)));
+        painter.line_segment(
+            [p0, p1],
+            Stroke::new(0.9, color_with_alpha(COLOR_MODULATOR, 0.8)),
+        );
     }
 
     // Mini role-colored nodes (square for carrier, circle for modulator)

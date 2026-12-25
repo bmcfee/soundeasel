@@ -1,6 +1,8 @@
 //! Interactive draggable EFX pedalboard canvas engine.
 
-use egui::{Color32, CornerRadius, CursorIcon, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use egui::{
+    Color32, CornerRadius, CursorIcon, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2,
+};
 use midi_host_ui::viz::draw_arrowhead;
 use midi_host_ui::HostUiContext;
 
@@ -10,9 +12,7 @@ use crate::sc88pro_viz::{compute_efx_delay_taps, evaluate_efx_bode_db};
 use crate::state::Sc88ProState;
 use crate::ui::viz_ui;
 
-use super::controls::{
-    render_efx_control_compact, render_efx_knob_param, render_efx_vslider,
-};
+use super::controls::{render_efx_control_compact, render_efx_knob_param, render_efx_vslider};
 use super::racks::{
     render_param_group_stripped, render_rotary_module_body, render_unified_stompbox_body,
 };
@@ -137,13 +137,7 @@ pub(super) fn render_draggable_rack(
             ui.add_space(4.0);
             top_banner(ui);
             if evaluate_efx_bode_db(algo, &state.efx.params, 1000.0).is_some() {
-                viz_ui::render_efx_bode_plot(
-                    ui,
-                    algo,
-                    &state.efx.params,
-                    rack_w.min(720.0),
-                    88.0,
-                );
+                viz_ui::render_efx_bode_plot(ui, algo, &state.efx.params, rack_w.min(720.0), 88.0);
                 ui.add_space(6.0);
             }
             if let Some(taps) = compute_efx_delay_taps(algo, &state.efx.params) {
@@ -386,13 +380,15 @@ fn render_board_panel(
                         ui.painter().circle_filled(led_rect.center(), 4.0, led_col);
                     }
 
-                    let title_text = RichText::new(&panel.title).strong().size(11.0).color(
-                        if is_bypassed {
-                            Color32::from_gray(135)
-                        } else {
-                            Color32::WHITE
-                        },
-                    );
+                    let title_text =
+                        RichText::new(&panel.title)
+                            .strong()
+                            .size(11.0)
+                            .color(if is_bypassed {
+                                Color32::from_gray(135)
+                            } else {
+                                Color32::WHITE
+                            });
                     let title_resp = ui.add(egui::Label::new(title_text).selectable(false));
 
                     if let Some(sw) = panel.header_switch {
@@ -657,7 +653,12 @@ fn render_board_panel(
     let press_pos = if egui::Popup::is_any_open(ui.ctx()) {
         None
     } else {
-        ui.input(|i| i.pointer.primary_pressed().then(|| i.pointer.interact_pos()).flatten())
+        ui.input(|i| {
+            i.pointer
+                .primary_pressed()
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        })
     };
     let pressed_inside = press_pos.is_some_and(|pos| {
         rect.contains(pos) && ui.ctx().memory(|m| m.layer_id_at(pos)) == Some(ui.layer_id())
@@ -736,7 +737,11 @@ fn render_eq_q_combo(
         options.push((v, "1.0"));
     }
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Q:").size(11.0).color(Color32::from_gray(235)));
+        ui.label(
+            RichText::new("Q:")
+                .size(11.0)
+                .color(Color32::from_gray(235)),
+        );
         if ctx.learnable_combo(
             ui,
             device,

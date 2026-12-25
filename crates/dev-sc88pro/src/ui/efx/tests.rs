@@ -179,7 +179,10 @@ fn dragging_efx_panel_header_moves_panel_and_snaps() {
 
     let board = &h.dev_ui.efx_board.layouts[&key];
     let final_pos = board.positions[0];
-    assert!(board.user_arranged, "dragging should mark board user_arranged");
+    assert!(
+        board.user_arranged,
+        "dragging should mark board user_arranged"
+    );
     assert_eq!(
         board.z_order.last(),
         Some(&0),

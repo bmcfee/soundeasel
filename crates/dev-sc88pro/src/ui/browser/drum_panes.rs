@@ -201,11 +201,9 @@ impl Sc88ProUi {
                                                 ))
                                                 .clicked()
                                             {
-                                                ctx.trigger_audition(
-                                                    AuditionTrigger::single_note(
-                                                        port, part_ch, n.note, 112, 220,
-                                                    ),
-                                                );
+                                                ctx.trigger_audition(AuditionTrigger::single_note(
+                                                    port, part_ch, n.note, 112, 220,
+                                                ));
                                             }
                                             ui.monospace(format!(
                                                 "{:3} ({})",

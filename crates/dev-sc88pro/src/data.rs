@@ -12,7 +12,9 @@ const GS_PARAMS_JSON: &str = include_str!("../../../data/sc88pro/gs_params.json"
 const PRESET_PATCHES_JSON: &str = include_str!("../../../data/sc88pro/preset_patches.json");
 
 /// Roland SC-88Pro tone / drum sound map (selected via Bank Select LSB CC#32).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
 pub enum ToneMap {
     #[default]
     #[serde(rename = "sc88pro")]

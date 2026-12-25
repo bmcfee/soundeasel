@@ -1,6 +1,9 @@
-use dev_reface::{RefaceCs, RefaceCsParamId, RefaceCsState, RefaceDx, RefaceDxParamId, RefaceDxState};
+use dev_reface::{
+    RefaceCs, RefaceCsParamId, RefaceCsState, RefaceDx, RefaceDxParamId, RefaceDxState,
+};
 use midi_host_core::{
-    export_device_sync_syx, split_syx_frames, HostPersistedState, MidiBindingKey, SynthDevice,
+    export_device_setup_smf, export_device_sync_syx, import_smf_setup, split_syx_frames,
+    HostPersistedState, MidiBindingKey, SynthDevice,
 };
 
 const REFACE_CS_V1_JSON: &str = include_str!("fixtures/reface_cs_v1.json");
@@ -8,7 +11,11 @@ const REFACE_DX_V1_JSON: &str = include_str!("fixtures/reface_dx_v1.json");
 
 fn assert_valid_yamaha_frames(label: &str, frames: &[&[u8]]) {
     for (idx, frame) in frames.iter().enumerate() {
-        assert_eq!(frame.first().copied(), Some(0xF0), "{label} frame {idx}: F0");
+        assert_eq!(
+            frame.first().copied(),
+            Some(0xF0),
+            "{label} frame {idx}: F0"
+        );
         assert_eq!(frame.last().copied(), Some(0xF7), "{label} frame {idx}: F7");
         for &b in &frame[1..frame.len() - 1] {
             assert!(b <= 0x7F, "{label} frame {idx}: non-7-bit byte 0x{b:02X}");
@@ -55,6 +62,17 @@ fn reface_cs_fixture_deserializes_sanitizes_and_roundtrips_syx() {
     let decoded: HostPersistedState<RefaceCs> =
         serde_json::from_str(&roundtrip_json).expect("re-deserialize CS persisted state");
     assert_eq!(decoded, persisted);
+
+    // .mid setup SMF round-trip
+    let smf_bytes = export_device_setup_smf(&dev, st, false, 120.0, 480, 20);
+    let mut smf_ingested = RefaceCsState {
+        device_id: st.device_id,
+        ..Default::default()
+    };
+    let rep = import_smf_setup(&smf_bytes, &dev, &mut smf_ingested, true)
+        .expect("reface_cs_v1 setup SMF must import cleanly");
+    assert!(rep.sysex_applied >= 1);
+    assert_eq!(smf_ingested.tg_bytes, st.tg_bytes);
 }
 
 #[test]
@@ -80,9 +98,17 @@ fn reface_dx_fixture_deserializes_sanitizes_and_roundtrips_syx() {
     assert!(persisted.modulators[0].enabled);
 
     let syx = export_device_sync_syx(&dev, st, false);
-    assert_eq!(syx.len(), 241, "Reface DX Voice Bulk Dump must be 241 bytes");
+    assert_eq!(
+        syx.len(),
+        241,
+        "Reface DX Voice Bulk Dump must be 241 bytes"
+    );
     let frames = split_syx_frames(&syx);
-    assert_eq!(frames.len(), 7, "Reface DX Voice Bulk Dump must have 7 frames");
+    assert_eq!(
+        frames.len(),
+        7,
+        "Reface DX Voice Bulk Dump must have 7 frames"
+    );
     assert_valid_yamaha_frames("reface_dx_v1", &frames);
 
     let mut ingested = RefaceDxState {
@@ -99,4 +125,16 @@ fn reface_dx_fixture_deserializes_sanitizes_and_roundtrips_syx() {
     let decoded: HostPersistedState<RefaceDx> =
         serde_json::from_str(&roundtrip_json).expect("re-deserialize DX persisted state");
     assert_eq!(decoded, persisted);
+
+    // .mid setup SMF round-trip
+    let smf_bytes = export_device_setup_smf(&dev, st, false, 120.0, 480, 20);
+    let mut smf_ingested = RefaceDxState {
+        device_id: st.device_id,
+        ..Default::default()
+    };
+    let rep = import_smf_setup(&smf_bytes, &dev, &mut smf_ingested, true)
+        .expect("reface_dx_v1 setup SMF must import cleanly");
+    assert!(rep.sysex_applied >= 1);
+    assert_eq!(smf_ingested.common_bytes, st.common_bytes);
+    assert_eq!(smf_ingested.op_bytes, st.op_bytes);
 }

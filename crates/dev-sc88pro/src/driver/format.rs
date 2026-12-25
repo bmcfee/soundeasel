@@ -31,12 +31,29 @@ impl Sc88Pro {
                     "OFF".to_string()
                 }
             }
-            PartLevel(_) | PartReverbSend(_) | PartChorusSend(_) | PartDelaySend(_)
-            | PartPortamentoTime(_) | ReverbLevel | ReverbTime | ReverbDelayFeedback
-            | ChorusLevel | ChorusFeedback | ChorusDelay | ChorusRate | ChorusDepth
-            | ChorusSendToReverb | ChorusSendToDelay | DelayLevelCenter | DelayLevelLeft
-            | DelayLevelRight | DelayLevel | DelaySendToReverb | EfxSendToReverb
-            | EfxSendToChorus | EfxSendToDelay => format!("{raw}"),
+            PartLevel(_)
+            | PartReverbSend(_)
+            | PartChorusSend(_)
+            | PartDelaySend(_)
+            | PartPortamentoTime(_)
+            | ReverbLevel
+            | ReverbTime
+            | ReverbDelayFeedback
+            | ChorusLevel
+            | ChorusFeedback
+            | ChorusDelay
+            | ChorusRate
+            | ChorusDepth
+            | ChorusSendToReverb
+            | ChorusSendToDelay
+            | DelayLevelCenter
+            | DelayLevelLeft
+            | DelayLevelRight
+            | DelayLevel
+            | DelaySendToReverb
+            | EfxSendToReverb
+            | EfxSendToChorus
+            | EfxSendToDelay => format!("{raw}"),
             PartPan(_) => match raw {
                 1..=63 => format!("L{}", 64 - raw),
                 64 => "C".to_string(),
@@ -91,14 +108,8 @@ impl Sc88Pro {
                 }
             }
             VoiceReserve(_) => format!("{raw} v"),
-            PartVibratoRate(_)
-            | PartVibratoDepth(_)
-            | PartCutoff(_)
-            | PartResonance(_)
-            | PartAttack(_)
-            | PartDecay(_)
-            | PartRelease(_)
-            | PartVibratoDelay(_)
+            PartVibratoRate(_) | PartVibratoDepth(_) | PartCutoff(_) | PartResonance(_)
+            | PartAttack(_) | PartDecay(_) | PartRelease(_) | PartVibratoDelay(_)
             | DelayFeedback => format!("{:+}", i32::from(raw) - 64),
             PartRhythmMap(_) => match raw {
                 0 => "OFF".to_string(),

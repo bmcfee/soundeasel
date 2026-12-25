@@ -71,7 +71,11 @@ pub(crate) fn render_modulator_drawer<D: SynthDevice>(
                 ui.label("Ch:");
                 let mut ch_display = lane.channel + 1;
                 if ui
-                    .add(egui::DragValue::new(&mut ch_display).range(1..=16).speed(0.15))
+                    .add(
+                        egui::DragValue::new(&mut ch_display)
+                            .range(1..=16)
+                            .speed(0.15),
+                    )
                     .changed()
                 {
                     lane.channel = ch_display.saturating_sub(1) & 0x0F;
@@ -130,7 +134,12 @@ pub(crate) fn render_modulator_drawer<D: SynthDevice>(
                         Color32::from_rgb(235, 85, 75),
                     ),
                 };
-                ui.label(RichText::new(bp_text).monospace().size(10.0).color(bp_color));
+                ui.label(
+                    RichText::new(bp_text)
+                        .monospace()
+                        .size(10.0)
+                        .color(bp_color),
+                );
             });
 
             ui.add_space(4.0);
@@ -313,7 +322,8 @@ pub(crate) fn render_modulator_drawer<D: SynthDevice>(
                     if resp.dragged() || resp.clicked() {
                         if let Some(pos) = resp.interact_pointer_pos() {
                             let step_i = (((pos.x - rect.left()) / col_w).floor() as isize)
-                                .clamp(0, (len as isize) - 1) as usize;
+                                .clamp(0, (len as isize) - 1)
+                                as usize;
                             let norm_y =
                                 (1.0 - (pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
                             steps[step_i] = (norm_y * 127.0).round() as u8;
@@ -382,9 +392,13 @@ pub(crate) fn render_modulator_drawer<D: SynthDevice>(
 
             // Animated phase cursor & live output value dot
             let dot_x = rect.left() + lane_snap.phase.clamp(0.0, 1.0) * rect.width();
-            let dot_y = rect.bottom() - lane_snap.value_norm.clamp(0.0, 1.0) * (rect.height() - 6.0) - 3.0;
+            let dot_y =
+                rect.bottom() - lane_snap.value_norm.clamp(0.0, 1.0) * (rect.height() - 6.0) - 3.0;
             painter.line_segment(
-                [Pos2::new(dot_x, rect.top() + 2.0), Pos2::new(dot_x, rect.bottom() - 2.0)],
+                [
+                    Pos2::new(dot_x, rect.top() + 2.0),
+                    Pos2::new(dot_x, rect.bottom() - 2.0),
+                ],
                 Stroke::new(1.0, color_with_alpha(COLOR_SECONDARY_AMBER, 0.45)),
             );
             let dot_color = if lane.enabled {
@@ -393,6 +407,10 @@ pub(crate) fn render_modulator_drawer<D: SynthDevice>(
                 Color32::from_gray(145)
             };
             painter.circle_filled(Pos2::new(dot_x, dot_y), 4.2, dot_color);
-            painter.circle_stroke(Pos2::new(dot_x, dot_y), 4.2, Stroke::new(1.0, Color32::WHITE));
+            painter.circle_stroke(
+                Pos2::new(dot_x, dot_y),
+                4.2,
+                Stroke::new(1.0, Color32::WHITE),
+            );
         });
 }

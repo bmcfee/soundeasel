@@ -61,13 +61,7 @@ impl Sc88ProUi {
                     self.render_browser_controls(ui, &state, part_idx, rmode_u8, ctx);
                     ui.separator();
                     if is_rhythm {
-                        self.render_drum_browser_stacked(
-                            ui,
-                            part_idx,
-                            part.map,
-                            part.program,
-                            ctx,
-                        );
+                        self.render_drum_browser_stacked(ui, part_idx, part.map, part.program, ctx);
                     } else if is_filtering {
                         self.render_grouped_search_results(
                             ui,
@@ -231,7 +225,9 @@ impl Sc88ProUi {
                     let text = if is_cur {
                         RichText::new(short_lbl).strong().color(Color32::WHITE)
                     } else if entry.is_some() {
-                        RichText::new(short_lbl).strong().color(map_accent_color(map))
+                        RichText::new(short_lbl)
+                            .strong()
+                            .color(map_accent_color(map))
                     } else {
                         RichText::new(short_lbl).weak()
                     };
@@ -289,7 +285,9 @@ impl Sc88ProUi {
                 let existing_tags = self.tone_tags.tags_for(&active_key).to_vec();
                 for tag in existing_tags {
                     if ui
-                        .add(egui::Button::new(RichText::new(format!("{tag} ×")).size(10.5)).small())
+                        .add(
+                            egui::Button::new(RichText::new(format!("{tag} ×")).size(10.5)).small(),
+                        )
                         .on_hover_text("Remove tag from active tone")
                         .clicked()
                         && self.tone_tags.remove_tag(&active_key, &tag)
@@ -349,7 +347,11 @@ impl Sc88ProUi {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("User Inst:").strong().size(10.5));
                 if ui
-                    .add(egui::Button::new("Bk 64").small().selected(!self.ui_bank_65))
+                    .add(
+                        egui::Button::new("Bk 64")
+                            .small()
+                            .selected(!self.ui_bank_65),
+                    )
                     .clicked()
                 {
                     self.ui_bank_65 = false;
@@ -394,9 +396,7 @@ impl Sc88ProUi {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 self.render_family_pane(ui, w1, top_h);
-                self.render_program_pane(
-                    ui, w2, top_h, part_idx, cur_map, cur_bank, cur_prog, ctx,
-                );
+                self.render_program_pane(ui, w2, top_h, part_idx, cur_map, cur_bank, cur_prog, ctx);
             });
         } else {
             self.render_family_pane(ui, inner_w, 165.0);

@@ -14,13 +14,15 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
+use egui::{
+    Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2,
+};
 use midi_host_core::{
-    emit_panic, export_device_setup_smf, export_device_sync_syx, import_smf_setup, split_syx_frames,
-    AbBuffer, AuditionMode, AuditionTrigger, BindingBadge, HostPersistedState, MidiLearnEngine,
-    ModulatorSnapshot, OutboundQueue, SceneSlot, SceneTriggerConfig, SceneTriggerKind,
-    StateHistory, SyncScope, SynthDevice, TelemetrySnapshot, DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN,
-    DIN_MIDI_MAX_BYTES_PER_SEC, NUM_SCENE_SLOTS,
+    emit_panic, export_device_setup_smf, export_device_sync_syx, import_smf_setup,
+    split_syx_frames, AbBuffer, AuditionMode, AuditionTrigger, BindingBadge, HostPersistedState,
+    MidiLearnEngine, ModulatorSnapshot, OutboundQueue, SceneSlot, SceneTriggerConfig,
+    SceneTriggerKind, StateHistory, SyncScope, SynthDevice, TelemetrySnapshot, DEFAULT_SMF_BPM,
+    DEFAULT_SMF_PPQN, DIN_MIDI_MAX_BYTES_PER_SEC, NUM_SCENE_SLOTS,
 };
 
 /// High-level host actions emitted by [`render_host_toolbar`].
@@ -221,7 +223,9 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
     /// toolbar Live HW Sync LED.
     pub fn hw_activity_intensity(&self) -> f32 {
         match self.last_hw_activity {
-            Some(ts) => (1.0 - ts.elapsed().as_secs_f32() / HW_TOUCH_HIGHLIGHT_SECS).clamp(0.0, 1.0),
+            Some(ts) => {
+                (1.0 - ts.elapsed().as_secs_f32() / HW_TOUCH_HIGHLIGHT_SECS).clamp(0.0, 1.0)
+            }
             None => 0.0,
         }
     }
@@ -267,7 +271,8 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
     /// Requests the host shell to audition `req` immediately via `AuditionScheduler`.
     #[inline]
     pub fn trigger_audition(&mut self, req: AuditionTrigger) {
-        self.pending_actions.push(HostUiAction::TriggerAudition(req));
+        self.pending_actions
+            .push(HostUiAction::TriggerAudition(req));
     }
 
     /// Updates the status text shown to the user.
@@ -758,8 +763,8 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         let min_v = *range.start();
         let max_v = *range.end();
         let span = f32::from(max_v.saturating_sub(min_v)).max(1.0);
-        let norm = (f32::from((*value).clamp(min_v, max_v).saturating_sub(min_v)) / span)
-            .clamp(0.0, 1.0);
+        let norm =
+            (f32::from((*value).clamp(min_v, max_v).saturating_sub(min_v)) / span).clamp(0.0, 1.0);
 
         let col_w = (diameter + 36.0).max(78.0);
         ui.allocate_ui_with_layout(
@@ -1276,11 +1281,8 @@ fn paint_hw_touch_ring(ui: &egui::Ui, rect: Rect, intensity: f32, circular: bool
 /// Renders a subtle amber dot indicating a parameter differs from its factory default.
 pub fn render_dirty_dot(ui: &mut egui::Ui) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(8.0, 12.0), Sense::hover());
-    ui.painter().circle_filled(
-        rect.center(),
-        2.6,
-        Color32::from_rgb(250, 195, 75),
-    );
+    ui.painter()
+        .circle_filled(rect.center(), 2.6, Color32::from_rgb(250, 195, 75));
     resp.on_hover_text("Modified from factory default (double-click or right-click to reset)")
 }
 
@@ -1337,7 +1339,10 @@ fn attach_param_context_menu(
                 ui.close();
             }
             if ui
-                .add_enabled(has_explicit_mapping, egui::Button::new("Clear MIDI Mapping"))
+                .add_enabled(
+                    has_explicit_mapping,
+                    egui::Button::new("Clear MIDI Mapping"),
+                )
                 .clicked()
             {
                 *clear_clicked = true;
@@ -1504,11 +1509,26 @@ impl HostToolbarState {
         let dir = default_patches_dir();
         Self {
             modal: None,
-            patch_path: dir.join(format!("{device_slug}_patch.json")).display().to_string(),
-            syx_path: dir.join(format!("{device_slug}_sync.syx")).display().to_string(),
-            import_syx_path: dir.join(format!("{device_slug}_sync.syx")).display().to_string(),
-            import_mid_path: dir.join(format!("{device_slug}_setup.mid")).display().to_string(),
-            mid_path: dir.join(format!("{device_slug}_setup.mid")).display().to_string(),
+            patch_path: dir
+                .join(format!("{device_slug}_patch.json"))
+                .display()
+                .to_string(),
+            syx_path: dir
+                .join(format!("{device_slug}_sync.syx"))
+                .display()
+                .to_string(),
+            import_syx_path: dir
+                .join(format!("{device_slug}_sync.syx"))
+                .display()
+                .to_string(),
+            import_mid_path: dir
+                .join(format!("{device_slug}_setup.mid"))
+                .display()
+                .to_string(),
+            mid_path: dir
+                .join(format!("{device_slug}_setup.mid"))
+                .display()
+                .to_string(),
             patches_dir: dir,
             include_reset_in_syx: true,
             send_imported_syx_to_hw: true,
@@ -2061,7 +2081,9 @@ pub fn render_host_toolbar<D: SynthDevice>(
             ctx.unlatch_all();
             let added = (out.sysex_len() + out.channel_len()).saturating_sub(before);
             let slot_lbl = if now_b { "B" } else { "A" };
-            ctx.set_status(format!("Switched to A/B slot {slot_lbl} ({added} diff packet(s))"));
+            ctx.set_status(format!(
+                "Switched to A/B slot {slot_lbl} ({added} diff packet(s))"
+            ));
         }
     }
 
@@ -2142,11 +2164,19 @@ fn render_telemetry_strip(ui: &mut egui::Ui, telemetry: &TelemetrySnapshot, max_
 
     let (bar_rect, bar_resp) = ui.allocate_exact_size(Vec2::new(112.0, 15.0), Sense::hover());
     let painter = ui.painter_at(bar_rect);
-    painter.rect_filled(bar_rect, CornerRadius::same(3), Color32::from_rgb(20, 23, 29));
+    painter.rect_filled(
+        bar_rect,
+        CornerRadius::same(3),
+        Color32::from_rgb(20, 23, 29),
+    );
     if util > 0.001 {
         let fill_w = (bar_rect.width() * util).max(2.0);
         let fill_rect = Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, bar_rect.height()));
-        painter.rect_filled(fill_rect, CornerRadius::same(3), bar_color.gamma_multiply(0.55));
+        painter.rect_filled(
+            fill_rect,
+            CornerRadius::same(3),
+            bar_color.gamma_multiply(0.55),
+        );
     }
     painter.rect_stroke(
         bar_rect,
@@ -2157,7 +2187,10 @@ fn render_telemetry_strip(ui: &mut egui::Ui, telemetry: &TelemetrySnapshot, max_
     painter.text(
         bar_rect.center(),
         egui::Align2::CENTER_CENTER,
-        format!("{} / {} B/s", telemetry.bytes_per_sec, DIN_MIDI_MAX_BYTES_PER_SEC),
+        format!(
+            "{} / {} B/s",
+            telemetry.bytes_per_sec, DIN_MIDI_MAX_BYTES_PER_SEC
+        ),
         egui::FontId::monospace(9.5),
         Color32::WHITE,
     );
@@ -2191,12 +2224,17 @@ fn render_telemetry_strip(ui: &mut egui::Ui, telemetry: &TelemetrySnapshot, max_
         Color32::from_gray(165)
     };
     ui.label(
-        RichText::new(format!("V:{}/{}", telemetry.total_held_voices, max_polyphony))
-            .monospace()
-            .size(10.0)
-            .color(v_color),
+        RichText::new(format!(
+            "V:{}/{}",
+            telemetry.total_held_voices, max_polyphony
+        ))
+        .monospace()
+        .size(10.0)
+        .color(v_color),
     )
-    .on_hover_text(format!("Active held MIDI voices ({max_polyphony}-voice polyphony reference)"));
+    .on_hover_text(format!(
+        "Active held MIDI voices ({max_polyphony}-voice polyphony reference)"
+    ));
 }
 
 fn render_scene_strip<D: SynthDevice>(
@@ -2451,7 +2489,10 @@ fn render_scene_modals<D: SynthDevice>(
                             }
                             for ch in 0u8..16u8 {
                                 if ui
-                                    .selectable_label(cfg.channel == Some(ch), format!("Ch {}", ch + 1))
+                                    .selectable_label(
+                                        cfg.channel == Some(ch),
+                                        format!("Ch {}", ch + 1),
+                                    )
                                     .clicked()
                                     && cfg.channel != Some(ch)
                                 {
@@ -3007,7 +3048,13 @@ mod tests {
         fn vendor(&self) -> &'static str {
             "SoundEasel"
         }
-        fn apply_edit(&self, _state: &mut Self::State, _cmd: Self::EditCmd, _out: &mut OutboundQueue) {}
+        fn apply_edit(
+            &self,
+            _state: &mut Self::State,
+            _cmd: Self::EditCmd,
+            _out: &mut OutboundQueue,
+        ) {
+        }
         fn get_param_norm(&self, _state: &Self::State, _id: &Self::ParamId) -> Option<f32> {
             Some(0.0)
         }
@@ -3033,7 +3080,12 @@ mod tests {
         let mut learn = MidiLearnEngine::default();
         let mut status = String::new();
         let mut value = 0u8;
-        let options: &[(u8, &str)] = &[(0, "Small"), (1, "Built-In"), (2, "2-Stack"), (3, "3-Stack")];
+        let options: &[(u8, &str)] = &[
+            (0, "Small"),
+            (1, "Built-In"),
+            (2, "2-Stack"),
+            (3, "3-Stack"),
+        ];
 
         let egui_ctx = egui::Context::default();
         let vp = Vec2::new(400.0, 300.0);
@@ -3189,7 +3241,10 @@ mod tests {
             }]
         );
         let written = fs::read(&tmp_path).expect("setup .mid file must exist");
-        assert!(written.starts_with(b"MThd"), "exported file must be a valid SMF");
+        assert!(
+            written.starts_with(b"MThd"),
+            "exported file must be a valid SMF"
+        );
         let _ = fs::remove_file(&tmp_path);
 
         // Verify toolbar + expanded Scene strip + MIDI Trigger popover + session state render cleanly

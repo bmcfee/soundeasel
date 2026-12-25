@@ -110,8 +110,7 @@ fn assert_fits_viewport(
             for i in 0..board.positions.len() {
                 let ri = egui::Rect::from_min_size(board.positions[i], board.measured_sizes[i]);
                 for j in (i + 1)..board.positions.len() {
-                    let rj =
-                        egui::Rect::from_min_size(board.positions[j], board.measured_sizes[j]);
+                    let rj = egui::Rect::from_min_size(board.positions[j], board.measured_sizes[j]);
                     assert!(
                         !ri.shrink(1.0).intersects(rj.shrink(1.0)),
                         "{label} @ {}x{}: EFX panels {i} ({ri:?}) and {j} ({rj:?}) overlap",

@@ -336,7 +336,9 @@ mod tests {
         // - 30 ms (default SysEx cooldown) => ceil(30_000 * 480 / 500_000) = 29 ticks
         let gs_reset = OutboundPacket::sysex(
             0,
-            &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7F, 0x00, 0x41, 0xF7],
+            &[
+                0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7F, 0x00, 0x41, 0xF7,
+            ],
             None,
         )
         .with_post_delay_ms(50);
@@ -345,7 +347,9 @@ mod tests {
         let pc = OutboundPacket::channel_2(0, 0xC0, 0x04);
         let dt1 = OutboundPacket::sysex(
             0,
-            &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x19, 0x64, 0x16, 0xF7],
+            &[
+                0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x19, 0x64, 0x16, 0xF7,
+            ],
             Some([0, 0x40, 0x11, 0x19]),
         );
 
@@ -672,6 +676,53 @@ mod tests {
         assert_eq!(rep_full.channel_events_applied, 3);
         assert_eq!(rep_full.stopped_at_tick, 300);
         assert_eq!(s_full.cc7, 11);
-        assert_eq!(s_full.log.last().unwrap(), &vec![0xF0, 0x41, 0x10, 0x01, 0xF7]);
+        assert_eq!(
+            s_full.log.last().unwrap(),
+            &vec![0xF0, 0x41, 0x10, 0x01, 0xF7]
+        );
+    }
+
+    #[test]
+    fn malformed_and_truncated_smf_inputs_return_err_never_panic() {
+        let dev = RecordingDevice;
+        let mut s = TestImportState::default();
+
+        assert!(matches!(
+            import_smf_setup(&[], &dev, &mut s, true),
+            Err(SmfImportError::InvalidSmf(_))
+        ));
+        assert!(matches!(
+            import_smf_setup(b"MThd\x00\x00\x00\x06\x00\x00\x00\x01", &dev, &mut s, true),
+            Err(SmfImportError::InvalidSmf(_))
+        ));
+
+        // Valid 0-track SMF header
+        let zero_track_smf = b"MThd\x00\x00\x00\x06\x00\x01\x00\x00\x01\xe0";
+        assert!(matches!(
+            import_smf_setup(zero_track_smf, &dev, &mut s, true),
+            Err(SmfImportError::NoEvents)
+        ));
+
+        // 1-track SMF containing only Meta EndOfTrack (events ok, 0 applied)
+        let mut meta_only = Vec::from(&b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x01\xe0"[..]);
+        meta_only.extend_from_slice(b"MTrk\x00\x00\x00\x04\x00\xff\x2f\x00");
+        let rep = import_smf_setup(&meta_only, &dev, &mut s, true).unwrap();
+        assert_eq!(rep.events_processed, 0);
+
+        // Deterministic PRNG byte fuzzing never panics
+        let mut rng: u64 = 0x1234_5678_9ABC_DEF0;
+        let mut buf = Vec::new();
+        for case in 0..256u32 {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let len = (rng as usize % 96) + 1;
+            buf.clear();
+            for i in 0..len {
+                rng = rng
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(case as u64 + i as u64);
+                buf.push((rng >> 24) as u8);
+            }
+            let _ = import_smf_setup(&buf, &dev, &mut s, case % 2 == 0);
+        }
     }
 }

@@ -343,7 +343,9 @@ impl<S> AbBuffer<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{HostPersistedState, MidiAction, MidiLearnEngine, OutboundPacket, OutboundQueue, SynthDevice};
+    use crate::{
+        HostPersistedState, MidiAction, MidiLearnEngine, OutboundPacket, OutboundQueue, SynthDevice,
+    };
 
     #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
     struct TestState {
@@ -522,24 +524,14 @@ mod tests {
         let mut learn = MidiLearnEngine::<TestParam>::default();
 
         // Wrong channel (Ch 1 = 0xC0) passes through
-        let act_wrong_ch = learn.handle_incoming_midi_with_scenes(
-            &dev,
-            &mut persisted,
-            0,
-            &[0xC0, 1],
-            &mut q,
-        );
+        let act_wrong_ch =
+            learn.handle_incoming_midi_with_scenes(&dev, &mut persisted, 0, &[0xC0, 1], &mut q);
         assert_eq!(act_wrong_ch, MidiAction::PassThrough);
         assert_eq!(persisted.active_scene, Some(0));
 
         // Matching channel (Ch 2 = 0xC1) PC 1 recalls Scene 1 via diff_states and consumes
-        let act_ok = learn.handle_incoming_midi_with_scenes(
-            &dev,
-            &mut persisted,
-            0,
-            &[0xC1, 1],
-            &mut q,
-        );
+        let act_ok =
+            learn.handle_incoming_midi_with_scenes(&dev, &mut persisted, 0, &[0xC1, 1], &mut q);
         assert_eq!(act_ok, MidiAction::Consumed);
         assert_eq!(persisted.active_scene, Some(1));
         assert_eq!(persisted.device_state.vals, [10, 88, 30, 40]);

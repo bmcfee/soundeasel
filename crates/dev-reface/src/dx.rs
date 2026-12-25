@@ -20,51 +20,52 @@ pub const DX_COMMON_BASE_ADDR: [u8; 3] = [0x30, 0x00, 0x00];
 
 /// Default "Init Voice" 38-byte Voice Common block.
 pub const DX_INIT_COMMON_BYTES: [u8; DX_COMMON_LEN] = [
-    b'I', b'n', b'i', b't', b' ', b'V', b'o', b'i', b'c', b'e', // 0x00..0x09 Voice Name (10 ASCII)
+    b'I', b'n', b'i', b't', b' ', b'V', b'o', b'i', b'c',
+    b'e', // 0x00..0x09 Voice Name (10 ASCII)
     0, 0,    // 0x0A..0x0B reserved
-    0x40,    // 0x0C Transpose (0 semitones)
-    0,       // 0x0D Part Mode (0=Poly)
-    0,       // 0x0E Portamento Time
-    0x42,    // 0x0F Pitch Bend Range (+2 semitones)
-    0,       // 0x10 Algorithm (0 = ALGO 1)
-    0,       // 0x11 LFO Wave (0 = Sine)
-    35,      // 0x12 LFO Speed
-    0,       // 0x13 LFO Delay
-    0,       // 0x14 LFO PMD
+    0x40, // 0x0C Transpose (0 semitones)
+    0,    // 0x0D Part Mode (0=Poly)
+    0,    // 0x0E Portamento Time
+    0x42, // 0x0F Pitch Bend Range (+2 semitones)
+    0,    // 0x10 Algorithm (0 = ALGO 1)
+    0,    // 0x11 LFO Wave (0 = Sine)
+    35,   // 0x12 LFO Speed
+    0,    // 0x13 LFO Delay
+    0,    // 0x14 LFO PMD
     127, 127, 127, 127, // 0x15..0x18 Pitch EG R1..R4
     0x40, 0x40, 0x40, 0x40, // 0x19..0x1C Pitch EG L1..L4 (0 semitones)
     0, 64, 64, // 0x1D..0x1F Effect 1 Type (Thru), Param 1, Param 2
     0, 64, 64, // 0x20..0x22 Effect 2 Type (Thru), Param 1, Param 2
-    0, 0, 0,   // 0x23..0x25 reserved
+    0, 0, 0, // 0x23..0x25 reserved
 ];
 
 /// Default 28-byte Operator block template (with Output Level = 0; Op 1 sets Output Level = 127).
 pub const DX_INIT_OP_TEMPLATE: [u8; DX_OP_LEN] = [
-    1,       // 0x00 OP ON/OFF (1=ON)
-    127,     // 0x01 EG Rate 1
-    127,     // 0x02 EG Rate 2
-    127,     // 0x03 EG Rate 3
-    80,      // 0x04 EG Rate 4
-    127,     // 0x05 EG Level 1
-    127,     // 0x06 EG Level 2
-    127,     // 0x07 EG Level 3
-    0,       // 0x08 EG Level 4
-    0,       // 0x09 KSC-R (Rate Scaling)
-    0,       // 0x0A KSC-Level Left Depth
-    0,       // 0x0B KSC-Level Right Depth
-    0,       // 0x0C KSC-Level Left Curve
-    0,       // 0x0D KSC-Level Right Curve
-    0,       // 0x0E LFO AMD Depth
-    1,       // 0x0F LFO PMD ON/OFF
-    1,       // 0x10 PEG ON/OFF
-    0,       // 0x11 Velocity Sensitivity
-    0,       // 0x12 Output Level (Op 1 initialized to 127)
-    0,       // 0x13 Feedback Level
-    0,       // 0x14 Feedback Type (0=Saw, 1=Square)
-    0,       // 0x15 Freq Mode (0=Ratio, 1=Fixed)
-    1,       // 0x16 Freq Coarse (1.00)
-    0,       // 0x17 Freq Fine (.00)
-    0x40,    // 0x18 Detune (0; -64..+63 centered at 64)
+    1,    // 0x00 OP ON/OFF (1=ON)
+    127,  // 0x01 EG Rate 1
+    127,  // 0x02 EG Rate 2
+    127,  // 0x03 EG Rate 3
+    80,   // 0x04 EG Rate 4
+    127,  // 0x05 EG Level 1
+    127,  // 0x06 EG Level 2
+    127,  // 0x07 EG Level 3
+    0,    // 0x08 EG Level 4
+    0,    // 0x09 KSC-R (Rate Scaling)
+    0,    // 0x0A KSC-Level Left Depth
+    0,    // 0x0B KSC-Level Right Depth
+    0,    // 0x0C KSC-Level Left Curve
+    0,    // 0x0D KSC-Level Right Curve
+    0,    // 0x0E LFO AMD Depth
+    1,    // 0x0F LFO PMD ON/OFF
+    1,    // 0x10 PEG ON/OFF
+    0,    // 0x11 Velocity Sensitivity
+    0,    // 0x12 Output Level (Op 1 initialized to 127)
+    0,    // 0x13 Feedback Level
+    0,    // 0x14 Feedback Type (0=Saw, 1=Square)
+    0,    // 0x15 Freq Mode (0=Ratio, 1=Fixed)
+    1,    // 0x16 Freq Coarse (1.00)
+    0,    // 0x17 Freq Fine (.00)
+    0x40, // 0x18 Detune (0; -64..+63 centered at 64)
     0, 0, 0, // 0x19..0x1B reserved
 ];
 
@@ -88,8 +89,8 @@ pub struct DxBulkBuffer {
 
 mod serde_common_bytes {
     use super::DX_COMMON_LEN;
-    use serde::{Deserializer, Serializer};
     use serde::de::{Error, SeqAccess, Visitor};
+    use serde::{Deserializer, Serializer};
     use std::fmt;
 
     pub fn serialize<S: Serializer>(bytes: &[u8; DX_COMMON_LEN], s: S) -> Result<S::Ok, S::Error> {
@@ -367,11 +368,23 @@ impl RefaceDxParamId {
             Self::LfoDelay => [0x30, 0x00, 0x13],
             Self::LfoPmd => [0x30, 0x00, 0x14],
             Self::PitchEgRate(s) => {
-                let idx = if s <= 1 { 0 } else if s >= 4 { 3 } else { s - 1 };
+                let idx = if s <= 1 {
+                    0
+                } else if s >= 4 {
+                    3
+                } else {
+                    s - 1
+                };
                 [0x30, 0x00, 0x15 + idx]
             }
             Self::PitchEgLevel(s) => {
-                let idx = if s <= 1 { 0 } else if s >= 4 { 3 } else { s - 1 };
+                let idx = if s <= 1 {
+                    0
+                } else if s >= 4 {
+                    3
+                } else {
+                    s - 1
+                };
                 [0x30, 0x00, 0x19 + idx]
             }
             Self::Effect1Type => [0x30, 0x00, 0x1D],
@@ -383,11 +396,23 @@ impl RefaceDxParamId {
 
             Self::OpEnabled(op) => [0x31, op & 0x03, 0x00],
             Self::OpEgRate(op, s) => {
-                let idx = if s <= 1 { 0 } else if s >= 4 { 3 } else { s - 1 };
+                let idx = if s <= 1 {
+                    0
+                } else if s >= 4 {
+                    3
+                } else {
+                    s - 1
+                };
                 [0x31, op & 0x03, 0x01 + idx]
             }
             Self::OpEgLevel(op, s) => {
-                let idx = if s <= 1 { 0 } else if s >= 4 { 3 } else { s - 1 };
+                let idx = if s <= 1 {
+                    0
+                } else if s >= 4 {
+                    3
+                } else {
+                    s - 1
+                };
                 [0x31, op & 0x03, 0x05 + idx]
             }
             Self::OpKscRate(op) => [0x31, op & 0x03, 0x09],
@@ -593,7 +618,10 @@ pub fn parse_dx_syx_voices(raw: &[u8]) -> Vec<DxVoicePatch> {
 
     if has_framed_bulk {
         for frame in frames {
-            if dev.ingest_hardware_midi(&mut tmp, 0, frame).is_state_changed() {
+            if dev
+                .ingest_hardware_midi(&mut tmp, 0, frame)
+                .is_state_changed()
+            {
                 let mut patch = DxVoicePatch::from_state(&tmp);
                 patch.sanitize();
                 voices.push(patch);
@@ -617,7 +645,10 @@ pub fn parse_dx_syx_voices(raw: &[u8]) -> Vec<DxVoicePatch> {
                 tmp = RefaceDxState::default();
                 dirty = false;
             }
-            if dev.ingest_hardware_midi(&mut tmp, 0, frame).is_state_changed() {
+            if dev
+                .ingest_hardware_midi(&mut tmp, 0, frame)
+                .is_state_changed()
+            {
                 dirty = true;
                 if is_common {
                     seen_common = true;
@@ -835,7 +866,10 @@ impl SynthDevice for RefaceDx {
                             request_pull: false,
                         };
                     }
-                    if addr[0] == 0x31 && addr[1] <= 0x03 && addr[2] == 0x00 && data.len() == DX_OP_LEN
+                    if addr[0] == 0x31
+                        && addr[1] <= 0x03
+                        && addr[2] == 0x00
+                        && data.len() == DX_OP_LEN
                     {
                         let op_idx = usize::from(addr[1]);
                         let mut buf = [0u8; DX_OP_LEN];
@@ -929,8 +963,7 @@ impl SynthDevice for RefaceDx {
                         {
                             if cand != cur {
                                 touched_count += 1;
-                                touched =
-                                    RefaceDxParamId::from_address([0x31, addr[1], off as u8]);
+                                touched = RefaceDxParamId::from_address([0x31, addr[1], off as u8]);
                             }
                         }
                         if touched_count > 0 {
@@ -1255,12 +1288,30 @@ mod tests {
 
         // Feed Header, then Op 4, Op 2, Voice Common, Op 1, Op 3 (out of order!), then Footer
         let mut dst = RefaceDxState::default();
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[0]), IngestOutcome::Partial);
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[5]), IngestOutcome::Partial);
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[3]), IngestOutcome::Partial);
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[1]), IngestOutcome::Partial);
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[2]), IngestOutcome::Partial);
-        assert_eq!(dev.ingest_hardware_midi(&mut dst, 0, frames[4]), IngestOutcome::Partial);
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut dst, 0, frames[0]),
+            IngestOutcome::Partial
+        );
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut dst, 0, frames[5]),
+            IngestOutcome::Partial
+        );
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut dst, 0, frames[3]),
+            IngestOutcome::Partial
+        );
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut dst, 0, frames[1]),
+            IngestOutcome::Partial
+        );
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut dst, 0, frames[2]),
+            IngestOutcome::Partial
+        );
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut dst, 0, frames[4]),
+            IngestOutcome::Partial
+        );
         // Must not commit until Footer arrives
         assert_eq!(dst.voice_name(), "Init Voice");
         assert_eq!(
@@ -1516,7 +1567,11 @@ mod tests {
         let mut state = RefaceDxState::default();
         let mut q = OutboundQueue::new(20);
 
-        dev.apply_edit(&mut state, RefaceDxCmd::SetVoiceName("E.Piano 1".into()), &mut q);
+        dev.apply_edit(
+            &mut state,
+            RefaceDxCmd::SetVoiceName("E.Piano 1".into()),
+            &mut q,
+        );
         assert_eq!(state.voice_name(), "E.Piano 1");
         // Individual 1-byte Parameter Changes (11 bytes each) for changed ASCII slots
         let name_pkts: Vec<_> = q.drain_all_sysex().collect();
@@ -1525,7 +1580,11 @@ mod tests {
 
         state.set_param(RefaceDxParamId::OpLevel(0), 115);
         state.set_param(RefaceDxParamId::OpFreqCoarse(0), 7);
-        dev.apply_edit(&mut state, RefaceDxCmd::CopyOperator { src: 0, dst: 2 }, &mut q);
+        dev.apply_edit(
+            &mut state,
+            RefaceDxCmd::CopyOperator { src: 0, dst: 2 },
+            &mut q,
+        );
         assert_eq!(state.op_bytes[2], state.op_bytes[0]);
         // 3-frame partial Operator Bulk Dump (Header + Op 3 + Footer)
         let copy_pkts: Vec<_> = q.drain_all_sysex().collect();
@@ -1572,5 +1631,172 @@ mod tests {
         assert_eq!(state.algorithm(), 11);
         assert_eq!(state.preset_slot, None);
         assert_eq!(q.sysex_len(), 7);
+    }
+
+    fn assert_dx_variant_covered(id: RefaceDxParamId) -> &'static str {
+        match id {
+            RefaceDxParamId::Transpose => "Transpose",
+            RefaceDxParamId::PartMode => "PartMode",
+            RefaceDxParamId::PortamentoTime => "PortamentoTime",
+            RefaceDxParamId::PitchBendRange => "PitchBendRange",
+            RefaceDxParamId::Algorithm => "Algorithm",
+            RefaceDxParamId::LfoWave => "LfoWave",
+            RefaceDxParamId::LfoSpeed => "LfoSpeed",
+            RefaceDxParamId::LfoDelay => "LfoDelay",
+            RefaceDxParamId::LfoPmd => "LfoPmd",
+            RefaceDxParamId::PitchEgRate(_) => "PitchEgRate",
+            RefaceDxParamId::PitchEgLevel(_) => "PitchEgLevel",
+            RefaceDxParamId::Effect1Type => "Effect1Type",
+            RefaceDxParamId::Effect1Param1 => "Effect1Param1",
+            RefaceDxParamId::Effect1Param2 => "Effect1Param2",
+            RefaceDxParamId::Effect2Type => "Effect2Type",
+            RefaceDxParamId::Effect2Param1 => "Effect2Param1",
+            RefaceDxParamId::Effect2Param2 => "Effect2Param2",
+            RefaceDxParamId::OpEnabled(_) => "OpEnabled",
+            RefaceDxParamId::OpEgRate(_, _) => "OpEgRate",
+            RefaceDxParamId::OpEgLevel(_, _) => "OpEgLevel",
+            RefaceDxParamId::OpKscRate(_) => "OpKscRate",
+            RefaceDxParamId::OpKscLeftDepth(_) => "OpKscLeftDepth",
+            RefaceDxParamId::OpKscRightDepth(_) => "OpKscRightDepth",
+            RefaceDxParamId::OpKscLeftCurve(_) => "OpKscLeftCurve",
+            RefaceDxParamId::OpKscRightCurve(_) => "OpKscRightCurve",
+            RefaceDxParamId::OpLfoAmd(_) => "OpLfoAmd",
+            RefaceDxParamId::OpLfoPmdOn(_) => "OpLfoPmdOn",
+            RefaceDxParamId::OpPegOn(_) => "OpPegOn",
+            RefaceDxParamId::OpVelSens(_) => "OpVelSens",
+            RefaceDxParamId::OpLevel(_) => "OpLevel",
+            RefaceDxParamId::OpFeedbackLevel(_) => "OpFeedbackLevel",
+            RefaceDxParamId::OpFeedbackType(_) => "OpFeedbackType",
+            RefaceDxParamId::OpFreqMode(_) => "OpFreqMode",
+            RefaceDxParamId::OpFreqCoarse(_) => "OpFreqCoarse",
+            RefaceDxParamId::OpFreqFine(_) => "OpFreqFine",
+            RefaceDxParamId::OpDetune(_) => "OpDetune",
+        }
+    }
+
+    #[test]
+    fn exhaustive_reface_dx_param_matrix_metadata_bounds_sysex_and_roundtrip() {
+        let dev = RefaceDx::new();
+        let mut ids = vec![
+            RefaceDxParamId::Transpose,
+            RefaceDxParamId::PartMode,
+            RefaceDxParamId::PortamentoTime,
+            RefaceDxParamId::PitchBendRange,
+            RefaceDxParamId::Algorithm,
+            RefaceDxParamId::LfoWave,
+            RefaceDxParamId::LfoSpeed,
+            RefaceDxParamId::LfoDelay,
+            RefaceDxParamId::LfoPmd,
+            RefaceDxParamId::Effect1Type,
+            RefaceDxParamId::Effect1Param1,
+            RefaceDxParamId::Effect1Param2,
+            RefaceDxParamId::Effect2Type,
+            RefaceDxParamId::Effect2Param1,
+            RefaceDxParamId::Effect2Param2,
+        ];
+        for stage in 1u8..=4u8 {
+            ids.push(RefaceDxParamId::PitchEgRate(stage));
+            ids.push(RefaceDxParamId::PitchEgLevel(stage));
+        }
+        for op in 0u8..4u8 {
+            ids.extend([
+                RefaceDxParamId::OpEnabled(op),
+                RefaceDxParamId::OpKscRate(op),
+                RefaceDxParamId::OpKscLeftDepth(op),
+                RefaceDxParamId::OpKscRightDepth(op),
+                RefaceDxParamId::OpKscLeftCurve(op),
+                RefaceDxParamId::OpKscRightCurve(op),
+                RefaceDxParamId::OpLfoAmd(op),
+                RefaceDxParamId::OpLfoPmdOn(op),
+                RefaceDxParamId::OpPegOn(op),
+                RefaceDxParamId::OpVelSens(op),
+                RefaceDxParamId::OpLevel(op),
+                RefaceDxParamId::OpFeedbackLevel(op),
+                RefaceDxParamId::OpFeedbackType(op),
+                RefaceDxParamId::OpFreqMode(op),
+                RefaceDxParamId::OpFreqCoarse(op),
+                RefaceDxParamId::OpFreqFine(op),
+                RefaceDxParamId::OpDetune(op),
+            ]);
+            for stage in 1u8..=4u8 {
+                ids.push(RefaceDxParamId::OpEgRate(op, stage));
+                ids.push(RefaceDxParamId::OpEgLevel(op, stage));
+            }
+        }
+
+        for id in ids {
+            let tag = assert_dx_variant_covered(id);
+            assert_eq!(
+                RefaceDxParamId::from_address(id.address()),
+                Some(id),
+                "{tag} ({id:?}) address bijection failed"
+            );
+            let def_norm = dev
+                .default_param_norm(&id)
+                .unwrap_or_else(|| panic!("{tag} ({id:?}) default_param_norm None"));
+            assert!(
+                (0.0..=1.0).contains(&def_norm),
+                "{tag} ({id:?}) default_param_norm out of range: {def_norm}"
+            );
+
+            let (lo, hi) = id.range();
+            let mut observed = [0.0f32; 3];
+            for (idx, &target_norm) in [0.0f32, 0.5, 1.0].iter().enumerate() {
+                let mut src = RefaceDxState::default();
+                let mut fresh = RefaceDxState::default();
+                let opp = if idx == 0 { hi } else { lo };
+                fresh.set_param(id, opp);
+
+                let mut q = OutboundQueue::new(0);
+                dev.set_param_norm(&mut src, &id, target_norm, &mut q);
+                let pkts: Vec<_> = q.drain_all_sysex().collect();
+                assert_eq!(pkts.len(), 1, "{tag} ({id:?}) expected 1 SysEx packet");
+                let bytes = pkts[0].as_slice();
+                assert_eq!(bytes.first().copied(), Some(0xF0));
+                assert_eq!(bytes.last().copied(), Some(0xF7));
+                for &b in &bytes[1..bytes.len() - 1] {
+                    assert!(b <= 0x7F, "{tag} non-7-bit SysEx byte 0x{b:02X}");
+                }
+                assert!(
+                    matches!(
+                        parse_yamaha_sysex(bytes, MODEL_DX),
+                        Some(YamahaMessage::ParamChange { .. })
+                    ),
+                    "{tag} ({id:?}) invalid Yamaha ParamChange: {bytes:02X?}"
+                );
+
+                let outcome = dev.ingest_hardware_midi(&mut fresh, 0, bytes);
+                assert_eq!(
+                    outcome,
+                    IngestOutcome::StateChanged {
+                        touched_param: Some(id),
+                        request_pull: false,
+                    },
+                    "{tag} ({id:?}) ingest failed at norm={target_norm}"
+                );
+                assert_eq!(fresh.param(id), src.param(id), "{tag} ({id:?}) raw drift");
+                let src_norm = dev.get_param_norm(&src, &id).unwrap();
+                let fresh_norm = dev.get_param_norm(&fresh, &id).unwrap();
+                assert!(
+                    (src_norm - fresh_norm).abs() < 1e-6,
+                    "{tag} ({id:?}) norm drift"
+                );
+                observed[idx] = src_norm;
+            }
+            assert!(
+                observed[0] <= observed[1] + 1e-5 && observed[1] <= observed[2] + 1e-5,
+                "{tag} ({id:?}) non-monotonic norms: {observed:?}"
+            );
+            assert!(
+                observed[0] <= 1e-4,
+                "{tag} ({id:?}) min norm mismatch: {}",
+                observed[0]
+            );
+            assert!(
+                (observed[2] - 1.0).abs() <= 1e-4,
+                "{tag} ({id:?}) max norm mismatch: {}",
+                observed[2]
+            );
+        }
     }
 }

@@ -67,11 +67,8 @@ pub fn param_change_packet(
     addr: [u8; 3],
     data: &[u8],
 ) -> OutboundPacket {
+    let data = &data[..data.len().min(MAX_PACKET_LEN - 10)];
     let total_len = 10 + data.len();
-    assert!(
-        total_len <= MAX_PACKET_LEN,
-        "Yamaha Parameter Change length {total_len} exceeds MAX_PACKET_LEN ({MAX_PACKET_LEN})"
-    );
     let mut buf = [0u8; MAX_PACKET_LEN];
     buf[0] = 0xF0;
     buf[1] = YAMAHA_MANUFACTURER_ID;
@@ -91,12 +88,7 @@ pub fn param_change_packet(
 }
 
 /// Encodes a Yamaha Reface Parameter Change SysEx frame into a `Vec<u8>`.
-pub fn encode_param_change(
-    device_id: u8,
-    model_id: u8,
-    addr: [u8; 3],
-    data: &[u8],
-) -> Vec<u8> {
+pub fn encode_param_change(device_id: u8, model_id: u8, addr: [u8; 3], data: &[u8]) -> Vec<u8> {
     param_change_packet(0, device_id, model_id, addr, data)
         .as_slice()
         .to_vec()
@@ -114,12 +106,9 @@ pub fn bulk_dump_packet(
     addr: [u8; 3],
     data: &[u8],
 ) -> OutboundPacket {
+    let data = &data[..data.len().min(MAX_PACKET_LEN - 13)];
     let byte_count = 4 + data.len();
     let total_len = 9 + byte_count;
-    assert!(
-        total_len <= MAX_PACKET_LEN,
-        "Yamaha Bulk Dump length {total_len} exceeds MAX_PACKET_LEN ({MAX_PACKET_LEN})"
-    );
 
     let mut buf = [0u8; MAX_PACKET_LEN];
     buf[0] = 0xF0;
@@ -144,12 +133,7 @@ pub fn bulk_dump_packet(
 }
 
 /// Encodes a Yamaha Reface Bulk Dump SysEx frame into a `Vec<u8>`.
-pub fn encode_bulk_dump(
-    device_id: u8,
-    model_id: u8,
-    addr: [u8; 3],
-    data: &[u8],
-) -> Vec<u8> {
+pub fn encode_bulk_dump(device_id: u8, model_id: u8, addr: [u8; 3], data: &[u8]) -> Vec<u8> {
     bulk_dump_packet(0, device_id, model_id, addr, data)
         .as_slice()
         .to_vec()
@@ -157,12 +141,7 @@ pub fn encode_bulk_dump(
 
 /// Builds a strictly FIFO [`OutboundPacket`] for a Yamaha Reface Dump Request with zero heap allocations:
 /// `F0 43 (0x20 | dev) 7F 1C <model> <ah> <am> <al> F7`.
-pub fn dump_request_packet(
-    port: u8,
-    device_id: u8,
-    model_id: u8,
-    addr: [u8; 3],
-) -> OutboundPacket {
+pub fn dump_request_packet(port: u8, device_id: u8, model_id: u8, addr: [u8; 3]) -> OutboundPacket {
     let bytes = [
         0xF0,
         YAMAHA_MANUFACTURER_ID,
@@ -211,12 +190,7 @@ pub fn encode_receive_channel_change(device_id: u8, model_id: u8, rx_channel: u8
 
 /// Builds a zero-allocation [`OutboundPacket`] for a System Parameter Change setting
 /// MIDI Control (`00 00 0E`): `0` = Off, `1` = On.
-pub fn midi_control_packet(
-    port: u8,
-    device_id: u8,
-    model_id: u8,
-    enabled: bool,
-) -> OutboundPacket {
+pub fn midi_control_packet(port: u8, device_id: u8, model_id: u8, enabled: bool) -> OutboundPacket {
     param_change_packet(
         port,
         device_id,
@@ -242,9 +216,7 @@ pub fn parse_yamaha_sysex(raw: &[u8], expected_model: u8) -> Option<YamahaMessag
     if raw.len() < 11 || raw[0] != 0xF0 || *raw.last()? != 0xF7 {
         return None;
     }
-    if raw[1] != YAMAHA_MANUFACTURER_ID
-        || raw[3] != REFACE_GROUP_HIGH
-        || raw[4] != REFACE_GROUP_LOW
+    if raw[1] != YAMAHA_MANUFACTURER_ID || raw[3] != REFACE_GROUP_HIGH || raw[4] != REFACE_GROUP_LOW
     {
         return None;
     }
@@ -391,5 +363,73 @@ mod tests {
             encode_midi_control_change(0, MODEL_DX, true),
             vec![0xF0, 0x43, 0x10, 0x7F, 0x1C, 0x05, 0x00, 0x00, 0x0E, 0x01, 0xF7]
         );
+    }
+
+    #[test]
+    fn malformed_and_truncated_yamaha_sysex_never_panics() {
+        let valid_pc = encode_param_change(0, MODEL_CS, [0x30, 0x00, 0x09], &[0x50]);
+        for len in 0..valid_pc.len() {
+            assert_eq!(parse_yamaha_sysex(&valid_pc[..len], MODEL_CS), None);
+        }
+
+        let valid_bd = encode_bulk_dump(0, MODEL_DX, [0x30, 0x00, 0x00], &[1, 2, 3, 4]);
+        for len in 0..valid_bd.len() {
+            assert_eq!(parse_yamaha_sysex(&valid_bd[..len], MODEL_DX), None);
+        }
+
+        // ParamChange with zero data bytes
+        let empty_pc = [0xF0, 0x43, 0x10, 0x7F, 0x1C, 0x03, 0x30, 0x00, 0x09, 0xF7];
+        assert_eq!(parse_yamaha_sysex(&empty_pc, MODEL_CS), None);
+
+        // BulkDump erratum `00 00` count must be rejected for non-header/footer data blocks
+        let mut bad_zero_cnt = valid_bd.clone();
+        bad_zero_cnt[5] = 0x00;
+        bad_zero_cnt[6] = 0x00;
+        assert_eq!(parse_yamaha_sysex(&bad_zero_cnt, MODEL_DX), None);
+
+        // Non-7-bit byte count in BulkDump
+        let mut hi_cnt = valid_bd;
+        hi_cnt[6] = 0x80;
+        assert_eq!(parse_yamaha_sysex(&hi_cnt, MODEL_DX), None);
+
+        // Wrong manufacturer, group, and unsupported command nibble (0x20 = dump request)
+        let dump_req = encode_dump_request(0, MODEL_CS, BULK_HEADER_ADDR);
+        assert_eq!(parse_yamaha_sysex(&dump_req, MODEL_CS), None);
+
+        let mut wrong_mfg = valid_pc.clone();
+        wrong_mfg[1] = 0x41;
+        assert_eq!(parse_yamaha_sysex(&wrong_mfg, MODEL_CS), None);
+
+        let mut wrong_grp = valid_pc;
+        wrong_grp[4] = 0x1B;
+        assert_eq!(parse_yamaha_sysex(&wrong_grp, MODEL_CS), None);
+
+        // Oversized packet clamps instead of panicking
+        let huge = [0x55u8; 400];
+        let clamped_pc = param_change_packet(0, 0, MODEL_CS, [0x30, 0x00, 0x00], &huge);
+        assert_eq!(clamped_pc.as_slice().len(), MAX_PACKET_LEN);
+        let clamped_bd = bulk_dump_packet(0, 0, MODEL_DX, [0x30, 0x00, 0x00], &huge);
+        assert_eq!(clamped_bd.as_slice().len(), MAX_PACKET_LEN);
+
+        // Deterministic PRNG byte slices must never panic
+        let mut rng: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut buf = Vec::new();
+        for case in 0..256u32 {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let len = (rng as usize % 64) + if case % 8 == 0 { 0 } else { 1 };
+            buf.clear();
+            for i in 0..len {
+                rng = rng
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(case as u64 + i as u64);
+                buf.push((rng >> 24) as u8);
+            }
+            if case % 3 == 0 && !buf.is_empty() {
+                buf[0] = 0xF0;
+                *buf.last_mut().unwrap() = 0xF7;
+            }
+            let _ = parse_yamaha_sysex(&buf, MODEL_CS);
+            let _ = parse_yamaha_sysex(&buf, MODEL_DX);
+        }
     }
 }

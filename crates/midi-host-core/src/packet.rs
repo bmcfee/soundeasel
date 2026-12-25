@@ -29,28 +29,20 @@ pub struct OutboundPacket {
 }
 
 impl OutboundPacket {
-    /// Creates an outbound packet from raw bytes.
-    ///
-    /// # Panics
-    /// Panics if `data.len() > MAX_PACKET_LEN`.
+    /// Creates an outbound packet from raw bytes, clamping lengths above [`MAX_PACKET_LEN`].
     pub fn from_slice(
         port: u8,
         data: &[u8],
         is_sysex: bool,
         coalesce_key: Option<[u8; 4]>,
     ) -> Self {
-        assert!(
-            data.len() <= MAX_PACKET_LEN,
-            "MIDI packet length {} exceeds MAX_PACKET_LEN ({})",
-            data.len(),
-            MAX_PACKET_LEN
-        );
+        let len = data.len().min(MAX_PACKET_LEN);
         let mut bytes = [0u8; MAX_PACKET_LEN];
-        bytes[..data.len()].copy_from_slice(data);
+        bytes[..len].copy_from_slice(&data[..len]);
         Self {
             port,
             bytes,
-            len: data.len() as u16,
+            len: len as u16,
             is_sysex,
             coalesce_key,
             post_delay_us: 0,

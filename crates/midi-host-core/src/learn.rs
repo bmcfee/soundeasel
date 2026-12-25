@@ -62,10 +62,7 @@ fn default_context_bank_ccs() -> [u8; 8] {
 ///
 /// Persisted inside [`crate::HostPersistedState`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(bound(
-    serialize = "P: Serialize",
-    deserialize = "P: Deserialize<'de>"
-))]
+#[serde(bound(serialize = "P: Serialize", deserialize = "P: Deserialize<'de>"))]
 pub struct MidiMappingTable<P> {
     /// Explicit per-parameter learned bindings (take precedence over Context Bank).
     #[serde(default = "Vec::new")]
@@ -405,10 +402,7 @@ impl<P: Clone + Eq + Hash> MidiLearnEngine<P> {
 
     /// Returns the runtime takeover state for an explicit binding key.
     pub fn explicit_takeover_state(&self, key: &MidiBindingKey) -> TakeoverState {
-        self.explicit_takeover
-            .get(key)
-            .copied()
-            .unwrap_or_default()
+        self.explicit_takeover.get(key).copied().unwrap_or_default()
     }
 
     /// Returns the runtime takeover state for a 0-indexed Context Bank slot (`0..8`).
@@ -517,7 +511,8 @@ impl<P: Clone + Eq + Hash> MidiLearnEngine<P> {
     where
         D: SynthDevice<ParamId = P>,
     {
-        self.handle_incoming_midi_with_scenes_ex(device, persisted, active_tab_id, raw_msg, out).0
+        self.handle_incoming_midi_with_scenes_ex(device, persisted, active_tab_id, raw_msg, out)
+            .0
     }
 
     /// Processes a raw incoming MIDI message:
@@ -722,7 +717,9 @@ mod tests {
             };
             out.push(OutboundPacket::sysex(
                 0,
-                &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, lsb, raw, 0x00, 0xF7],
+                &[
+                    0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, lsb, raw, 0x00, 0xF7,
+                ],
                 Some([0, 0x40, 0x11, lsb]),
             ));
         }
@@ -955,7 +952,13 @@ mod tests {
                 _ => TestParam::EfxP1,
             };
             engine.arm_learn(param);
-            engine.handle_incoming_midi(&TestSynth, &mut state, 0, &[0xB0, (10 + i) as u8, 64], &mut out);
+            engine.handle_incoming_midi(
+                &TestSynth,
+                &mut state,
+                0,
+                &[0xB0, (10 + i) as u8, 64],
+                &mut out,
+            );
         }
         assert_eq!(engine.table.bindings.capacity(), bindings_cap);
         assert_eq!(engine.explicit_takeover.capacity(), map_cap);

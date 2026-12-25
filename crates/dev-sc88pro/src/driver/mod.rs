@@ -19,10 +19,10 @@ use crate::data::{catalog, ToneMap};
 use crate::protocol::{
     encode_bank_and_program, encode_gm_system_on, encode_gs_dt1, encode_gs_reset,
     encode_lcd_bitmap_page, encode_lcd_display_page, encode_lcd_text, encode_master_tune,
-    encode_patch_name, encode_pitch_offset_fine, encode_system_mode_set,
-    encode_user_drum_name, encode_user_drum_param, encode_user_efx, encode_user_instrument,
-    encode_user_patch_name, encode_voice_reserve, part_ext_addr_mid, part_patch_addr_mid,
-    sanitize_patch_name, set_voice_reserve_clamped, SystemMode,
+    encode_patch_name, encode_pitch_offset_fine, encode_system_mode_set, encode_user_drum_name,
+    encode_user_drum_param, encode_user_efx, encode_user_instrument, encode_user_patch_name,
+    encode_voice_reserve, part_ext_addr_mid, part_patch_addr_mid, sanitize_patch_name,
+    set_voice_reserve_clamped, SystemMode,
 };
 use crate::scale_tuning::encode_part_scale_tuning;
 use crate::section_ops::{
@@ -31,9 +31,9 @@ use crate::section_ops::{
 };
 use crate::state::user_memory::sanitize_ascii_len;
 use crate::state::{
-    tone_map_to_source_byte, user_instrument_key, DrumNoteField, ModDest, ModSource,
-    PartModMatrix, PartRxFilters, PartState, RhythmMode, RxSwitch, Sc88ProState, UserDrumSetSlot,
-    UserEfxSlot, UserInstrumentSlot, UserPatchSlot,
+    tone_map_to_source_byte, user_instrument_key, DrumNoteField, ModDest, ModSource, PartModMatrix,
+    PartRxFilters, PartState, RhythmMode, RxSwitch, Sc88ProState, UserDrumSetSlot, UserEfxSlot,
+    UserInstrumentSlot, UserPatchSlot,
 };
 use crate::super_part::{
     super_part_fine_tune, super_part_hz_tenths, super_part_levels, super_part_pans,
@@ -186,54 +186,25 @@ pub enum Sc88ProCmd {
         program: u8,
     },
     /// Select a drum set on `part` (`0..=15`) using CC#0=0, CC#32 (LSB), and Program Change.
-    SelectDrumSet {
-        part: u8,
-        map: ToneMap,
-        program: u8,
-    },
+    SelectDrumSet { part: u8, map: ToneMap, program: u8 },
     /// Toggle Insertion Effect routing for `part` (`40 4x 22`).
-    SetPartEfxEnabled {
-        part: u8,
-        enabled: bool,
-    },
+    SetPartEfxEnabled { part: u8, enabled: bool },
     /// Toggle per-part EQ On/Off for `part` (`40 4x 20`).
-    SetPartEqEnabled {
-        part: u8,
-        enabled: bool,
-    },
+    SetPartEqEnabled { part: u8, enabled: bool },
     /// Toggle explicit Random Pan for `part` (`40 1x 1C = 0x00` vs stored `pan`).
-    SetPartRandomPan {
-        part: u8,
-        enabled: bool,
-    },
+    SetPartRandomPan { part: u8, enabled: bool },
     /// Reset a part's 6x11 Modulation Matrix and CC1/CC2 controller numbers to GS Reset defaults.
-    ResetPartModMatrix {
-        part: u8,
-    },
+    ResetPartModMatrix { part: u8 },
     /// Set all 12 Scale Tuning pitch-class offsets (`C`..`B`, `-64..=+63` cents) on `part` as a single 12-byte DT1.
-    SetPartScaleTuning {
-        part: u8,
-        offsets: [i8; 12],
-    },
+    SetPartScaleTuning { part: u8, offsets: [i8; 12] },
     /// Apply a 12-note Scale Tuning table to all 16 parts (`40 1x 40`).
-    ApplyScaleTuningToAllParts {
-        offsets: [i8; 12],
-    },
+    ApplyScaleTuningToAllParts { offsets: [i8; 12] },
     /// Set per-part Rhythm Mode (`40 1x 15`: Normal, Drum Map 1, Drum Map 2).
-    SetPartRhythmMode {
-        part: u8,
-        mode: RhythmMode,
-    },
+    SetPartRhythmMode { part: u8, mode: RhythmMode },
     /// Set per-part linear Pitch Offset Fine (`40 1x 17..18`) in tenths of a Hz (`-120..=+120`).
-    SetPartPitchOffsetFineTenths {
-        part: u8,
-        tenths: i16,
-    },
+    SetPartPitchOffsetFineTenths { part: u8, tenths: i16 },
     /// Set per-part Voice Reserve (`40 01 10..1F`), clamped so the 16-part total stays `<= 64`.
-    SetVoiceReserve {
-        part: u8,
-        voices: u8,
-    },
+    SetVoiceReserve { part: u8, voices: u8 },
     /// Zero out all 16 per-part Voice Reserve allocations (`40 01 10..1F`).
     ResetVoiceReserves,
     /// Apply a preset to `Rx.` switches on `Some(part)` or all 16 parts (`None`).
@@ -242,25 +213,13 @@ pub enum Sc88ProCmd {
         lock_mixer_and_tones: bool,
     },
     /// Link 2–4 Super-Part layers onto a shared `Rx. Channel` (`0..=15`).
-    ApplySuperPartLink {
-        parts: Vec<u8>,
-        channel: u8,
-    },
+    ApplySuperPartLink { parts: Vec<u8>, channel: u8 },
     /// Spread linear Hz detune (`40 1x 17..18`) symmetrically across Super-Part layers.
-    ApplySuperPartDetuneHzTenths {
-        parts: Vec<u8>,
-        max_tenths: i16,
-    },
+    ApplySuperPartDetuneHzTenths { parts: Vec<u8>, max_tenths: i16 },
     /// Spread Pitch Fine Tune (`40 1x 2A`) symmetrically across Super-Part layers.
-    ApplySuperPartDetuneCents {
-        parts: Vec<u8>,
-        max_raw_offset: i16,
-    },
+    ApplySuperPartDetuneCents { parts: Vec<u8>, max_raw_offset: i16 },
     /// Spread stereo pan (`40 1x 1C`, clamped `1..=127`) symmetrically across Super-Part layers.
-    ApplySuperPartPanWidth {
-        parts: Vec<u8>,
-        width: u8,
-    },
+    ApplySuperPartPanWidth { parts: Vec<u8>, width: u8 },
     /// Distribute layer volumes (`40 1x 19`) across Super-Part layers with `-64..=+64` tilt.
     ApplySuperPartLevelBalance {
         parts: Vec<u8>,
@@ -276,33 +235,18 @@ pub enum Sc88ProCmd {
         release: u8,
     },
     /// Select the focused `(map, note)` in the Drum Editor and context encoder bank.
-    SelectDrumNote {
-        map: u8,
-        note: u8,
-    },
+    SelectDrumNote { map: u8, note: u8 },
     /// Clear sparse overrides for a single drum note (`note`) in `map` (`0..=1`) and restore defaults on hardware.
-    ResetDrumNote {
-        map: u8,
-        note: u8,
-    },
+    ResetDrumNote { map: u8, note: u8 },
     /// Clear all sparse drum note overrides in `map` (`0..=1`) and restore defaults on hardware.
     ResetDrumMap(u8),
     /// Select the active Insertion Effect type (`40 03 00 [msb, lsb]`) and
     /// initialize `state.efx.params` to that algorithm's manual defaults.
-    SetEfxType {
-        type_msb: u8,
-        type_lsb: u8,
-    },
+    SetEfxType { type_msb: u8, type_lsb: u8 },
     /// Write a single EFX parameter slot (`param_index` in `1..=20` -> `40 03 (param_index + 2)`).
-    SetEfxParam {
-        param_index: u8,
-        value: u8,
-    },
+    SetEfxParam { param_index: u8, value: u8 },
     /// Write any raw 7-bit parameter value by [`Sc88ProParamId`].
-    SetParamRaw {
-        id: Sc88ProParamId,
-        value: u8,
-    },
+    SetParamRaw { id: Sc88ProParamId, value: u8 },
     /// Set Master Tune (`40 00 00..03`) in 0.1-cent tenths (`-1000..=+1000`, `0` = `440.0 Hz`).
     SetMasterTuneTenths(i16),
     /// Set GS Patch Name (`40 01 00..0F`, Model ID `0x42`, 16 sanitized ASCII bytes).
@@ -310,32 +254,19 @@ pub enum Sc88ProCmd {
     /// Toggle whether recalling a Scene automatically writes its name to `40 01 00`.
     SetSyncSceneNameToLcd(bool),
     /// Change the focused part (`0..=15`) for UI context encoder banks.
-    SelectPart {
-        part: u8,
-    },
+    SelectPart { part: u8 },
     /// Change the Roland SysEx Device ID (`0x00..=0x1F`, factory default `0x10` = "17").
-    SetDeviceId {
-        device_id: u8,
-    },
+    SetDeviceId { device_id: u8 },
     /// Toggle host-side Mixer Mute for `part` (adjusts hardware effective level).
-    SetPartMute {
-        part: u8,
-        muted: bool,
-    },
+    SetPartMute { part: u8, muted: bool },
     /// Toggle host-side Mixer Solo for `part` (adjusts hardware effective levels).
-    SetPartSolo {
-        part: u8,
-        soloed: bool,
-    },
+    SetPartSolo { part: u8, soloed: bool },
     /// Switch between Single Module Mode (`Mode1Single`) and Double Module Mode (`Mode2Double`) via `00 00 7F`.
     SetSystemMode(SystemMode),
     /// Switch active UI editing view between Part Group A (1–16) and Group B (17–32).
     SetEditingGroupB(bool),
     /// Replace and diff a single part in Group B (`parts_b[part]`) emitting `[0x50, ...]` DT1 messages.
-    UpdatePartB {
-        part: u8,
-        updated: Box<PartState>,
-    },
+    UpdatePartB { part: u8, updated: Box<PartState> },
     /// Send Universal General MIDI System On (`F0 7E 7F 09 01 F7`) and initialize GM defaults.
     GmSystemOn,
     /// GS Reset + map all 16 parts to `SC-55`, `SC-88`, or `SC-88Pro` compatibility mode.
@@ -343,33 +274,17 @@ pub enum Sc88ProCmd {
     /// Initialize parts to the SC-88Pro's built-in CM-64 Sound Map (`docs/SC-88PRO_OM.pdf` p. 117).
     InitCm64Map,
     /// Load one of the 128 built-in Preset Patches (`index: 1..=128`).
-    LoadPresetPatch {
-        index: u8,
-    },
+    LoadPresetPatch { index: u8 },
     /// Copy a part's sound/modulation/performance settings to another part (preserving Rx channel).
-    CopyPart {
-        src: u8,
-        dst: u8,
-    },
+    CopyPart { src: u8, dst: u8 },
     /// Swap two parts' sound/modulation/performance settings (preserving Rx channels).
-    SwapParts {
-        a: u8,
-        b: u8,
-    },
+    SwapParts { a: u8, b: u8 },
     /// Copy a part's 6×11 Modulation Matrix & CC1/CC2 numbers to another part.
-    CopyModMatrix {
-        src: u8,
-        dst: u8,
-    },
+    CopyModMatrix { src: u8, dst: u8 },
     /// Copy a part's 12-note Scale Tuning table to another part.
-    CopyScaleTuning {
-        src: u8,
-        dst: u8,
-    },
+    CopyScaleTuning { src: u8, dst: u8 },
     /// Initialize `part` back to factory GS defaults (preserving its Rx channel).
-    InitPart {
-        part: u8,
-    },
+    InitPart { part: u8 },
     /// Apply bounded musical randomization to `part` / EFX sections cleanly.
     RandomizeSection {
         part: u8,
@@ -395,25 +310,15 @@ pub enum Sc88ProCmd {
         from_map: u8,
     },
     /// Write the current EFX type & parameters into User EFX slot (`0..=63`, type `40 00..3F`).
-    WriteUserEfx {
-        slot: u8,
-    },
+    WriteUserEfx { slot: u8 },
     /// Recall User Effect slot (`0..=63`) as active EFX (`40 03 00 [0x40, slot]`).
-    RecallUserEfx {
-        slot: u8,
-    },
+    RecallUserEfx { slot: u8 },
     /// Save current global/FX/EFX state as User Patch `slot` (`0..=15` for `U01..=U16`).
-    WriteUserPatch {
-        slot: u8,
-        name: String,
-    },
+    WriteUserPatch { slot: u8, name: String },
     /// Send 1..=32 sanitized ASCII characters to SC-88Pro LCD via Model ID `45h` (`10 00 00`).
     SendLcdText(String),
     /// Send a 16×16 dot-matrix bitmap frame to LCD page `1..=10` via Model ID `45h` (`10 0p 00/40`).
-    SendLcdBitmap {
-        page: u8,
-        pixels: [u16; 16],
-    },
+    SendLcdBitmap { page: u8, pixels: [u16; 16] },
     /// Switch LCD Frame Draw display page (`0` = Bar Display, `1..=10` = Page 1..10) at `10 20 00`.
     SetLcdDisplayPage(u8),
     /// Toggle automatic Model ID `45h` LCD text display on Scene recall / EFX change.
@@ -751,11 +656,12 @@ impl SynthDevice for Sc88Pro {
             } => {
                 let valid: Vec<u8> = parts.into_iter().filter(|&p| p < 16).collect();
                 let balance = f32::from(tilt.clamp(-64, 64)) / 64.0;
-                for (p, lvl) in valid.iter().copied().zip(super_part_levels(
-                    valid.len(),
-                    base_level,
-                    balance,
-                )) {
+                for (p, lvl) in
+                    valid
+                        .iter()
+                        .copied()
+                        .zip(super_part_levels(valid.len(), base_level, balance))
+                {
                     Self::set_param_raw_internal(state, Sc88ProParamId::PartLevel(p), lvl, out);
                 }
             }
@@ -832,7 +738,12 @@ impl SynthDevice for Sc88Pro {
                 ));
             }
             Sc88ProCmd::SetEfxParam { param_index, value } => {
-                Self::set_param_raw_internal(state, Sc88ProParamId::EfxParam(param_index), value, out);
+                Self::set_param_raw_internal(
+                    state,
+                    Sc88ProParamId::EfxParam(param_index),
+                    value,
+                    out,
+                );
             }
             Sc88ProCmd::SetParamRaw { id, value } => {
                 Self::set_param_raw_internal(state, id, value, out);
@@ -909,19 +820,10 @@ impl SynthDevice for Sc88Pro {
                 if part >= 16 {
                     return;
                 }
-                let mut prev_slice = state.parts_b.clone();
+                let prev_slice = state.parts_b.clone();
                 state.parts_b[usize::from(part)] = *updated;
                 sync::sanitize_state_impl(state);
-                sync::emit_part_diff_for_slice(
-                    &prev_slice,
-                    state,
-                    part,
-                    true,
-                    false,
-                    false,
-                    out,
-                );
-                let _ = &mut prev_slice;
+                sync::emit_part_diff_for_slice(&prev_slice, state, part, true, false, false, out);
             }
             Sc88ProCmd::GmSystemOn => {
                 self.reset_state(state);
@@ -932,7 +834,6 @@ impl SynthDevice for Sc88Pro {
                 out.push_sysex_with_min_cooldown(encode_gm_system_on(state.port), 50);
             }
             Sc88ProCmd::SetMapModeReset(map) => {
-                let prev = state.clone();
                 self.reset_state(state);
                 let map0 = map.bank_lsb();
                 for p in state.parts.iter_mut().chain(state.parts_b.iter_mut()) {
@@ -942,7 +843,6 @@ impl SynthDevice for Sc88Pro {
                 self.reset_messages(state, out);
                 let baseline = Sc88ProState::default();
                 sync::diff_states_impl(&baseline, state, out);
-                let _ = prev;
             }
             Sc88ProCmd::InitCm64Map => {
                 self.reset_state(state);
@@ -954,9 +854,21 @@ impl SynthDevice for Sc88Pro {
                 if let Some(patch) = catalog().find_preset_patch(index).cloned() {
                     let prev = state.clone();
                     state.system.patch_name = sanitize_patch_name(&patch.name);
-                    apply_preset_layer(&mut state.parts[0], &patch.map, patch.bank_msb, patch.program, patch.is_rhythm);
+                    apply_preset_layer(
+                        &mut state.parts[0],
+                        &patch.map,
+                        patch.bank_msb,
+                        patch.program,
+                        patch.is_rhythm,
+                    );
                     if let Some(ref p2) = patch.part2 {
-                        apply_preset_layer(&mut state.parts[1], &p2.map, p2.bank_msb, p2.program, p2.is_rhythm);
+                        apply_preset_layer(
+                            &mut state.parts[1],
+                            &p2.map,
+                            p2.bank_msb,
+                            p2.program,
+                            p2.is_rhythm,
+                        );
                     }
                     if let Some(efx_idx) = patch.efx_index {
                         if let Some(algo) = catalog().find_efx_by_index(efx_idx) {
@@ -965,7 +877,8 @@ impl SynthDevice for Sc88Pro {
                             state.efx.params = [0u8; 20];
                             for param in &algo.parameters {
                                 if (1..=20).contains(&param.param_index) {
-                                    state.efx.params[usize::from(param.param_index - 1)] = param.default;
+                                    state.efx.params[usize::from(param.param_index - 1)] =
+                                        param.default;
                                 }
                             }
                             state.parts[0].efx_enabled = true;
@@ -1214,9 +1127,7 @@ impl SynthDevice for Sc88Pro {
                 .is_some();
         }
         if let Sc88ProParamId::EfxParam(slot) = *id {
-            if let Some(algo) =
-                catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)
-            {
+            if let Some(algo) = catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb) {
                 if let Some(param) = algo.parameters.iter().find(|p| p.param_index == slot) {
                     return state.efx.params[usize::from(slot - 1)] != param.default;
                 }
@@ -1330,7 +1241,8 @@ impl SynthDevice for Sc88Pro {
             ],
             3 => {
                 let mut slots = [None; 8];
-                if let Some(algo) = catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)
+                if let Some(algo) =
+                    catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)
                 {
                     for (slot, param) in slots.iter_mut().zip(algo.parameters.iter()) {
                         *slot = Some(EfxParam(param.param_index));
@@ -1362,14 +1274,46 @@ impl SynthDevice for Sc88Pro {
                 let m = state.selected_drum_map.min(1);
                 let n = state.selected_drum_note & 0x7F;
                 [
-                    Some(DrumNote { map: m, note: n, field: DrumNoteField::PitchCoarse }),
-                    Some(DrumNote { map: m, note: n, field: DrumNoteField::Level }),
-                    Some(DrumNote { map: m, note: n, field: DrumNoteField::Pan }),
-                    Some(DrumNote { map: m, note: n, field: DrumNoteField::ReverbSend }),
-                    Some(DrumNote { map: m, note: n, field: DrumNoteField::ChorusSend }),
-                    Some(DrumNote { map: m, note: n, field: DrumNoteField::DelaySend }),
-                    Some(DrumNote { map: m, note: n, field: DrumNoteField::AssignGroup }),
-                    Some(DrumNote { map: m, note: n, field: DrumNoteField::RxNoteOff }),
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::PitchCoarse,
+                    }),
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::Level,
+                    }),
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::Pan,
+                    }),
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::ReverbSend,
+                    }),
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::ChorusSend,
+                    }),
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::DelaySend,
+                    }),
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::AssignGroup,
+                    }),
+                    Some(DrumNote {
+                        map: m,
+                        note: n,
+                        field: DrumNoteField::RxNoteOff,
+                    }),
                 ]
             }
             7 => [
@@ -1549,22 +1493,22 @@ fn apply_preset_layer(
 fn apply_cm64_map(state: &mut Sc88ProState) {
     // Roland SC-88Pro Owner's Manual p. 117: CM-64 sound map table
     const CM64_VOICES: [(u8, u8, u8); 16] = [
-        (127, 0, 64),   // P01 Acou Piano 1 (127/001), Pan 0
-        (127, 68, 54),  // P02 Slap Bass 1 (127/069), L10
-        (127, 48, 54),  // P03 Str Sect 1 (127/049), L10
-        (127, 95, 54),  // P04 Brs Sect 1 (127/096), L10
-        (127, 78, 54),  // P05 Sax 1 (127/079), L10
-        (127, 41, 18),  // P06 Ice Rain (127/042), L46
-        (127, 3, 91),   // P07 Elec Piano 1 (127/004), R27
-        (127, 110, 1),  // P08 Bottleblow (127/111), L63
-        (127, 122, 127),// P09 Orche Hit (127/123), R63
-        (0, 127, 64),   // P10 CM-64/32L Drum Set (128), Pan 0
-        (126, 27, 64),  // P11 FRETLESS 1 (126/028), Pan 0
-        (126, 29, 81),  // P12 CHOIR 1 (126/030), R17
-        (126, 0, 64),   // P13 A.PIANO 1 (126/001), Pan 0
-        (126, 37, 99),  // P14 E.ORGAN 2 (126/038), R35
-        (126, 13, 27),  // P15 E.GUITAR 1 (126/014), L37
-        (126, 46, 45),  // P16 SOFT TP 1 (126/047), L19
+        (127, 0, 64),    // P01 Acou Piano 1 (127/001), Pan 0
+        (127, 68, 54),   // P02 Slap Bass 1 (127/069), L10
+        (127, 48, 54),   // P03 Str Sect 1 (127/049), L10
+        (127, 95, 54),   // P04 Brs Sect 1 (127/096), L10
+        (127, 78, 54),   // P05 Sax 1 (127/079), L10
+        (127, 41, 18),   // P06 Ice Rain (127/042), L46
+        (127, 3, 91),    // P07 Elec Piano 1 (127/004), R27
+        (127, 110, 1),   // P08 Bottleblow (127/111), L63
+        (127, 122, 127), // P09 Orche Hit (127/123), R63
+        (0, 127, 64),    // P10 CM-64/32L Drum Set (128), Pan 0
+        (126, 27, 64),   // P11 FRETLESS 1 (126/028), Pan 0
+        (126, 29, 81),   // P12 CHOIR 1 (126/030), R17
+        (126, 0, 64),    // P13 A.PIANO 1 (126/001), Pan 0
+        (126, 37, 99),   // P14 E.ORGAN 2 (126/038), R35
+        (126, 13, 27),   // P15 E.GUITAR 1 (126/014), L37
+        (126, 46, 45),   // P16 SOFT TP 1 (126/047), L19
     ];
     state.system.master_volume = 127;
     state.reverb.level = 64;

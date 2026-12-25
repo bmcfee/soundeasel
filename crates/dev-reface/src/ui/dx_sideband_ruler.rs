@@ -61,7 +61,11 @@ impl RefPitchPreset {
             Self::C4 => "C4 (262 Hz)".to_string(),
             Self::A4 => "A4 (440 Hz)".to_string(),
             Self::LastNote => match last_note {
-                Some(n) => format!("Last: {} ({:.0} Hz)", format_midi_note(n), midi_note_to_hz(n)),
+                Some(n) => format!(
+                    "Last: {} ({:.0} Hz)",
+                    format_midi_note(n),
+                    midi_note_to_hz(n)
+                ),
                 None => "Last Note (A3 220 Hz)".to_string(),
             },
         }
@@ -135,15 +139,12 @@ pub fn render_sideband_ruler(
     let ref_f0_hz = cfg.ref_pitch.resolve_hz(last_note);
 
     let op_params = std::array::from_fn::<OpParams, 4, _>(|i| OpParams::from_state(&st, i as u8));
-    let op_on = std::array::from_fn::<bool, 4, _>(|i| {
-        st.param(RefaceDxParamId::OpEnabled(i as u8)) != 0
-    });
-    let op_levels = std::array::from_fn::<u8, 4, _>(|i| {
-        st.param(RefaceDxParamId::OpLevel(i as u8))
-    });
-    let fb_levels = std::array::from_fn::<u8, 4, _>(|i| {
-        st.param(RefaceDxParamId::OpFeedbackLevel(i as u8))
-    });
+    let op_on =
+        std::array::from_fn::<bool, 4, _>(|i| st.param(RefaceDxParamId::OpEnabled(i as u8)) != 0);
+    let op_levels =
+        std::array::from_fn::<u8, 4, _>(|i| st.param(RefaceDxParamId::OpLevel(i as u8)));
+    let fb_levels =
+        std::array::from_fn::<u8, 4, _>(|i| st.param(RefaceDxParamId::OpFeedbackLevel(i as u8)));
 
     // Determine effective operator amplitudes (either live at scrubber or static Output Level)
     let op_amps: [f32; 4] = if cfg.use_scrubber_levels {

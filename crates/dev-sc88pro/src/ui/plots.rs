@@ -47,7 +47,9 @@ pub(crate) fn render_global_eq_bode_plot(
         MAX_HZ,
         MIN_DB,
         MAX_DB,
-        &[20.0, 50.0, 100.0, 200.0, 400.0, 1000.0, 3000.0, 6000.0, 10_000.0, 20_000.0],
+        &[
+            20.0, 50.0, 100.0, 200.0, 400.0, 1000.0, 3000.0, 6000.0, 10_000.0, 20_000.0,
+        ],
         &[-12.0, -6.0, 0.0, 6.0, 12.0],
     );
 
@@ -115,7 +117,8 @@ pub(crate) fn render_global_eq_bode_plot(
         );
 
         if resp.drag_started() {
-            ui.ctx().data_mut(|d| d.insert_temp(resp.id, f32::from(gain_raw)));
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(resp.id, f32::from(gain_raw)));
         } else if resp.dragged() {
             let fine = ui.input(|i| i.modifiers.shift);
             let scale = if fine { 0.25 } else { 1.0 };
@@ -267,7 +270,9 @@ pub(crate) fn render_efx_bode_plot(
         MAX_HZ,
         MIN_DB,
         MAX_DB,
-        &[20.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 20_000.0],
+        &[
+            20.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 20_000.0,
+        ],
         &[-18.0, -12.0, -6.0, 0.0, 6.0, 12.0],
     );
 
@@ -320,19 +325,31 @@ pub(crate) fn render_delay_impulse_plot(
     let center_y = inner.center().y;
     let half_h = (inner.height() * 0.44).max(10.0);
 
-    let max_tap_ms = taps
-        .iter()
-        .map(|t| t.time_ms)
-        .fold(120.0f32, f32::max);
+    let max_tap_ms = taps.iter().map(|t| t.time_ms).fold(120.0f32, f32::max);
     let max_ms = (max_tap_ms * 1.12).max(120.0);
 
     let mut last_bpm_lbl_x = f32::NEG_INFINITY;
     for (sub_ms, lbl) in [
-        (subdivision_ms(host_bpm, NoteSubdivision::Sixteenth) as f32, NoteSubdivision::Sixteenth.short_label()),
-        (subdivision_ms(host_bpm, NoteSubdivision::Eighth) as f32, NoteSubdivision::Eighth.short_label()),
-        (subdivision_ms(host_bpm, NoteSubdivision::DottedEighth) as f32, NoteSubdivision::DottedEighth.short_label()),
-        (subdivision_ms(host_bpm, NoteSubdivision::Quarter) as f32, NoteSubdivision::Quarter.short_label()),
-        (subdivision_ms(host_bpm, NoteSubdivision::Quarter) as f32 * 2.0, "1/2"),
+        (
+            subdivision_ms(host_bpm, NoteSubdivision::Sixteenth) as f32,
+            NoteSubdivision::Sixteenth.short_label(),
+        ),
+        (
+            subdivision_ms(host_bpm, NoteSubdivision::Eighth) as f32,
+            NoteSubdivision::Eighth.short_label(),
+        ),
+        (
+            subdivision_ms(host_bpm, NoteSubdivision::DottedEighth) as f32,
+            NoteSubdivision::DottedEighth.short_label(),
+        ),
+        (
+            subdivision_ms(host_bpm, NoteSubdivision::Quarter) as f32,
+            NoteSubdivision::Quarter.short_label(),
+        ),
+        (
+            subdivision_ms(host_bpm, NoteSubdivision::Quarter) as f32 * 2.0,
+            "1/2",
+        ),
     ] {
         if sub_ms > 1.0 && sub_ms <= max_ms {
             let x = timeline_left + (sub_ms / max_ms) * timeline_w;
@@ -354,7 +371,10 @@ pub(crate) fn render_delay_impulse_plot(
     }
 
     painter.line_segment(
-        [Pos2::new(timeline_left, center_y), Pos2::new(inner.right(), center_y)],
+        [
+            Pos2::new(timeline_left, center_y),
+            Pos2::new(inner.right(), center_y),
+        ],
         Stroke::new(1.0, color_with_alpha(COLOR_MUTED_SLATE, 0.42)),
     );
     painter.text(
@@ -388,7 +408,12 @@ pub(crate) fn render_delay_impulse_plot(
                 Stroke::new(stroke_w, col),
             );
             if tap.left < 0.0 {
-                draw_hollow_diamond(&painter, Pos2::new(x, center_y - dy), 3.4, Stroke::new(1.2, col));
+                draw_hollow_diamond(
+                    &painter,
+                    Pos2::new(x, center_y - dy),
+                    3.4,
+                    Stroke::new(1.2, col),
+                );
             } else if !tap.is_feedback {
                 painter.circle_filled(Pos2::new(x, center_y - dy), 2.8, col);
                 painter.circle_filled(Pos2::new(x, center_y + dy), 2.8, col);
@@ -487,7 +512,10 @@ pub(crate) fn render_bipolar_delta_bars(
     let bars_bottom = bars_top + (rows.len() as f32) * row_h;
 
     painter.line_segment(
-        [Pos2::new(bar_mid, bars_top), Pos2::new(bar_mid, bars_bottom)],
+        [
+            Pos2::new(bar_mid, bars_top),
+            Pos2::new(bar_mid, bars_bottom),
+        ],
         Stroke::new(1.2, COLOR_MUTED_SLATE),
     );
 

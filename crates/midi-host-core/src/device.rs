@@ -128,7 +128,12 @@ pub trait SynthDevice: Send + Sync + 'static {
     /// Enqueues any hardware setup messages needed when Live Hardware Sync Mode
     /// is enabled/disabled (e.g. Yamaha Reface System Parameter `00 00 0E = 01`
     /// to turn MIDI Control ON so physical controls transmit CCs).
-    fn set_hardware_sync_mode(&self, _state: &Self::State, _enabled: bool, _out: &mut OutboundQueue) {
+    fn set_hardware_sync_mode(
+        &self,
+        _state: &Self::State,
+        _enabled: bool,
+        _out: &mut OutboundQueue,
+    ) {
     }
 
     /// Parses an incoming MIDI/SysEx message received from hardware and updates

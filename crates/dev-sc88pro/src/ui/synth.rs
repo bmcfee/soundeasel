@@ -85,8 +85,7 @@ impl Sc88ProUi {
                     {
                         self.part_synth_subtab = PartSynthSubTab::ModMatrix;
                     }
-                    let modified_scale_notes =
-                        p.scale_tuning.iter().filter(|&&c| c != 0).count();
+                    let modified_scale_notes = p.scale_tuning.iter().filter(|&&c| c != 0).count();
                     let scale_lbl = if modified_scale_notes > 0 {
                         format!("Scale Tuning ({modified_scale_notes})")
                     } else {
@@ -134,12 +133,7 @@ impl Sc88ProUi {
 
                 if self.part_synth_subtab == PartSynthSubTab::ModMatrix {
                     viz_ui::render_mod_matrix_heatmap(
-                        ui,
-                        device,
-                        &state,
-                        part_idx,
-                        viewport_w,
-                        ctx,
+                        ui, device, &state, part_idx, viewport_w, ctx,
                     );
                     return ui.min_rect().width();
                 }
@@ -245,7 +239,10 @@ impl Sc88ProUi {
                                             &disp,
                                             None,
                                         ) {
-                                            ctx.push_cmd(Sc88ProCmd::SetParamRaw { id, value: val });
+                                            ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                                id,
+                                                value: val,
+                                            });
                                         }
                                     }
                                 });
@@ -310,7 +307,10 @@ impl Sc88ProUi {
                                             &disp,
                                             None,
                                         ) {
-                                            ctx.push_cmd(Sc88ProCmd::SetParamRaw { id, value: val });
+                                            ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                                id,
+                                                value: val,
+                                            });
                                         }
                                     }
                                 });
@@ -358,7 +358,10 @@ impl Sc88ProUi {
                                             &disp,
                                             None,
                                         ) {
-                                            ctx.push_cmd(Sc88ProCmd::SetParamRaw { id, value: val });
+                                            ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                                id,
+                                                value: val,
+                                            });
                                         }
                                     }
                                 });

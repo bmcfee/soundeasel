@@ -1,7 +1,9 @@
 //! 2D Stereo Mix Stage (`Pan × Wet Send`, bubble radius = `Level`).
 
 use egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, Vec2};
-use midi_host_ui::viz::{paint_viz_frame, COLOR_MUTED_SLATE, COLOR_PRIMARY_BLUE, COLOR_SECONDARY_AMBER};
+use midi_host_ui::viz::{
+    paint_viz_frame, COLOR_MUTED_SLATE, COLOR_PRIMARY_BLUE, COLOR_SECONDARY_AMBER,
+};
 use midi_host_ui::HostUiContext;
 
 use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId};
@@ -86,7 +88,10 @@ pub(crate) fn render_mix_stage(
         let y = inner.bottom() - yn * inner.height();
         painter.line_segment(
             [Pos2::new(inner.left(), y), Pos2::new(pan_right, y)],
-            Stroke::new(0.8, midi_host_ui::viz::color_with_alpha(COLOR_MUTED_SLATE, 0.22)),
+            Stroke::new(
+                0.8,
+                midi_host_ui::viz::color_with_alpha(COLOR_MUTED_SLATE, 0.22),
+            ),
         );
         painter.text(
             Pos2::new(inner.left() - 4.0, y),
@@ -101,11 +106,20 @@ pub(crate) fn render_mix_stage(
             Pos2::new(pan_center_x, inner.top()),
             Pos2::new(pan_center_x, inner.bottom()),
         ],
-        Stroke::new(1.0, midi_host_ui::viz::color_with_alpha(COLOR_MUTED_SLATE, 0.35)),
+        Stroke::new(
+            1.0,
+            midi_host_ui::viz::color_with_alpha(COLOR_MUTED_SLATE, 0.35),
+        ),
     );
     painter.line_segment(
-        [Pos2::new(rnd_x, inner.top()), Pos2::new(rnd_x, inner.bottom())],
-        Stroke::new(0.8, midi_host_ui::viz::color_with_alpha(COLOR_MUTED_SLATE, 0.2)),
+        [
+            Pos2::new(rnd_x, inner.top()),
+            Pos2::new(rnd_x, inner.bottom()),
+        ],
+        Stroke::new(
+            0.8,
+            midi_host_ui::viz::color_with_alpha(COLOR_MUTED_SLATE, 0.2),
+        ),
     );
 
     for (x, lbl) in [
@@ -175,7 +189,11 @@ pub(crate) fn render_mix_stage(
             ui.ctx().data_mut(|d| {
                 d.insert_temp(
                     resp.id,
-                    (f32::from(pan_clamped), f32::from(send_val), f32::from(p.level)),
+                    (
+                        f32::from(pan_clamped),
+                        f32::from(send_val),
+                        f32::from(p.level),
+                    ),
                 )
             });
         } else if resp.dragged() {
@@ -186,11 +204,16 @@ pub(crate) fn render_mix_stage(
             let (mut f_pan, mut f_send, mut f_lvl) = ui
                 .ctx()
                 .data(|d| d.get_temp::<(f32, f32, f32)>(resp.id))
-                .unwrap_or((f32::from(pan_clamped), f32::from(send_val), f32::from(p.level)));
+                .unwrap_or((
+                    f32::from(pan_clamped),
+                    f32::from(send_val),
+                    f32::from(p.level),
+                ));
 
             if alt {
                 f_lvl = (f_lvl - delta.y * 0.75 * scale).clamp(0.0, 127.0);
-                ui.ctx().data_mut(|d| d.insert_temp(resp.id, (f_pan, f_send, f_lvl)));
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(resp.id, (f_pan, f_send, f_lvl)));
                 let new_lvl = f_lvl.round() as u8;
                 if new_lvl != p.level {
                     ctx.push_cmd(Sc88ProCmd::SetParamRaw {
@@ -205,7 +228,8 @@ pub(crate) fn render_mix_stage(
                     f_pan = (f_pan + (delta.x / pan_w) * 126.0 * scale).clamp(1.0, 127.0);
                 }
                 f_send = (f_send - (delta.y / inner.height()) * 127.0 * scale).clamp(0.0, 127.0);
-                ui.ctx().data_mut(|d| d.insert_temp(resp.id, (f_pan, f_send, f_lvl)));
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(resp.id, (f_pan, f_send, f_lvl)));
                 let new_pan = f_pan.round() as u8;
                 let new_send = f_send.round() as u8;
                 if update_pan && (new_pan != pan_clamped || p.random_pan) {
@@ -279,7 +303,10 @@ pub(crate) fn render_mix_stage(
                     toggle_rnd_clicked = true;
                     ui.close();
                 }
-                if ui.button(format!("Learn {} Send MIDI", y_axis.label())).clicked() {
+                if ui
+                    .button(format!("Learn {} Send MIDI", y_axis.label()))
+                    .clicked()
+                {
                     extra_learn_param = Some(send_param_id);
                     ui.close();
                 }
@@ -287,7 +314,10 @@ pub(crate) fn render_mix_stage(
                     extra_learn_param = Some(level_id);
                     ui.close();
                 }
-                if ui.button(format!("Reset {} Send", y_axis.label())).clicked() {
+                if ui
+                    .button(format!("Reset {} Send", y_axis.label()))
+                    .clicked()
+                {
                     reset_send_clicked = true;
                     ui.close();
                 }
@@ -345,12 +375,19 @@ pub(crate) fn render_mix_stage(
                     Pos2::new(center.x, center.y + outer),
                     Pos2::new(center.x - outer, center.y),
                 ];
-                painter.add(Shape::closed_line(opts, Stroke::new(1.3, COLOR_SECONDARY_AMBER)));
+                painter.add(Shape::closed_line(
+                    opts,
+                    Stroke::new(1.3, COLOR_SECONDARY_AMBER),
+                ));
             }
         } else {
             painter.circle(center, radius, fill, border);
             if is_sel && p.efx_enabled {
-                painter.circle_stroke(center, radius + 2.5, Stroke::new(1.3, COLOR_SECONDARY_AMBER));
+                painter.circle_stroke(
+                    center,
+                    radius + 2.5,
+                    Stroke::new(1.3, COLOR_SECONDARY_AMBER),
+                );
             }
         }
 

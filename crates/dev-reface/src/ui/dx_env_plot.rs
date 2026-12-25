@@ -1,7 +1,9 @@
 //! Overlaid 4-Operator Rate-to-Time Envelope Plot with draggable breakpoint handles
 //! and interactive Time Scrubber for the Yamaha Reface DX.
 
-use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
+use egui::{
+    Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2,
+};
 use midi_host_ui::HostUiContext;
 
 use crate::data::dx_algorithms;
@@ -93,7 +95,10 @@ pub fn render_overlaid_envelope_plot(
 
     let frame_resp = Frame::new()
         .fill(Color32::from_rgb(20, 24, 30))
-        .stroke(Stroke::new(1.0, Color32::from_rgb(80, 170, 160).gamma_multiply(0.75)))
+        .stroke(Stroke::new(
+            1.0,
+            Color32::from_rgb(80, 170, 160).gamma_multiply(0.75),
+        ))
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
@@ -146,7 +151,11 @@ pub fn render_overlaid_envelope_plot(
 
                     ui.separator();
 
-                    ui.label(RichText::new("Hold:").size(10.0).color(Color32::from_gray(195)));
+                    ui.label(
+                        RichText::new("Hold:")
+                            .size(10.0)
+                            .color(Color32::from_gray(195)),
+                    );
                     ui.add(
                         egui::DragValue::new(&mut cfg.note_hold_s)
                             .range(0.25..=4.0)
@@ -154,7 +163,9 @@ pub fn render_overlaid_envelope_plot(
                             .fixed_decimals(2)
                             .suffix(" s"),
                     )
-                    .on_hover_text("Simulated Note Hold duration before Key-Off release (0.25..4.0 s)");
+                    .on_hover_text(
+                        "Simulated Note Hold duration before Key-Off release (0.25..4.0 s)",
+                    );
                 });
 
                 ui.add_space(3.0);
@@ -192,7 +203,10 @@ pub fn render_overlaid_envelope_plot(
                         let stroke = if is_active {
                             Stroke::new(1.5, Color32::WHITE)
                         } else {
-                            Stroke::new(1.0, color_with_alpha(chip_col, if is_dim { 0.35 } else { 0.70 }))
+                            Stroke::new(
+                                1.0,
+                                color_with_alpha(chip_col, if is_dim { 0.35 } else { 0.70 }),
+                            )
                         };
                         let txt_col = if is_dim {
                             color_with_alpha(COLOR_MUTED, 0.75)
@@ -284,8 +298,20 @@ pub fn render_overlaid_envelope_plot(
                 let active_op_lvl = active_traj.output_level;
                 let handle_stages: [(u8, f32, f32, f32, f32); 4] = [
                     (1, active_traj.t1, active_traj.l1, 0.0, active_traj.l4_init),
-                    (2, active_traj.t2, active_traj.l2, active_traj.t1, active_traj.l1),
-                    (3, active_traj.t3, active_traj.l3, active_traj.t2, active_traj.l2),
+                    (
+                        2,
+                        active_traj.t2,
+                        active_traj.l2,
+                        active_traj.t1,
+                        active_traj.l1,
+                    ),
+                    (
+                        3,
+                        active_traj.t3,
+                        active_traj.l3,
+                        active_traj.t2,
+                        active_traj.l2,
+                    ),
                     (
                         4,
                         active_traj.t_release_end,
@@ -318,8 +344,8 @@ pub fn render_overlaid_envelope_plot(
                             let target_t = x_to_time(pointer.x);
                             let new_dt = (target_t - t_prev).max(0.0001);
 
-                            let y_norm =
-                                ((plot.bottom() - pointer.y) / plot.height().max(1.0)).clamp(0.0, 1.0);
+                            let y_norm = ((plot.bottom() - pointer.y) / plot.height().max(1.0))
+                                .clamp(0.0, 1.0);
                             let level_norm = if cfg.weighted_scale {
                                 let op_scale = f32::from(active_op_lvl.min(127)) / 127.0;
                                 if op_scale > 1e-3 {
@@ -331,10 +357,8 @@ pub fn render_overlaid_envelope_plot(
                                 y_norm
                             };
                             let new_level = (level_norm * 127.0).round().clamp(0.0, 127.0) as u8;
-                            let new_rate = segment_seconds_to_rate(
-                                new_dt,
-                                f32::from(new_level) - prev_level,
-                            );
+                            let new_rate =
+                                segment_seconds_to_rate(new_dt, f32::from(new_level) - prev_level);
 
                             let rate_param = RefaceDxParamId::OpEgRate(active_op, stage);
                             let level_param = RefaceDxParamId::OpEgLevel(active_op, stage);
@@ -386,7 +410,11 @@ pub fn render_overlaid_envelope_plot(
 
                 // ---- Paint Background, Ruler & Grid ----
                 let painter = ui.painter_at(full_rect);
-                painter.rect_filled(full_rect, CornerRadius::same(5), Color32::from_rgb(13, 16, 21));
+                painter.rect_filled(
+                    full_rect,
+                    CornerRadius::same(5),
+                    Color32::from_rgb(13, 16, 21),
+                );
                 painter.rect_filled(
                     ruler_rect,
                     CornerRadius {
@@ -418,7 +446,12 @@ pub fn render_overlaid_envelope_plot(
                         [Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)],
                         Stroke::new(
                             if frac == 0.0 { 1.0 } else { 0.6 },
-                            Color32::from_rgba_unmultiplied(120, 140, 165, if frac == 0.0 { 65 } else { 32 }),
+                            Color32::from_rgba_unmultiplied(
+                                120,
+                                140,
+                                165,
+                                if frac == 0.0 { 65 } else { 32 },
+                            ),
                         ),
                     );
                     let lbl = format!("{}", (frac * 127.0).round() as u8);
@@ -450,7 +483,10 @@ pub fn render_overlaid_envelope_plot(
                         Stroke::new(0.6, Color32::from_rgba_unmultiplied(120, 140, 165, 30)),
                     );
                     painter.line_segment(
-                        [Pos2::new(tx, ruler_rect.bottom() - 4.0), Pos2::new(tx, ruler_rect.bottom())],
+                        [
+                            Pos2::new(tx, ruler_rect.bottom() - 4.0),
+                            Pos2::new(tx, ruler_rect.bottom()),
+                        ],
                         Stroke::new(1.0, Color32::from_gray(110)),
                     );
                     let lbl = if tick_s == 0.0 {
@@ -471,7 +507,10 @@ pub fn render_overlaid_envelope_plot(
                 let hold_x = time_to_x(cfg.note_hold_s);
                 draw_dashed_polyline(
                     &painter,
-                    &[Pos2::new(hold_x, plot.top()), Pos2::new(hold_x, plot.bottom())],
+                    &[
+                        Pos2::new(hold_x, plot.top()),
+                        Pos2::new(hold_x, plot.bottom()),
+                    ],
                     Stroke::new(1.1, Color32::from_rgba_unmultiplied(245, 200, 95, 150)),
                     4.0,
                     3.0,
@@ -576,7 +615,13 @@ pub fn render_overlaid_envelope_plot(
                     } else {
                         // Modulators: dashed stroke
                         let width = if is_active { 2.0 } else { 1.3 };
-                        draw_dashed_polyline(&painter, &screen_pts, Stroke::new(width, col), 6.0, 3.5);
+                        draw_dashed_polyline(
+                            &painter,
+                            &screen_pts,
+                            Stroke::new(width, col),
+                            6.0,
+                            3.5,
+                        );
                     }
                 }
 
@@ -610,7 +655,10 @@ pub fn render_overlaid_envelope_plot(
                         let cur_l = st.param(RefaceDxParamId::OpEgLevel(active_op, stage));
                         let prev_l = handle_stages[idx].4;
                         let seg_s = rate_to_segment_seconds(cur_r, f32::from(cur_l) - prev_l);
-                        let badge = format!("R{stage}:{cur_r} ({}) L{stage}:{cur_l}", format_time_short(seg_s));
+                        let badge = format!(
+                            "R{stage}:{cur_r} ({}) L{stage}:{cur_l}",
+                            format_time_short(seg_s)
+                        );
                         let label_pos = Pos2::new(
                             pt.x.clamp(plot.left() + 68.0, plot.right() - 68.0),
                             (pt.y - 14.0).max(plot.top() + 8.0),
@@ -620,10 +668,8 @@ pub fn render_overlaid_envelope_plot(
                             egui::FontId::monospace(9.0),
                             Color32::WHITE,
                         );
-                        let bg_rect = Rect::from_center_size(
-                            label_pos,
-                            galley.size() + Vec2::new(8.0, 4.0),
-                        );
+                        let bg_rect =
+                            Rect::from_center_size(label_pos, galley.size() + Vec2::new(8.0, 4.0));
                         painter.rect_filled(
                             bg_rect,
                             CornerRadius::same(3),
@@ -635,11 +681,7 @@ pub fn render_overlaid_envelope_plot(
                             Stroke::new(1.0, active_col),
                             egui::StrokeKind::Inside,
                         );
-                        painter.galley(
-                            bg_rect.min + Vec2::new(4.0, 2.0),
-                            galley,
-                            Color32::WHITE,
-                        );
+                        painter.galley(bg_rect.min + Vec2::new(4.0, 2.0), galley, Color32::WHITE);
                     }
                 }
 
@@ -689,7 +731,12 @@ pub fn render_overlaid_envelope_plot(
                             .color(Color32::from_gray(235)),
                     );
                     for (op_idx, ev) in evals.iter().enumerate() {
-                        ui.label(RichText::new("|").monospace().size(10.0).color(Color32::from_gray(80)));
+                        ui.label(
+                            RichText::new("|")
+                                .monospace()
+                                .size(10.0)
+                                .color(Color32::from_gray(80)),
+                        );
                         let tr = trajectories[op_idx];
                         let is_car = active_algo.is_carrier((op_idx + 1) as u8);
                         let is_active = op_idx == usize::from(active_op);

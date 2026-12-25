@@ -364,4 +364,31 @@ mod tests {
         assert_eq!(parsed.addr, [0x40, 0x11, 0x40]);
         assert_eq!(parsed.data.len(), 12);
     }
+
+    #[test]
+    fn malformed_and_edge_case_scl_inputs_return_err_never_panic() {
+        let bad_inputs = [
+            "",
+            "! comment only\n! another comment",
+            "Missing count line\n",
+            "Bad count\nabc\n",
+            "Negative count\n-12\n",
+            "Huge count\n999999999999999999999999\n",
+            "Truncated pitches\n12\n100.0\n200.0\n",
+            "Zero denominator\n12\n1/0\n200.0\n300.0\n400.0\n500.0\n600.0\n700.0\n800.0\n900.0\n1000.0\n1100.0\n2/1\n",
+            "Zero over zero\n12\n0/0\n200.0\n300.0\n400.0\n500.0\n600.0\n700.0\n800.0\n900.0\n1000.0\n1100.0\n2/1\n",
+            "Zero numerator\n12\n0/1\n200.0\n300.0\n400.0\n500.0\n600.0\n700.0\n800.0\n900.0\n1000.0\n1100.0\n2/1\n",
+            "Zero integer\n12\n0\n200.0\n300.0\n400.0\n500.0\n600.0\n700.0\n800.0\n900.0\n1000.0\n1100.0\n2/1\n",
+            "NaN float\n12\nNaN.\n200.0\n300.0\n400.0\n500.0\n600.0\n700.0\n800.0\n900.0\n1000.0\n1100.0\n2/1\n",
+            "Inf float\n12\ninf.\n200.0\n300.0\n400.0\n500.0\n600.0\n700.0\n800.0\n900.0\n1000.0\n1100.0\n2/1\n",
+            "Triple slash\n12\n1/2/3\n200.0\n300.0\n400.0\n500.0\n600.0\n700.0\n800.0\n900.0\n1000.0\n1100.0\n2/1\n",
+            "Garbage line\n12\nnot_a_number\n",
+        ];
+        for (idx, bad) in bad_inputs.iter().enumerate() {
+            assert!(
+                parse_scl(bad).is_err(),
+                "bad .scl case #{idx} should fail cleanly"
+            );
+        }
+    }
 }

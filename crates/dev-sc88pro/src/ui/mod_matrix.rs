@@ -24,7 +24,10 @@ pub(crate) fn render_mod_matrix_heatmap(
 
     hardware_module_frame(
         ui,
-        &format!("MODULATION MATRIX — PART {:02} (40 2x 00..5A)", part_idx + 1),
+        &format!(
+            "MODULATION MATRIX — PART {:02} (40 2x 00..5A)",
+            part_idx + 1
+        ),
         COLOR_PRIMARY_BLUE,
         |ui| {
             ui.set_max_width((max_w - 16.0).max(200.0));

@@ -53,7 +53,10 @@ impl ToneKey {
             ToneMap::Sc88 => "sc88",
             ToneMap::Sc55 => "sc55",
         };
-        format!("{map_slug}:{}:{}:{}", self.bank_msb, self.bank_lsb, self.program)
+        format!(
+            "{map_slug}:{}:{}:{}",
+            self.bank_msb, self.bank_lsb, self.program
+        )
     }
 }
 
@@ -260,7 +263,10 @@ mod tests {
         assert!(!store.add_tag(&euro_pf, "   "));
         assert!(store.add_tag(&sc55_p1, "Retro"));
         assert!(store.has_tag(&euro_pf, "WARM"));
-        assert_eq!(store.all_tags(), vec!["Retro".to_string(), "Warm".to_string()]);
+        assert_eq!(
+            store.all_tags(),
+            vec!["Retro".to_string(), "Warm".to_string()]
+        );
         assert_eq!(store.favorite_count(), 1);
 
         store.save_to_path(&path).unwrap();

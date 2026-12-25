@@ -97,7 +97,11 @@ fn assert_variant_covered(id: Sc88ProParamId) -> &'static str {
     }
 }
 
-fn verify_param_id_case(base_state: &Sc88ProState, id: Sc88ProParamId, is_default_state_valid: bool) {
+fn verify_param_id_case(
+    base_state: &Sc88ProState,
+    id: Sc88ProParamId,
+    is_default_state_valid: bool,
+) {
     let dev = Sc88Pro::new();
     let tag = assert_variant_covered(id);
 

@@ -12,9 +12,7 @@ use midi_host_ui::viz::{
 use midi_host_ui::{default_patches_dir, HostUiContext};
 
 use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId};
-use crate::scale_tuning::{
-    parse_scl, scale_cent_to_wire, TemperamentPreset, NOTE_NAMES,
-};
+use crate::scale_tuning::{parse_scl, scale_cent_to_wire, TemperamentPreset, NOTE_NAMES};
 use crate::state::Sc88ProState;
 
 use super::{hardware_module_frame, Sc88ProUi};
@@ -112,7 +110,10 @@ impl Sc88ProUi {
                             offsets: [0; 12],
                         });
                         ctx.unlatch_context_bank();
-                        ctx.set_status(format!("Part {}: Reset Scale Tuning to 12-TET", part_idx + 1));
+                        ctx.set_status(format!(
+                            "Part {}: Reset Scale Tuning to 12-TET",
+                            part_idx + 1
+                        ));
                     }
 
                     if ui.button("Load .scl...").clicked() {
@@ -159,7 +160,11 @@ impl Sc88ProUi {
                     Sense::hover(),
                 );
                 let bg_painter = ui.painter_at(bg_rect);
-                bg_painter.rect_filled(bg_rect, CornerRadius::same(4), Color32::from_rgb(16, 19, 24));
+                bg_painter.rect_filled(
+                    bg_rect,
+                    CornerRadius::same(4),
+                    Color32::from_rgb(16, 19, 24),
+                );
                 bg_painter.rect_stroke(
                     bg_rect,
                     CornerRadius::same(4),
@@ -203,8 +208,10 @@ impl Sc88ProUi {
                 for (note_idx, note_name) in NOTE_NAMES.iter().enumerate() {
                     let note_u8 = note_idx as u8;
                     let x0 = axis_x + (note_idx as f32) * (col_w + bar_gap);
-                    let col_rect =
-                        Rect::from_min_max(Pos2::new(x0, plot_top), Pos2::new(x0 + col_w, plot_bot));
+                    let col_rect = Rect::from_min_max(
+                        Pos2::new(x0, plot_top),
+                        Pos2::new(x0 + col_w, plot_bot),
+                    );
                     let param_id = Sc88ProParamId::PartScaleTuning {
                         part: part_idx,
                         note: note_u8,
@@ -395,26 +402,30 @@ impl Sc88ProUi {
                 if !self.scale_discovered_scl.is_empty() {
                     ui.separator();
                     ui.label("Discovered .scl files:");
-                    egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
-                        for p in &self.scale_discovered_scl {
-                            let s = p.display().to_string();
-                            if ui.selectable_label(self.scale_scl_path == s, &s).clicked() {
-                                self.scale_scl_path = s;
+                    egui::ScrollArea::vertical()
+                        .max_height(110.0)
+                        .show(ui, |ui| {
+                            for p in &self.scale_discovered_scl {
+                                let s = p.display().to_string();
+                                if ui.selectable_label(self.scale_scl_path == s, &s).clicked() {
+                                    self.scale_scl_path = s;
+                                }
                             }
-                        }
-                    });
+                        });
                 }
 
                 ui.separator();
                 ui.label("Or paste .scl content directly:");
-                egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.scale_scl_paste)
-                            .desired_rows(5)
-                            .desired_width(f32::INFINITY)
-                            .code_editor(),
-                    );
-                });
+                egui::ScrollArea::vertical()
+                    .max_height(110.0)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.scale_scl_paste)
+                                .desired_rows(5)
+                                .desired_width(f32::INFINITY)
+                                .code_editor(),
+                        );
+                    });
 
                 ui.horizontal(|ui| {
                     if ui.button("Apply File").clicked() {
@@ -452,7 +463,10 @@ impl Sc88ProUi {
                     }
 
                     if ui
-                        .add_enabled(!self.scale_scl_paste.trim().is_empty(), egui::Button::new("Apply Pasted .scl"))
+                        .add_enabled(
+                            !self.scale_scl_paste.trim().is_empty(),
+                            egui::Button::new("Apply Pasted .scl"),
+                        )
                         .clicked()
                     {
                         match parse_scl(&self.scale_scl_paste) {

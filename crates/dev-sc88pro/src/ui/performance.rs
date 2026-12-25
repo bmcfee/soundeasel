@@ -63,7 +63,10 @@ enum RangeDragMode {
     #[default]
     LowHandle,
     HighHandle,
-    MoveWindow { anchor_note: u8, span: u8 },
+    MoveWindow {
+        anchor_note: u8,
+        span: u8,
+    },
 }
 
 impl Sc88ProUi {
@@ -112,13 +115,27 @@ impl Sc88ProUi {
 
                 match self.perf_subtab {
                     PerfSubTab::SplitsVoices => {
-                        self.render_splits_and_voices(ui, device, &state, active_part, viewport_w, ctx);
+                        self.render_splits_and_voices(
+                            ui,
+                            device,
+                            &state,
+                            active_part,
+                            viewport_w,
+                            ctx,
+                        );
                     }
                     PerfSubTab::SuperPart => {
                         self.render_super_part_builder(ui, &state, viewport_w, ctx);
                     }
                     PerfSubTab::RxFilters => {
-                        self.render_rx_filters_grid(ui, device, &state, active_part, viewport_w, ctx);
+                        self.render_rx_filters_grid(
+                            ui,
+                            device,
+                            &state,
+                            active_part,
+                            viewport_w,
+                            ctx,
+                        );
                     }
                 }
             });
@@ -153,7 +170,11 @@ impl Sc88ProUi {
                     ui.allocate_exact_size(Vec2::new(inner_w, total_h), Sense::hover());
 
                 let painter = ui.painter_at(map_rect);
-                painter.rect_filled(map_rect, CornerRadius::same(4), Color32::from_rgb(16, 18, 23));
+                painter.rect_filled(
+                    map_rect,
+                    CornerRadius::same(4),
+                    Color32::from_rgb(16, 18, 23),
+                );
 
                 let piano_left = map_rect.left() + gutter_w;
                 let piano_right = (map_rect.right() - 6.0).max(piano_left + 40.0);
@@ -291,7 +312,10 @@ impl Sc88ProUi {
                     );
                     painter.rect_filled(
                         Rect::from_min_size(
-                            Pos2::new((bar_rect.right() - 3.0).max(bar_rect.left()), bar_rect.top()),
+                            Pos2::new(
+                                (bar_rect.right() - 3.0).max(bar_rect.left()),
+                                bar_rect.top(),
+                            ),
                             Vec2::new(3.0, bar_rect.height()),
                         ),
                         CornerRadius::ZERO,
@@ -363,8 +387,7 @@ impl Sc88ProUi {
                                 .round() as i16;
                             match mode {
                                 RangeDragMode::LowHandle => {
-                                    let next_low =
-                                        (pointer_note.clamp(0, i16::from(high))) as u8;
+                                    let next_low = (pointer_note.clamp(0, i16::from(high))) as u8;
                                     if next_low != p.key_range_low {
                                         ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                             id: Sc88ProParamId::PartKeyRangeLow(part_idx),
@@ -373,8 +396,7 @@ impl Sc88ProUi {
                                     }
                                 }
                                 RangeDragMode::HighHandle => {
-                                    let next_high =
-                                        (pointer_note.clamp(i16::from(low), 127)) as u8;
+                                    let next_high = (pointer_note.clamp(i16::from(low), 127)) as u8;
                                     if next_high != p.key_range_high {
                                         ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                             id: Sc88ProParamId::PartKeyRangeHigh(part_idx),
@@ -412,7 +434,8 @@ impl Sc88ProUi {
                             }
                         }
                     } else if resp.drag_stopped() {
-                        ui.ctx().data_mut(|d| d.remove_temp::<RangeDragMode>(mode_id));
+                        ui.ctx()
+                            .data_mut(|d| d.remove_temp::<RangeDragMode>(mode_id));
                     }
 
                     let tip = format!(
@@ -512,7 +535,12 @@ impl Sc88ProUi {
                             value: kl,
                         });
                     }
-                    ui.label(RichText::new(midi_note_name(kl)).monospace().size(10.0).weak());
+                    ui.label(
+                        RichText::new(midi_note_name(kl))
+                            .monospace()
+                            .size(10.0)
+                            .weak(),
+                    );
 
                     ui.label(RichText::new("Key H:").size(10.5));
                     let mut kh = p.key_range_high;
@@ -530,7 +558,12 @@ impl Sc88ProUi {
                             value: kh,
                         });
                     }
-                    ui.label(RichText::new(midi_note_name(kh)).monospace().size(10.0).weak());
+                    ui.label(
+                        RichText::new(midi_note_name(kh))
+                            .monospace()
+                            .size(10.0)
+                            .weak(),
+                    );
                 });
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("Vel Depth:").size(10.5));
@@ -635,7 +668,12 @@ impl Sc88ProUi {
 
         ui.add_space(4.0);
 
-        let used_total: u16 = state.system.voice_reserve.iter().map(|&v| u16::from(v)).sum();
+        let used_total: u16 = state
+            .system
+            .voice_reserve
+            .iter()
+            .map(|&v| u16::from(v))
+            .sum();
         let free_voices = MAX_VOICE_RESERVE_TOTAL.saturating_sub(used_total.min(64) as u8);
         hardware_module_frame(
             ui,
@@ -1106,28 +1144,25 @@ impl Sc88ProUi {
                                     };
                                     let is_dirty = device.is_param_dirty(state, &id);
                                     let label = if on { "ON" } else { "--" };
-                                    let resp = ui
-                                        .add(
+                                    let resp =
+                                        ui.add(
                                             egui::Button::new(
-                                                RichText::new(label)
-                                                    .monospace()
-                                                    .size(9.0)
-                                                    .color(if on {
+                                                RichText::new(label).monospace().size(9.0).color(
+                                                    if on {
                                                         Color32::WHITE
                                                     } else if is_dirty {
                                                         COLOR_SECONDARY_AMBER
                                                     } else {
                                                         Color32::from_gray(120)
-                                                    }),
+                                                    },
+                                                ),
                                             )
                                             .selected(on)
                                             .min_size(Vec2::new(40.0, 18.0)),
                                         )
-                                        .on_hover_text(format!(
-                                            "Part {:02} {}",
-                                            part_idx + 1,
-                                            sw.label()
-                                        ));
+                                        .on_hover_text(
+                                            format!("Part {:02} {}", part_idx + 1, sw.label()),
+                                        );
                                     if resp.clicked() {
                                         ctx.push_cmd(Sc88ProCmd::SetParamRaw {
                                             id,

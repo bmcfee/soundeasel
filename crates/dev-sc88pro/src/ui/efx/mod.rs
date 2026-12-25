@@ -21,9 +21,8 @@ use crate::ui::{fuzzy_score, hardware_module_frame, Sc88ProUi};
 
 pub use format::format_efx_value;
 
-pub(super) const SPECTRUM_BAND_LABELS: [&str; 8] = [
-    "250", "500", "1k", "1.25k", "2k", "3.15k", "4k", "8k",
-];
+pub(super) const SPECTRUM_BAND_LABELS: [&str; 8] =
+    ["250", "500", "1k", "1.25k", "2k", "3.15k", "4k", "8k"];
 
 pub(super) const EFX_FAMILIES: &[&str] = &[
     "Filter", "Drive", "Mod", "Comp", "Chorus", "Dly/Rev", "Pitch", "Lo-Fi/3D", "Series", "Multi",
@@ -134,11 +133,7 @@ impl Sc88ProUi {
                         efx_search.clear();
                         select_efx_by_slot(next_pos, ctx);
                     }
-                    if ui
-                        .button(">")
-                        .on_hover_text("Next EFX algorithm")
-                        .clicked()
-                    {
+                    if ui.button(">").on_hover_text("Next EFX algorithm").clicked() {
                         let next_pos = (cur_pos + 1) % total_slots;
                         efx_search.clear();
                         select_efx_by_slot(next_pos, ctx);
@@ -162,7 +157,10 @@ impl Sc88ProUi {
                         let is_sel = !searching && active_family == Some(family);
                         let accent = format::family_accent(family);
                         let lbl = if is_sel {
-                            RichText::new(family).strong().size(11.5).color(Color32::WHITE)
+                            RichText::new(family)
+                                .strong()
+                                .size(11.5)
+                                .color(Color32::WHITE)
                         } else {
                             RichText::new(family).size(11.5).color(accent)
                         };

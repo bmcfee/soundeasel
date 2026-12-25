@@ -10,9 +10,7 @@ use crate::protocol::{
     part_patch_addr_mid, sanitize_patch_name_bytes, SystemMode,
 };
 use crate::scale_tuning::{encode_part_scale_tuning, TemperamentPreset};
-use crate::state::{
-    DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, Sc88ProState,
-};
+use crate::state::{DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, Sc88ProState};
 
 use super::drain_all_packets;
 
@@ -245,12 +243,24 @@ fn golden_sync_diff_emits_only_changes_in_hardware_safe_order() {
 
     let syx_bytes = drain_syx_bytes(&mut sync_q);
     let mut expected = Vec::new();
-    expected.extend_from_slice(&[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x00, 0x01, 0x11, 0x2B, 0xF7]);
-    expected.extend_from_slice(&[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x03, 0x00, 0x3A, 0xF7]);
-    expected.extend_from_slice(&[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x1B, 0x10, 0x12, 0xF7]);
-    expected.extend_from_slice(&[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x1C, 0x7F, 0x22, 0xF7]);
-    expected.extend_from_slice(&[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x00, 0x10, 0x00, 0x1F, 0xF7]);
-    expected.extend_from_slice(&[0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x41, 0x22, 0x01, 0x5C, 0xF7]);
+    expected.extend_from_slice(&[
+        0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x00, 0x01, 0x11, 0x2B, 0xF7,
+    ]);
+    expected.extend_from_slice(&[
+        0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x03, 0x00, 0x3A, 0xF7,
+    ]);
+    expected.extend_from_slice(&[
+        0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x1B, 0x10, 0x12, 0xF7,
+    ]);
+    expected.extend_from_slice(&[
+        0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x03, 0x1C, 0x7F, 0x22, 0xF7,
+    ]);
+    expected.extend_from_slice(&[
+        0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x11, 0x00, 0x10, 0x00, 0x1F, 0xF7,
+    ]);
+    expected.extend_from_slice(&[
+        0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x41, 0x22, 0x01, 0x5C, 0xF7,
+    ]);
     assert_eq!(syx_bytes, expected);
 }
 
@@ -298,7 +308,10 @@ fn off_channel_select_tone_and_sparse_efx_toggles_are_safe() {
 
     dev.set_param_norm(&mut state, &Sc88ProParamId::EfxControlSource1, 1.0, &mut q);
     assert_eq!(state.efx.control_source_1, 97);
-    assert_eq!(Sc88Pro::param_bounds(&state, &Sc88ProParamId::EfxParam(10)), None);
+    assert_eq!(
+        Sc88Pro::param_bounds(&state, &Sc88ProParamId::EfxParam(10)),
+        None
+    );
 }
 
 #[test]
@@ -307,10 +320,22 @@ fn norm_roundtrip_and_context_bank() {
     let mut state = Sc88ProState::default();
     let mut q = OutboundQueue::default();
 
-    assert!((dev.get_param_norm(&state, &Sc88ProParamId::EqLowGain).unwrap() - 0.5).abs() < 1e-6);
+    assert!(
+        (dev.get_param_norm(&state, &Sc88ProParamId::EqLowGain)
+            .unwrap()
+            - 0.5)
+            .abs()
+            < 1e-6
+    );
     dev.set_param_norm(&mut state, &Sc88ProParamId::EqLowGain, 1.0, &mut q);
     assert_eq!(state.eq.low_gain, 0x4C);
-    assert!((dev.get_param_norm(&state, &Sc88ProParamId::EqLowGain).unwrap() - 1.0).abs() < 1e-6);
+    assert!(
+        (dev.get_param_norm(&state, &Sc88ProParamId::EqLowGain)
+            .unwrap()
+            - 1.0)
+            .abs()
+            < 1e-6
+    );
 
     let synth_bank = dev.context_bank(&state, 2);
     assert_eq!(
@@ -346,13 +371,27 @@ fn mute_solo_and_part_synth_params_emit_expected_messages() {
     let mut state = Sc88ProState::default();
     let mut q = OutboundQueue::default();
 
-    dev.apply_edit(&mut state, Sc88ProCmd::SetPartMute { part: 0, muted: true }, &mut q);
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetPartMute {
+            part: 0,
+            muted: true,
+        },
+        &mut q,
+    );
     assert_eq!(state.parts[0].level, 100);
     let pkt = q.pop_ready().unwrap();
     assert_eq!(pkt.as_slice()[5..9], [0x40, 0x11, 0x19, 0x00]);
 
     q.advance_ms(30);
-    dev.apply_edit(&mut state, Sc88ProCmd::SetPartMute { part: 0, muted: false }, &mut q);
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetPartMute {
+            part: 0,
+            muted: false,
+        },
+        &mut q,
+    );
     let pkt = q.pop_ready().unwrap();
     assert_eq!(pkt.as_slice()[5..9], [0x40, 0x11, 0x19, 0x64]);
 
@@ -451,11 +490,7 @@ fn diff_states_emits_only_changed_global_efx_and_part_messages() {
         .collect();
     assert_eq!(
         addrs,
-        vec![
-            [0x40, 0x01, 0x34],
-            [0x40, 0x03, 0x03],
-            [0x40, 0x12, 0x1C],
-        ]
+        vec![[0x40, 0x01, 0x34], [0x40, 0x03, 0x03], [0x40, 0x12, 0x1C],]
     );
 }
 
@@ -534,7 +569,9 @@ fn sync_scope_active_part_and_efx_only_are_strictly_scoped() {
     assert!(part_addrs.contains(&[0x40, 0x13, 0x00]));
     assert!(part_addrs.contains(&[0x40, 0x13, 0x32]));
     assert!(part_addrs.contains(&[0x40, 0x43, 0x22]));
-    assert!(part_addrs.iter().all(|a| a[1] == 0x13 || a[1] == 0x23 || a[1] == 0x43));
+    assert!(part_addrs
+        .iter()
+        .all(|a| a[1] == 0x13 || a[1] == 0x23 || a[1] == 0x43));
 
     let mut q_efx = OutboundQueue::default();
     dev.sync_scope(&state, SyncScope::EfxOnly, &mut q_efx);
@@ -570,8 +607,16 @@ fn golden_rq1_all_and_bulk_scopes() {
         (Sc88ProPullScope::PartGroupA, [0x00, 0x00, 0x10], 0x64),
         (Sc88ProPullScope::ActiveSession, [0x00, 0x00, 0x11], 0x63),
         (Sc88ProPullScope::UserInstruments, [0x00, 0x01, 0x00], 0x73),
-        (Sc88ProPullScope::UserInstruments64, [0x00, 0x01, 0x40], 0x33),
-        (Sc88ProPullScope::UserInstruments65, [0x00, 0x01, 0x41], 0x32),
+        (
+            Sc88ProPullScope::UserInstruments64,
+            [0x00, 0x01, 0x40],
+            0x33,
+        ),
+        (
+            Sc88ProPullScope::UserInstruments65,
+            [0x00, 0x01, 0x41],
+            0x32,
+        ),
         (Sc88ProPullScope::UserDrumSets, [0x00, 0x02, 0x00], 0x72),
         (Sc88ProPullScope::UserDrumSet65, [0x00, 0x02, 0x40], 0x32),
         (Sc88ProPullScope::UserDrumSet66, [0x00, 0x02, 0x41], 0x31),
@@ -606,7 +651,10 @@ fn multibyte_dt1_ingestion_part_remapping_and_checksum_validation() {
     let mut state = Sc88ProState::default();
 
     for rt in 0xF8u8..=0xFFu8 {
-        assert_eq!(dev.ingest_hardware_midi(&mut state, 0, &[rt]), IngestOutcome::Ignored);
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut state, 0, &[rt]),
+            IngestOutcome::Ignored
+        );
     }
 
     let mut bad_eq = encode_gs_dt1(0, 0x10, [0x40, 0x02, 0x00], &[1, 0x4A, 1, 0x3A], false);
@@ -958,8 +1006,9 @@ fn multibyte_dt1_roundtrip_all_mod_matrix_slots_cc1_cc2_eq_and_random_pan() {
         for src_kind in ModSource::ALL {
             for dst_kind in ModDest::ALL {
                 let lsb = PartModMatrix::addr_lsb(src_kind, dst_kind);
-                block_bytes[usize::from(lsb)] =
-                    src.parts[usize::from(part_idx)].mod_matrix.get(src_kind, dst_kind);
+                block_bytes[usize::from(lsb)] = src.parts[usize::from(part_idx)]
+                    .mod_matrix
+                    .get(src_kind, dst_kind);
             }
         }
         let bulk_mod = encode_gs_dt1(
@@ -984,12 +1033,16 @@ fn multibyte_dt1_roundtrip_all_mod_matrix_slots_cc1_cc2_eq_and_random_pan() {
 
     let mut s = Sc88ProState::default();
     let cc_pkt = encode_gs_dt1(0, 0x10, [0x40, 0x11, 0x1F], &[80, 81], false);
-    assert!(dev.ingest_hardware_midi(&mut s, 0, cc_pkt.as_slice()).is_state_changed());
+    assert!(dev
+        .ingest_hardware_midi(&mut s, 0, cc_pkt.as_slice())
+        .is_state_changed());
     assert_eq!(s.parts[0].mod_matrix.cc1_num, 80);
     assert_eq!(s.parts[0].mod_matrix.cc2_num, 81);
 
     let ext_pkt = encode_gs_dt1(0, 0x10, [0x40, 0x41, 0x20], &[0x00, 0x02, 0x01], false);
-    assert!(dev.ingest_hardware_midi(&mut s, 0, ext_pkt.as_slice()).is_state_changed());
+    assert!(dev
+        .ingest_hardware_midi(&mut s, 0, ext_pkt.as_slice())
+        .is_state_changed());
     assert!(!s.parts[0].eq_enabled);
     assert_eq!(s.parts[0].output_assign, 2);
     assert!(s.parts[0].efx_enabled);
@@ -1005,7 +1058,9 @@ fn multibyte_dt1_roundtrip_all_mod_matrix_slots_cc1_cc2_eq_and_random_pan() {
     assert!(s.parts[0].random_pan);
     assert_eq!(s.parts[0].pan, 64);
 
-    assert!(dev.ingest_hardware_midi(&mut s, 0, &[0xB0, 10, 0]).is_state_changed());
+    assert!(dev
+        .ingest_hardware_midi(&mut s, 0, &[0xB0, 10, 0])
+        .is_state_changed());
     assert!(!s.parts[0].random_pan);
     assert_eq!(s.parts[0].pan, 1);
 }
@@ -1098,7 +1153,11 @@ fn golden_rhythm_mode_and_all_drum_setup_41_m1_to_m9_bytes() {
         (15u8, 0x1Fu8, RhythmMode::DrumMap1),
     ] {
         q.clear();
-        dev.apply_edit(&mut state, Sc88ProCmd::SetPartRhythmMode { part, mode }, &mut q);
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetPartRhythmMode { part, mode },
+            &mut q,
+        );
         let pkt = q.pop_ready().unwrap();
         let val = mode.as_u8();
         let sum = (0x40u32 + u32::from(exp_mid) + 0x15 + u32::from(val)) % 128;
@@ -1173,8 +1232,22 @@ fn sparse_drum_diff_reset_sync_scope_and_context_bank() {
     };
     assert!(!dev.is_param_dirty(&state, &id_pitch));
 
-    dev.apply_edit(&mut state, Sc88ProCmd::SetParamRaw { id: id_pitch, value: 40 }, &mut discard);
-    dev.apply_edit(&mut state, Sc88ProCmd::SetParamRaw { id: id_level, value: 105 }, &mut discard);
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: id_pitch,
+            value: 40,
+        },
+        &mut discard,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetParamRaw {
+            id: id_level,
+            value: 105,
+        },
+        &mut discard,
+    );
     assert!(dev.is_param_dirty(&state, &id_pitch));
     assert!(dev.is_param_dirty(&state, &id_level));
     assert!(!dev.is_param_dirty(&state, &id_rev));
@@ -1200,7 +1273,11 @@ fn sparse_drum_diff_reset_sync_scope_and_context_bank() {
     assert!(scope_addrs.contains(&[0x41, 0x02, 36]));
 
     q.clear();
-    dev.apply_edit(&mut state, Sc88ProCmd::ResetDrumNote { map: 0, note: 36 }, &mut q);
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::ResetDrumNote { map: 0, note: 36 },
+        &mut q,
+    );
     assert!(!state.drum_maps[0].contains_key(&36));
     assert!(!dev.is_param_dirty(&state, &id_pitch));
     let reset_addrs: Vec<[u8; 3]> = drain_all_packets(&mut q)
@@ -1254,14 +1331,46 @@ fn sparse_drum_diff_reset_sync_scope_and_context_bank() {
     assert_eq!(
         bank,
         [
-            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::PitchCoarse }),
-            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::Level }),
-            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::Pan }),
-            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::ReverbSend }),
-            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::ChorusSend }),
-            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::DelaySend }),
-            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::AssignGroup }),
-            Some(Sc88ProParamId::DrumNote { map: 1, note: 42, field: DrumNoteField::RxNoteOff }),
+            Some(Sc88ProParamId::DrumNote {
+                map: 1,
+                note: 42,
+                field: DrumNoteField::PitchCoarse
+            }),
+            Some(Sc88ProParamId::DrumNote {
+                map: 1,
+                note: 42,
+                field: DrumNoteField::Level
+            }),
+            Some(Sc88ProParamId::DrumNote {
+                map: 1,
+                note: 42,
+                field: DrumNoteField::Pan
+            }),
+            Some(Sc88ProParamId::DrumNote {
+                map: 1,
+                note: 42,
+                field: DrumNoteField::ReverbSend
+            }),
+            Some(Sc88ProParamId::DrumNote {
+                map: 1,
+                note: 42,
+                field: DrumNoteField::ChorusSend
+            }),
+            Some(Sc88ProParamId::DrumNote {
+                map: 1,
+                note: 42,
+                field: DrumNoteField::DelaySend
+            }),
+            Some(Sc88ProParamId::DrumNote {
+                map: 1,
+                note: 42,
+                field: DrumNoteField::AssignGroup
+            }),
+            Some(Sc88ProParamId::DrumNote {
+                map: 1,
+                note: 42,
+                field: DrumNoteField::RxNoteOff
+            }),
         ]
     );
 }
@@ -1293,15 +1402,28 @@ fn multibyte_drum_dt1_ingest_syx_roundtrip_and_gs_params_parity() {
     let multi1 = encode_gs_dt1(0, 0x10, [0x41, 0x02, 35], &[90, 120, 85, 115], false);
     let multi2 = encode_gs_dt1(0, 0x10, [0x41, 0x19, 36], &[40, 0, 55], false);
     let mut ing = Sc88ProState::default();
-    assert!(dev.ingest_hardware_midi(&mut ing, 0, multi1.as_slice()).is_state_changed());
-    assert!(dev.ingest_hardware_midi(&mut ing, 0, multi2.as_slice()).is_state_changed());
+    assert!(dev
+        .ingest_hardware_midi(&mut ing, 0, multi1.as_slice())
+        .is_state_changed());
+    assert!(dev
+        .ingest_hardware_midi(&mut ing, 0, multi2.as_slice())
+        .is_state_changed());
     assert_eq!(ing.drum_maps[0].get(&35).and_then(|d| d.level), Some(90));
     assert_eq!(ing.drum_maps[0].get(&36).and_then(|d| d.level), Some(120));
     assert_eq!(ing.drum_maps[0].get(&37).and_then(|d| d.level), Some(85));
     assert_eq!(ing.drum_maps[0].get(&38).and_then(|d| d.level), Some(115));
-    assert_eq!(ing.drum_maps[1].get(&36).and_then(|d| d.delay_send), Some(40));
-    assert_eq!(ing.drum_maps[1].get(&37).and_then(|d| d.delay_send), Some(0));
-    assert_eq!(ing.drum_maps[1].get(&38).and_then(|d| d.delay_send), Some(55));
+    assert_eq!(
+        ing.drum_maps[1].get(&36).and_then(|d| d.delay_send),
+        Some(40)
+    );
+    assert_eq!(
+        ing.drum_maps[1].get(&37).and_then(|d| d.delay_send),
+        Some(0)
+    );
+    assert_eq!(
+        ing.drum_maps[1].get(&38).and_then(|d| d.delay_send),
+        Some(55)
+    );
 
     for (map, note, field, val) in [
         (0u8, 36u8, DrumNoteField::PitchCoarse, 42u8),
@@ -1325,7 +1447,9 @@ fn multibyte_drum_dt1_ingest_syx_roundtrip_and_gs_params_parity() {
     let syx = Sc88Pro::export_syx(&src, false);
     let mut dst = Sc88ProState::default();
     for frame in midi_host_core::split_syx_frames(&syx) {
-        assert!(dev.ingest_hardware_midi(&mut dst, 0, frame).is_state_changed());
+        assert!(dev
+            .ingest_hardware_midi(&mut dst, 0, frame)
+            .is_state_changed());
     }
     assert_eq!(dst.parts[9].effective_rhythm_mode(), RhythmMode::DrumMap1);
     assert_eq!(dst.parts[10].effective_rhythm_mode(), RhythmMode::DrumMap2);
@@ -1435,9 +1559,15 @@ fn golden_system_controls_patch_name_and_scene_lcd_roundtrip() {
     let dev = Sc88Pro::new();
 
     // 1. 4-byte nibblized Master Tune (40 00 00..03): -100.0c, 0.0c, +100.0c + manual p.208 points
-    assert_eq!(master_tune_tenths_to_nibbles(-1000), [0x00, 0x00, 0x01, 0x08]);
+    assert_eq!(
+        master_tune_tenths_to_nibbles(-1000),
+        [0x00, 0x00, 0x01, 0x08]
+    );
     assert_eq!(master_tune_tenths_to_nibbles(0), [0x00, 0x04, 0x00, 0x00]);
-    assert_eq!(master_tune_tenths_to_nibbles(1000), [0x00, 0x07, 0x0E, 0x08]);
+    assert_eq!(
+        master_tune_tenths_to_nibbles(1000),
+        [0x00, 0x07, 0x0E, 0x08]
+    );
     assert_eq!(master_tune_tenths_to_nibbles(196), [0x00, 0x04, 0x0C, 0x04]);
     assert_eq!(master_tune_tenths_to_nibbles(-39), [0x00, 0x03, 0x0D, 0x09]);
     for &t in &[-1000i16, -39, 0, 196, 1000] {
@@ -1513,12 +1643,12 @@ fn golden_system_controls_patch_name_and_scene_lcd_roundtrip() {
         &sanitize_patch_name_bytes("LongerThanSixteenChars"),
         b"LongerThanSixtee"
     );
-    assert_eq!(
-        &sanitize_patch_name_bytes("Café\tMix"),
-        b"Caf  Mix        "
-    );
+    assert_eq!(&sanitize_patch_name_bytes("Café\tMix"), b"Caf  Mix        ");
     let pn_pkt = encode_patch_name(0, 0x10, "Verse 1");
-    assert_eq!(pn_pkt.as_slice()[1..8], [0x41, 0x10, 0x42, 0x12, 0x40, 0x01, 0x00]);
+    assert_eq!(
+        pn_pkt.as_slice()[1..8],
+        [0x41, 0x10, 0x42, 0x12, 0x40, 0x01, 0x00]
+    );
     assert_eq!(pn_pkt.as_slice().len(), 26); // 8 hdr/addr + 16 ASCII + checksum + F7
     let mut ing_pn = Sc88ProState::default();
     assert!(dev
@@ -1527,7 +1657,8 @@ fn golden_system_controls_patch_name_and_scene_lcd_roundtrip() {
     assert_eq!(ing_pn.system.patch_name, "Verse 1");
 
     // 4. "Sync Scene Name to Hardware LCD" writes 40 01 00 on HostPersistedState::recall_scene
-    let mut persisted = midi_host_core::HostPersistedState::for_device(&dev, Sc88ProState::default());
+    let mut persisted =
+        midi_host_core::HostPersistedState::for_device(&dev, Sc88ProState::default());
     persisted.device_state.system.sync_scene_name_to_lcd = true;
     persisted.capture_scene(0, Some("Chorus Café Pad!!".to_string()));
     persisted.device_state.system.patch_name.clear();
@@ -1552,7 +1683,11 @@ fn golden_reverb_chorus_deep_params_and_dual_output_assign_roundtrip() {
         (Sc88ProParamId::ChorusSendToReverb, 64u8),
         (Sc88ProParamId::ChorusSendToDelay, 48u8),
     ] {
-        dev.apply_edit(&mut state, Sc88ProCmd::SetParamRaw { id, value: val }, &mut q);
+        dev.apply_edit(
+            &mut state,
+            Sc88ProCmd::SetParamRaw { id, value: val },
+            &mut q,
+        );
     }
     let fx_pkts = drain_all_packets(&mut q);
     assert_eq!(fx_pkts[0].as_slice()[5..9], [0x40, 0x01, 0x37, 42]);
@@ -1618,21 +1753,54 @@ fn golden_pitch_offset_fine_voice_reserve_tone_map0_and_rx_switches() {
         let pkts = drain_all_packets(&mut q);
         assert_eq!(pkts.len(), 1);
         let bytes = pkts[0].as_slice();
-        assert_eq!(bytes[5..10], [0x40, expected_mid, 0x17, expected_nibbles[0], expected_nibbles[1]]);
+        assert_eq!(
+            bytes[5..10],
+            [
+                0x40,
+                expected_mid,
+                0x17,
+                expected_nibbles[0],
+                expected_nibbles[1]
+            ]
+        );
 
         let mut ing = Sc88ProState::default();
         ing.parts[usize::from(part)].pitch_offset_fine_tenths = 45;
         let out = dev.ingest_hardware_midi(&mut ing, 0, bytes);
         assert!(out.is_state_changed());
-        assert_eq!(ing.parts[usize::from(part)].pitch_offset_fine_tenths, tenths);
+        assert_eq!(
+            ing.parts[usize::from(part)].pitch_offset_fine_tenths,
+            tenths
+        );
     }
 
     // 2. Voice Reserve (40 01 10..1F): Part 10 at index 0, Part 1 at 1, Part 16 at 15, sum <= 64
     q.clear();
-    dev.apply_edit(&mut state, Sc88ProCmd::SetVoiceReserve { part: 9, voices: 24 }, &mut q);
-    dev.apply_edit(&mut state, Sc88ProCmd::SetVoiceReserve { part: 0, voices: 16 }, &mut q);
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetVoiceReserve {
+            part: 9,
+            voices: 24,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetVoiceReserve {
+            part: 0,
+            voices: 16,
+        },
+        &mut q,
+    );
     // Requesting 40 when 40 already used (24+16) clamps strictly to 24 (64 - 40 = 24)
-    dev.apply_edit(&mut state, Sc88ProCmd::SetVoiceReserve { part: 15, voices: 40 }, &mut q);
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetVoiceReserve {
+            part: 15,
+            voices: 40,
+        },
+        &mut q,
+    );
     assert_eq!(state.system.voice_reserve[9], 24);
     assert_eq!(state.system.voice_reserve[0], 16);
     assert_eq!(state.system.voice_reserve[15], 24);
@@ -1645,7 +1813,9 @@ fn golden_pitch_offset_fine_voice_reserve_tone_map0_and_rx_switches() {
     assert_eq!(last_vr[23], 24); // Part 16 at GS wire byte 15
 
     let mut ing_vr = Sc88ProState::default();
-    assert!(dev.ingest_hardware_midi(&mut ing_vr, 0, last_vr).is_state_changed());
+    assert!(dev
+        .ingest_hardware_midi(&mut ing_vr, 0, last_vr)
+        .is_state_changed());
     assert_eq!(ing_vr.system.voice_reserve, state.system.voice_reserve);
 
     // 3. Tone Map-0 Number (40 4x 01) + Rx filters (40 1x 03..12, 23..24)
@@ -1670,7 +1840,9 @@ fn golden_pitch_offset_fine_voice_reserve_tone_map0_and_rx_switches() {
     assert_eq!(rx_pkts[0].as_slice()[5..9], [0x40, 0x41, 0x01, 0x01]);
     let mut ing_rx = Sc88ProState::default();
     for pkt in &rx_pkts {
-        assert!(dev.ingest_hardware_midi(&mut ing_rx, 0, pkt.as_slice()).is_state_changed());
+        assert!(dev
+            .ingest_hardware_midi(&mut ing_rx, 0, pkt.as_slice())
+            .is_state_changed());
     }
     assert_eq!(ing_rx.parts[0].tone_map0_number, 1);
     assert!(!ing_rx.parts[0].rx_filters.program_change);
@@ -1760,14 +1932,32 @@ fn end_to_end_smf_setup_roundtrip_and_multitrack_note_on_cutoff() {
     let mut src = Sc88ProState::default();
     let mut discard = OutboundQueue::default();
 
-    dev.apply_edit(&mut src, Sc88ProCmd::SetMasterTuneTenths(-145), &mut discard);
+    dev.apply_edit(
+        &mut src,
+        Sc88ProCmd::SetMasterTuneTenths(-145),
+        &mut discard,
+    );
     dev.apply_edit(
         &mut src,
         Sc88ProCmd::SetPatchName("SplitLead S5".to_string()),
         &mut discard,
     );
-    dev.apply_edit(&mut src, Sc88ProCmd::SetVoiceReserve { part: 0, voices: 12 }, &mut discard);
-    dev.apply_edit(&mut src, Sc88ProCmd::SetVoiceReserve { part: 9, voices: 18 }, &mut discard);
+    dev.apply_edit(
+        &mut src,
+        Sc88ProCmd::SetVoiceReserve {
+            part: 0,
+            voices: 12,
+        },
+        &mut discard,
+    );
+    dev.apply_edit(
+        &mut src,
+        Sc88ProCmd::SetVoiceReserve {
+            part: 9,
+            voices: 18,
+        },
+        &mut discard,
+    );
     dev.apply_edit(
         &mut src,
         Sc88ProCmd::SelectTone {
@@ -1795,7 +1985,11 @@ fn end_to_end_smf_setup_roundtrip_and_multitrack_note_on_cutoff() {
         (Sc88ProParamId::PartToneMap0Number(0), 2u8),
         (Sc88ProParamId::PartOutputAssign(15), 2u8),
     ] {
-        dev.apply_edit(&mut src, Sc88ProCmd::SetParamRaw { id, value: val }, &mut discard);
+        dev.apply_edit(
+            &mut src,
+            Sc88ProCmd::SetParamRaw { id, value: val },
+            &mut discard,
+        );
     }
     dev.apply_edit(
         &mut src,
@@ -1879,7 +2073,11 @@ fn golden_mode1_mode2_gm_on_and_port_b_roundtrip() {
     let mut q = OutboundQueue::default();
 
     // MODE-2: F0 41 10 42 12 00 00 7F 01 00 F7
-    dev.apply_edit(&mut state, Sc88ProCmd::SetSystemMode(SystemMode::Mode2Double), &mut q);
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetSystemMode(SystemMode::Mode2Double),
+        &mut q,
+    );
     assert!(dev.secondary_output_port_active(&state));
     let pkts = drain_all_packets(&mut q);
     assert_eq!(pkts.len(), 1);
@@ -1891,7 +2089,11 @@ fn golden_mode1_mode2_gm_on_and_port_b_roundtrip() {
     );
 
     // MODE-1: F0 41 10 42 12 00 00 7F 00 01 F7
-    dev.apply_edit(&mut state, Sc88ProCmd::SetSystemMode(SystemMode::Mode1Single), &mut q);
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetSystemMode(SystemMode::Mode1Single),
+        &mut q,
+    );
     assert!(!dev.secondary_output_port_active(&state));
     let pkts1 = drain_all_packets(&mut q);
     assert_eq!(pkts1.len(), 1);
@@ -1912,12 +2114,18 @@ fn golden_mode1_mode2_gm_on_and_port_b_roundtrip() {
     assert_eq!(gm_pkts[0].as_slice(), &[0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7]);
 
     let mut gm_ing = Sc88ProState::default();
-    assert!(dev.ingest_hardware_midi(&mut gm_ing, 0, gm_pkts[0].as_slice()).is_state_changed());
+    assert!(dev
+        .ingest_hardware_midi(&mut gm_ing, 0, gm_pkts[0].as_slice())
+        .is_state_changed());
     assert!(!gm_ing.parts[0].rx_filters.bank_select);
     assert!(!gm_ing.parts[15].rx_filters.nrpn);
 
     // Port B UpdatePartB (emits [0x50, ...] over Port A and decodes cleanly back into parts_b)
-    dev.apply_edit(&mut state, Sc88ProCmd::SetSystemMode(SystemMode::Mode2Double), &mut q);
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::SetSystemMode(SystemMode::Mode2Double),
+        &mut q,
+    );
     q.clear();
     let mut pb = state.parts_b[0].clone();
     pb.level = 84;
@@ -1940,7 +2148,9 @@ fn golden_mode1_mode2_gm_on_and_port_b_roundtrip() {
         ..Default::default()
     };
     for pkt in &pb_pkts {
-        assert!(dev.ingest_hardware_midi(&mut ing_b, 0, pkt.as_slice()).is_state_changed());
+        assert!(dev
+            .ingest_hardware_midi(&mut ing_b, 0, pkt.as_slice())
+            .is_state_changed());
     }
     assert_eq!(ing_b.parts_b[0].level, 84);
     assert_eq!(ing_b.parts_b[0].pan, 32);
@@ -1956,7 +2166,11 @@ fn golden_mode1_mode2_gm_on_and_port_b_roundtrip() {
     assert_eq!(state.parts[15].bank_msb, 126);
     assert_eq!(state.parts[15].program, 46);
     q.clear();
-    dev.apply_edit(&mut state, Sc88ProCmd::LoadPresetPatch { index: 128 }, &mut q);
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::LoadPresetPatch { index: 128 },
+        &mut q,
+    );
     assert_eq!(state.system.patch_name, "EPILOGUE");
     assert_eq!(state.parts[0].program, 54);
     assert_eq!(state.parts[0].bank_msb, 16);
@@ -2041,13 +2255,20 @@ fn golden_lcd_45h_text_and_16x16_bitmap_packing_and_roundtrip() {
     assert_eq!(unpack_lcd_bitmap_16x16(&packed), corners);
 
     let bmp_pkt = encode_lcd_bitmap_page(0, 0x10, 1, &corners);
-    assert_eq!(bmp_pkt.as_slice()[..8], [0xF0, 0x41, 0x10, 0x45, 0x12, 0x10, 0x01, 0x00]);
+    assert_eq!(
+        bmp_pkt.as_slice()[..8],
+        [0xF0, 0x41, 0x10, 0x45, 0x12, 0x10, 0x01, 0x00]
+    );
     assert_eq!(bmp_pkt.as_slice().len(), 5 + 3 + 64 + 2);
 
     let mut ing = Sc88ProState::default();
-    assert!(dev.ingest_hardware_midi(&mut ing, 0, pkt.as_slice()).is_state_changed());
+    assert!(dev
+        .ingest_hardware_midi(&mut ing, 0, pkt.as_slice())
+        .is_state_changed());
     assert_eq!(ing.lcd_text, "Piano !");
-    assert!(dev.ingest_hardware_midi(&mut ing, 0, bmp_pkt.as_slice()).is_state_changed());
+    assert!(dev
+        .ingest_hardware_midi(&mut ing, 0, bmp_pkt.as_slice())
+        .is_state_changed());
     assert_eq!(ing.lcd_bitmap, corners);
 }
 
@@ -2091,14 +2312,24 @@ fn user_memory_addressing_section_copy_swap_and_bounded_randomizer() {
     );
 
     let user_pkts = drain_all_packets(&mut q);
-    assert!(user_pkts.iter().any(|p| p.as_slice()[5..8] == [0x20, 0x15, 12]));
-    assert!(user_pkts.iter().any(|p| p.as_slice()[5..8] == [0x21, 0x00, 0x00]));
-    assert!(user_pkts.iter().any(|p| p.as_slice()[5..8] == [0x22, 0x00, 3]));
-    assert!(user_pkts.iter().any(|p| p.as_slice()[5..8] == [0x23, 2, 0x08]));
+    assert!(user_pkts
+        .iter()
+        .any(|p| p.as_slice()[5..8] == [0x20, 0x15, 12]));
+    assert!(user_pkts
+        .iter()
+        .any(|p| p.as_slice()[5..8] == [0x21, 0x00, 0x00]));
+    assert!(user_pkts
+        .iter()
+        .any(|p| p.as_slice()[5..8] == [0x22, 0x00, 3]));
+    assert!(user_pkts
+        .iter()
+        .any(|p| p.as_slice()[5..8] == [0x23, 2, 0x08]));
 
     let mut ing_u = Sc88ProState::default();
     for pkt in &user_pkts {
-        assert!(dev.ingest_hardware_midi(&mut ing_u, 0, pkt.as_slice()).is_state_changed());
+        assert!(dev
+            .ingest_hardware_midi(&mut ing_u, 0, pkt.as_slice())
+            .is_state_changed());
     }
     let ui_slot = ing_u
         .user_memory
@@ -2160,4 +2391,90 @@ fn user_memory_addressing_section_copy_swap_and_bounded_randomizer() {
     let (_, undone) = history.undo(&state).unwrap();
     assert_eq!(undone.parts[0].level, 80);
     assert_eq!(undone.parts[0].cutoff, 40);
+}
+
+#[test]
+fn malformed_and_truncated_dt1_and_midi_inputs_never_panic() {
+    let dev = Sc88Pro::new();
+    let mut state = Sc88ProState::default();
+
+    let valid_gs = encode_gs_dt1(0, 0x10, [0x40, 0x11, 0x19], &[88], false);
+    for len in 0..valid_gs.as_slice().len() {
+        assert_eq!(
+            crate::protocol::parse_gs_dt1(&valid_gs.as_slice()[..len]),
+            None
+        );
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut state, 0, &valid_gs.as_slice()[..len]),
+            IngestOutcome::Ignored
+        );
+    }
+
+    let valid_lcd = crate::protocol::encode_lcd_text(0, 0x10, "SafeText");
+    for len in 0..valid_lcd.as_slice().len() {
+        assert_eq!(
+            crate::protocol::parse_roland_dt1(
+                &valid_lcd.as_slice()[..len],
+                crate::protocol::DISPLAY_MODEL_ID
+            ),
+            None
+        );
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut state, 0, &valid_lcd.as_slice()[..len]),
+            IngestOutcome::Ignored
+        );
+    }
+
+    // Bad checksum & non-7-bit data byte
+    let mut bad_csum = valid_gs.as_slice().to_vec();
+    bad_csum[9] ^= 0x01;
+    assert_eq!(crate::protocol::parse_gs_dt1(&bad_csum), None);
+    assert_eq!(
+        dev.ingest_hardware_midi(&mut state, 0, &bad_csum),
+        IngestOutcome::Ignored
+    );
+
+    let mut non_7bit = valid_gs.as_slice().to_vec();
+    non_7bit[8] = 0x80;
+    assert_eq!(crate::protocol::parse_gs_dt1(&non_7bit), None);
+
+    // Extreme GS address carry boundary (7F 7F 7F + multibyte) and truncated channel MIDI
+    let extreme = encode_gs_dt1(0, 0x10, [0x7F, 0x7F, 0x7E], &[1, 2, 3, 4], false);
+    let _ = dev.ingest_hardware_midi(&mut state, 0, extreme.as_slice());
+    for short_midi in [
+        &[][..],
+        &[0xB0][..],
+        &[0xB0, 7][..],
+        &[0xC0][..],
+        &[0xF8][..],
+        &[0xFE][..],
+        &[0xF0, 0xF7][..],
+    ] {
+        assert_eq!(
+            dev.ingest_hardware_midi(&mut state, 0, short_midi),
+            IngestOutcome::Ignored
+        );
+    }
+
+    // Oversized packet clamps without panic, and part_to_gs_block masks cleanly
+    let oversized = encode_gs_dt1(0, 0x10, [0x40, 0x11, 0x00], &[0x20u8; 300], false);
+    assert_eq!(oversized.as_slice().len(), midi_host_core::MAX_PACKET_LEN);
+    let _ = crate::protocol::part_to_gs_block(255);
+
+    // Deterministic PRNG byte fuzzing across both ports
+    let mut rng: u64 = 0xA5A5_5A5A_1357_2468;
+    let mut buf = Vec::new();
+    for case in 0..256u32 {
+        rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let len = rng as usize % 80;
+        buf.clear();
+        for i in 0..len {
+            rng = rng
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(case as u64 + i as u64);
+            buf.push((rng >> 24) as u8);
+        }
+        let _ = crate::protocol::parse_gs_dt1(&buf);
+        let _ = dev.ingest_hardware_midi(&mut state, (case % 2) as u8, &buf);
+    }
 }

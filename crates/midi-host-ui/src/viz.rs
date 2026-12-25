@@ -195,7 +195,10 @@ pub fn draw_log_freq_db_grid(
             Stroke::new(0.7, color_with_alpha(COLOR_MUTED_SLATE, 0.16))
         };
         painter.line_segment(
-            [Pos2::new(plot_rect.left(), y), Pos2::new(plot_rect.right(), y)],
+            [
+                Pos2::new(plot_rect.left(), y),
+                Pos2::new(plot_rect.right(), y),
+            ],
             stroke,
         );
         if is_zero {
@@ -237,7 +240,10 @@ pub fn draw_log_freq_db_grid(
         let xn = freq_to_x(hz, min_hz, max_hz);
         let x = plot_rect.left() + xn * plot_rect.width();
         painter.line_segment(
-            [Pos2::new(x, plot_rect.top()), Pos2::new(x, plot_rect.bottom())],
+            [
+                Pos2::new(x, plot_rect.top()),
+                Pos2::new(x, plot_rect.bottom()),
+            ],
             Stroke::new(0.7, color_with_alpha(COLOR_MUTED_SLATE, 0.18)),
         );
         if x - last_lbl_x >= 36.0 && (x <= plot_rect.right() - 18.0 || x >= plot_rect.right() - 2.0)
@@ -307,13 +313,7 @@ pub fn draw_dashed_polyline(
 }
 
 /// Draws a filled triangular arrowhead pointing to `tip` along unit vector `dir`.
-pub fn draw_arrowhead(
-    painter: &egui::Painter,
-    tip: Pos2,
-    dir: Vec2,
-    size: f32,
-    color: Color32,
-) {
+pub fn draw_arrowhead(painter: &egui::Painter, tip: Pos2, dir: Vec2, size: f32, color: Color32) {
     let d = dir.normalized();
     let perp = Vec2::new(-d.y, d.x);
     let base = tip - d * size;
@@ -385,7 +385,10 @@ pub fn draw_harmonic_grid(
         } else {
             Stroke::new(0.6, color_with_alpha(COLOR_MUTED_SLATE, 0.13))
         };
-        painter.line_segment([Pos2::new(tx, rect.top()), Pos2::new(tx, rect.bottom())], stroke);
+        painter.line_segment(
+            [Pos2::new(tx, rect.top()), Pos2::new(tx, rect.bottom())],
+            stroke,
+        );
         if tick.is_octave && (tx - last_lbl_x >= 32.0) {
             last_lbl_x = tx;
             let lbl = if show_hz_labels {
@@ -407,12 +410,7 @@ pub fn draw_harmonic_grid(
 }
 
 /// Draws a crisp vertical time scrubber cursor line with a top triangular thumb.
-pub fn draw_scrubber_cursor(
-    painter: &egui::Painter,
-    x: f32,
-    ruler_bottom: f32,
-    plot_bottom: f32,
-) {
+pub fn draw_scrubber_cursor(painter: &egui::Painter, x: f32, ruler_bottom: f32, plot_bottom: f32) {
     painter.line_segment(
         [Pos2::new(x, ruler_bottom), Pos2::new(x, plot_bottom)],
         Stroke::new(1.5, Color32::from_rgba_unmultiplied(245, 250, 255, 210)),
@@ -604,14 +602,25 @@ mod tests {
         for &f in &[25.0f32, 110.0, 220.0, 1000.0, 4400.0, 18_000.0] {
             let x = freq_to_x(f, 25.0, 18_000.0);
             let f2 = x_to_freq(x, 25.0, 18_000.0);
-            assert!((f - f2).abs() / f < 1e-4, "freq round-trip failed: {f} -> {f2}");
+            assert!(
+                (f - f2).abs() / f < 1e-4,
+                "freq round-trip failed: {f} -> {f2}"
+            );
         }
 
         let ticks = harmonic_grid_ticks(220.0, 55.0, 7040.0);
-        assert!(ticks.iter().any(|t| (t.ratio - 0.5).abs() < 1e-4 && t.is_octave));
-        assert!(ticks.iter().any(|t| (t.ratio - 1.0).abs() < 1e-4 && t.is_octave));
-        assert!(ticks.iter().any(|t| (t.ratio - 3.0).abs() < 1e-4 && !t.is_octave));
-        assert!(ticks.iter().any(|t| (t.ratio - 16.0).abs() < 1e-4 && t.is_octave));
+        assert!(ticks
+            .iter()
+            .any(|t| (t.ratio - 0.5).abs() < 1e-4 && t.is_octave));
+        assert!(ticks
+            .iter()
+            .any(|t| (t.ratio - 1.0).abs() < 1e-4 && t.is_octave));
+        assert!(ticks
+            .iter()
+            .any(|t| (t.ratio - 3.0).abs() < 1e-4 && !t.is_octave));
+        assert!(ticks
+            .iter()
+            .any(|t| (t.ratio - 16.0).abs() < 1e-4 && t.is_octave));
 
         for log_scale in [false, true] {
             for i in 0..=10 {

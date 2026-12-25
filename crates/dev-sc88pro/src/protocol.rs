@@ -17,17 +17,14 @@ pub const DT1_COMMAND_ID: u8 = 0x12;
 /// Factory default Roland Device ID (`10H`, displayed as "17").
 pub const DEFAULT_DEVICE_ID: u8 = 0x10;
 
-/// Maps a 0-indexed part number (`0..=15` for Parts 1..=16) to its Roland GS
-/// block nibble (`0x0..=0xF`):
+/// Maps a 0-indexed part number (`0..=15` for Parts 1..=16, masked with `0x0F`) to its
+/// Roland GS block nibble (`0x0..=0xF`):
 /// - Part 10 (`part = 9`) -> `0x0`
 /// - Parts 1..=9 (`part = 0..=8`) -> `0x1..=0x9`
 /// - Parts 11..=16 (`part = 10..=15`) -> `0xA..=0xF`
-///
-/// # Panics
-/// Panics if `part >= 16`.
 #[inline]
 pub const fn part_to_gs_block(part: u8) -> u8 {
-    assert!(part < 16, "SC-88Pro part index must be in 0..16");
+    let part = part & 0x0F;
     if part == 9 {
         0x00
     } else if part < 9 {
@@ -121,15 +118,16 @@ pub struct ParsedGsDt1<'a> {
     pub data: &'a [u8],
 }
 
-/// Parses and checksum-verifies an incoming Roland GS `DT1` (`12H`) frame:
-/// `F0 41 <dev> 42 12 <aa> <bb> <cc> <data...> <checksum> F7`.
-pub fn parse_gs_dt1(raw: &[u8]) -> Option<ParsedGsDt1<'_>> {
-    // Minimum 1-byte DT1 frame: F0 41 dev 42 12 aa bb cc dd sum F7 (11 bytes)
+/// Parses and checksum-verifies an incoming Roland `DT1` (`12H`) frame for `expected_model`
+/// (e.g. `GS_MODEL_ID` `0x42` or `DISPLAY_MODEL_ID` `0x45`):
+/// `F0 41 <dev> <model> 12 <aa> <bb> <cc> <data...> <checksum> F7`.
+pub fn parse_roland_dt1(raw: &[u8], expected_model: u8) -> Option<ParsedGsDt1<'_>> {
+    // Minimum 1-byte DT1 frame: F0 41 dev model 12 aa bb cc dd sum F7 (11 bytes)
     if raw.len() < 11
         || raw[0] != 0xF0
         || *raw.last()? != 0xF7
         || raw[1] != ROLAND_MANUFACTURER_ID
-        || raw[3] != GS_MODEL_ID
+        || raw[3] != expected_model
         || raw[4] != DT1_COMMAND_ID
     {
         return None;
@@ -147,6 +145,12 @@ pub fn parse_gs_dt1(raw: &[u8]) -> Option<ParsedGsDt1<'_>> {
         addr: [body[0], body[1], body[2]],
         data: &body[3..],
     })
+}
+
+/// Parses and checksum-verifies an incoming Roland GS `DT1` (`12H`) frame:
+/// `F0 41 <dev> 42 12 <aa> <bb> <cc> <data...> <checksum> F7`.
+pub fn parse_gs_dt1(raw: &[u8]) -> Option<ParsedGsDt1<'_>> {
+    parse_roland_dt1(raw, GS_MODEL_ID)
 }
 
 /// Returns the GS Patch Part middle address byte (`40 1x xx`) for a 0-indexed
@@ -196,11 +200,10 @@ pub fn encode_roland_dt1(
     coalesce: bool,
 ) -> OutboundPacket {
     // 5 header bytes + 3 address bytes + data + 1 checksum + 1 F7
+    let data = &data[..data
+        .len()
+        .min(midi_host_core::MAX_PACKET_LEN.saturating_sub(10))];
     let total_len = 5 + 3 + data.len() + 2;
-    assert!(
-        total_len <= midi_host_core::MAX_PACKET_LEN,
-        "Roland DT1 payload too large ({total_len} bytes)"
-    );
 
     let mut buf = [0u8; midi_host_core::MAX_PACKET_LEN];
     buf[0] = 0xF0;
@@ -295,16 +298,16 @@ pub fn encode_part_group_dt1(
 
 /// Built-in 16×16 icons for the SC-88Pro LCD Frame Draw editor (row 0 = top, bit 0 = col 0).
 pub const LCD_ICON_NOTE: [u16; 16] = [
-    0x0000, 0x0380, 0x0F80, 0x3C80, 0x3080, 0x0080, 0x0080, 0x0080, 0x0080, 0x0080, 0x00F8,
-    0x00FC, 0x00FC, 0x0078, 0x0000, 0x0000,
+    0x0000, 0x0380, 0x0F80, 0x3C80, 0x3080, 0x0080, 0x0080, 0x0080, 0x0080, 0x0080, 0x00F8, 0x00FC,
+    0x00FC, 0x0078, 0x0000, 0x0000,
 ];
 pub const LCD_ICON_WAVE: [u16; 16] = [
-    0x0000, 0x0000, 0x0030, 0x0048, 0x0084, 0x0084, 0x8102, 0x4201, 0x4201, 0x2400, 0x2400,
-    0x1800, 0x0000, 0x0000, 0x0000, 0x0000,
+    0x0000, 0x0000, 0x0030, 0x0048, 0x0084, 0x0084, 0x8102, 0x4201, 0x4201, 0x2400, 0x2400, 0x1800,
+    0x0000, 0x0000, 0x0000, 0x0000,
 ];
 pub const LCD_ICON_SMILE: [u16; 16] = [
-    0x07E0, 0x1FF8, 0x3FFC, 0x6006, 0x4002, 0xC663, 0xC663, 0xC003, 0xC003, 0xC423, 0xC3C3,
-    0x6006, 0x3FFC, 0x1FF8, 0x07E0, 0x0000,
+    0x07E0, 0x1FF8, 0x3FFC, 0x6006, 0x4002, 0xC663, 0xC663, 0xC003, 0xC003, 0xC423, 0xC3C3, 0x6006,
+    0x3FFC, 0x1FF8, 0x07E0, 0x0000,
 ];
 
 /// Packs a 16×16 LCD pixel grid (`pixels[row]` bit `col` = leftmost `0` .. rightmost `15`)
@@ -618,12 +621,7 @@ pub fn encode_user_instrument(
 }
 
 /// Encodes User Drum Set Name (`21 d0 00`, 12 ASCII bytes, `d = 0` for #65 / `1` for #66).
-pub fn encode_user_drum_name(
-    port: u8,
-    device_id: u8,
-    drum_idx: u8,
-    name: &str,
-) -> OutboundPacket {
+pub fn encode_user_drum_name(port: u8, device_id: u8, drum_idx: u8, name: &str) -> OutboundPacket {
     let d = drum_idx & 0x01;
     let mut ascii = [b' '; 12];
     for (slot, ch) in ascii.iter_mut().zip(name.chars()) {

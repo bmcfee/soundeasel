@@ -737,10 +737,7 @@ mod tests {
         // Immediate lane MUST drain immediately with zero head-of-line blocking
         let mut immediate_out = Vec::new();
         q.drain_ready(|p| immediate_out.push(p.as_slice().to_vec()));
-        assert_eq!(
-            immediate_out,
-            vec![vec![0x90, 60, 100], vec![0xB0, 123, 0]]
-        );
+        assert_eq!(immediate_out, vec![vec![0x90, 60, 100], vec![0xB0, 123, 0]]);
         // Ordered CC is still queued waiting for SysEx #2
         assert_eq!(q.channel_len(), 1);
         assert_eq!(q.sysex_len(), 1);

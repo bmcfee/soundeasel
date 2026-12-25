@@ -37,10 +37,8 @@ pub(super) fn render_series_pedalboard(
         modules.pop();
     }
 
-    let chain_pills: Vec<(&'static str, BossTheme)> = modules
-        .iter()
-        .map(|(k, _)| module_boss_theme(k))
-        .collect();
+    let chain_pills: Vec<(&'static str, BossTheme)> =
+        modules.iter().map(|(k, _)| module_boss_theme(k)).collect();
 
     let mut panels: Vec<BoardPanel<'_>> = modules
         .into_iter()
