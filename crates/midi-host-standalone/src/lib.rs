@@ -36,6 +36,7 @@ struct HostEngine<D: SynthDevice> {
     learn: MidiLearnEngine<D::ParamId>,
     active_tab_id: u8,
     conn: Option<MidiOutputConnection>,
+    conn_b: Option<MidiOutputConnection>,
     queue: OutboundQueue,
     router: InputRouter,
     stem_gate: StemGate,
@@ -75,6 +76,7 @@ impl<D: SynthDevice> HostEngine<D> {
             learn,
             active_tab_id: 0,
             conn: None,
+            conn_b: None,
             queue: OutboundQueue::new(cooldown),
             router: InputRouter::new(),
             stem_gate,
@@ -156,7 +158,13 @@ impl<D: SynthDevice> HostEngine<D> {
         for pkt in ready {
             self.telemetry.record_tx(pkt.as_slice().len());
             self.voices.observe_midi(pkt.as_slice());
-            if let Some(conn) = self.conn.as_mut() {
+            let is_port_b = pkt.port == 1;
+            let target_conn = if is_port_b {
+                self.conn_b.as_mut()
+            } else {
+                self.conn.as_mut()
+            };
+            if let Some(conn) = target_conn {
                 match conn.send(pkt.as_slice()) {
                     Ok(()) => {
                         if pkt.is_sysex {
@@ -167,7 +175,11 @@ impl<D: SynthDevice> HostEngine<D> {
                     }
                     Err(err) => {
                         self.last_error = Some(format!("MIDI send error: {err}"));
-                        self.conn = None;
+                        if is_port_b {
+                            self.conn_b = None;
+                        } else {
+                            self.conn = None;
+                        }
                         break;
                     }
                 }
@@ -306,6 +318,7 @@ impl<D: SynthDevice> HostEngine<D> {
 
 struct StandaloneApp<D: SynthDevice, U: SynthUi<D>> {
     device_name: &'static str,
+    midi_output_ports: &'static [&'static str],
     supports_hardware_pull: bool,
     device_ui: U,
     toolbar: HostToolbarState,
@@ -318,6 +331,7 @@ struct StandaloneApp<D: SynthDevice, U: SynthUi<D>> {
 
     out_ports: Vec<String>,
     selected_out_port: Option<String>,
+    selected_out_port_b: Option<String>,
 
     in_ports: Vec<String>,
     selected_synth_in_port: Option<String>,
@@ -344,6 +358,7 @@ impl<D: SynthDevice, U: SynthUi<D>> Drop for StandaloneApp<D, U> {
 impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
     fn new(device: D) -> Self {
         let device_name = device.name();
+        let midi_output_ports = device.descriptor().midi_output_ports;
         let supports_hardware_pull = device.supports_hardware_pull();
         let slug = device_name
             .to_lowercase()
@@ -392,6 +407,7 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
 
         let mut app = Self {
             device_name,
+            midi_output_ports,
             supports_hardware_pull,
             device_ui: U::default(),
             toolbar: HostToolbarState::for_device_slug(&slug),
@@ -402,6 +418,7 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
             pacer_thread: Some(pacer_thread),
             out_ports: Vec::new(),
             selected_out_port: None,
+            selected_out_port_b: None,
             in_ports: Vec::new(),
             selected_synth_in_port: None,
             synth_in_conn: None,
@@ -481,6 +498,43 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
             Err(err) => {
                 self.selected_out_port = None;
                 self.status_text = format!("Failed to open MIDI Out: {err}");
+            }
+        }
+    }
+
+    fn connect_out_port_b(&mut self, target_name: Option<String>) {
+        if let Ok(mut guard) = self.engine.lock() {
+            guard.conn_b = None;
+        }
+        self.selected_out_port_b = target_name.clone();
+        let Some(name) = target_name else {
+            self.status_text = "MIDI Out B disconnected".to_string();
+            return;
+        };
+
+        let result = (|| -> Result<MidiOutputConnection, String> {
+            let midi_out = MidiOutput::new(self.device_name).map_err(|e| e.to_string())?;
+            let port = midi_out
+                .ports()
+                .into_iter()
+                .find(|p| midi_out.port_name(p).ok().as_deref() == Some(name.as_str()))
+                .ok_or_else(|| format!("Port B not found: {name}"))?;
+            midi_out
+                .connect(&port, "hw-out-b")
+                .map_err(|e| e.to_string())
+        })();
+
+        match result {
+            Ok(conn) => {
+                if let Ok(mut guard) = self.engine.lock() {
+                    guard.conn_b = Some(conn);
+                    guard.last_error = None;
+                }
+                self.status_text = format!("Connected MIDI Out B: {name}");
+            }
+            Err(err) => {
+                self.selected_out_port_b = None;
+                self.status_text = format!("Failed to open MIDI Out B: {err}");
             }
         }
     }
@@ -684,6 +738,7 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
         let mut pending_cmds = Vec::new();
         let mut pending_actions = Vec::new();
         let mut port_actions_out: Option<Option<String>> = None;
+        let mut port_actions_out_b: Option<Option<String>> = None;
         let mut port_actions_synth_in: Option<Option<String>> = None;
         let mut port_actions_in: Option<Option<String>> = None;
         #[cfg(unix)]
@@ -704,8 +759,10 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
         egui::Panel::top("host_toolbar").show(ui, |ui| {
             let out_ports = &self.out_ports;
             let in_ports = &self.in_ports;
+            let midi_output_ports = self.midi_output_ports;
             let supports_pull = self.supports_hardware_pull;
             let selected_out = self.selected_out_port.as_deref();
+            let selected_out_b = self.selected_out_port_b.as_deref();
             let selected_synth_in = self.selected_synth_in_port.as_deref();
             let selected_in = self.selected_in_port.as_deref();
             #[cfg(unix)]
@@ -715,6 +772,8 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
             let active_tab = self.device_ui.active_tab_id();
 
             if let Ok(mut guard) = self.engine.lock() {
+                let secondary_port_active =
+                    guard.device.secondary_output_port_active(&guard.persisted.device_state);
                 let HostEngine {
                     device,
                     persisted,
@@ -747,7 +806,13 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                         )
                         .on_hover_text("Manual tempo (BPM) for tempo-synced delay subdivisions");
                         ui.separator();
-                        let out_prefix = if supports_pull { "Synth Out" } else { "Out" };
+                        let out_prefix = if midi_output_ports.len() > 1 {
+                            midi_output_ports[0]
+                        } else if supports_pull {
+                            "Synth Out"
+                        } else {
+                            "Out"
+                        };
                         egui::ComboBox::from_id_salt("standalone_midi_out")
                             .selected_text(format!("{out_prefix}: {}", selected_out.unwrap_or("(None)")))
                             .width(175.0)
@@ -764,6 +829,35 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                                     }
                                 }
                             });
+
+                        if midi_output_ports.len() > 1 && secondary_port_active {
+                            let out_b_prefix = midi_output_ports[1];
+                            egui::ComboBox::from_id_salt("standalone_midi_out_b")
+                                .selected_text(format!(
+                                    "{out_b_prefix}: {}",
+                                    selected_out_b.unwrap_or("(None)")
+                                ))
+                                .width(175.0)
+                                .show_ui(ui, |ui| {
+                                    if ui
+                                        .selectable_label(selected_out_b.is_none(), "(None)")
+                                        .clicked()
+                                    {
+                                        port_actions_out_b = Some(None);
+                                    }
+                                    for name in out_ports {
+                                        if ui
+                                            .selectable_label(
+                                                selected_out_b == Some(name.as_str()),
+                                                name,
+                                            )
+                                            .clicked()
+                                        {
+                                            port_actions_out_b = Some(Some(name.clone()));
+                                        }
+                                    }
+                                });
+                        }
 
                         if supports_pull {
                             egui::ComboBox::from_id_salt("standalone_synth_hw_in")
@@ -847,6 +941,9 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
         }
         if let Some(target) = port_actions_out {
             self.connect_out_port(target);
+        }
+        if let Some(target) = port_actions_out_b {
+            self.connect_out_port_b(target);
         }
         if let Some(target) = port_actions_synth_in {
             self.connect_synth_in_port(target);

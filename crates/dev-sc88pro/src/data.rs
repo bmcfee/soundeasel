@@ -9,6 +9,7 @@ const TONES_JSON: &str = include_str!("../../../data/sc88pro/tones.json");
 const DRUMS_JSON: &str = include_str!("../../../data/sc88pro/drums.json");
 const EFX_JSON: &str = include_str!("../../../data/sc88pro/efx.json");
 const GS_PARAMS_JSON: &str = include_str!("../../../data/sc88pro/gs_params.json");
+const PRESET_PATCHES_JSON: &str = include_str!("../../../data/sc88pro/preset_patches.json");
 
 /// Roland SC-88Pro tone / drum sound map (selected via Bank Select LSB CC#32).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -263,6 +264,31 @@ pub struct GsParamCatalog {
     pub bulk_dump_requests: Vec<BulkDumpRequestEntry>,
 }
 
+/// Voice assignment inside a factory [`PresetPatchEntry`].
+#[derive(Clone, Debug, Deserialize)]
+pub struct PresetPatchLayer {
+    pub map: ToneMap,
+    pub bank_msb: u8,
+    pub program: u8,
+    pub is_rhythm: bool,
+    pub instrument: String,
+}
+
+/// One of the 128 SC-88Pro Factory Preset Patches (`docs/SC-88PRO_OM.pdf` pp. 188–189).
+#[derive(Clone, Debug, Deserialize)]
+pub struct PresetPatchEntry {
+    pub index: u8,
+    pub name: String,
+    pub map: ToneMap,
+    pub bank_msb: u8,
+    pub program: u8,
+    pub is_rhythm: bool,
+    pub instrument: String,
+    pub part2: Option<PresetPatchLayer>,
+    pub efx_index: Option<u8>,
+    pub efx_name: Option<String>,
+}
+
 /// Complete deserialized Roland SC-88Pro Appendix catalog.
 #[derive(Clone, Debug)]
 pub struct Sc88ProCatalog {
@@ -270,6 +296,7 @@ pub struct Sc88ProCatalog {
     pub drums: DrumCatalog,
     pub efx: EfxCatalog,
     pub gs_params: GsParamCatalog,
+    pub preset_patches: Vec<PresetPatchEntry>,
 }
 
 impl Sc88ProCatalog {
@@ -282,12 +309,20 @@ impl Sc88ProCatalog {
             serde_json::from_str(EFX_JSON).expect("embedded efx.json must be valid");
         let gs_params: GsParamCatalog =
             serde_json::from_str(GS_PARAMS_JSON).expect("embedded gs_params.json must be valid");
+        let preset_patches: Vec<PresetPatchEntry> = serde_json::from_str(PRESET_PATCHES_JSON)
+            .expect("embedded preset_patches.json must be valid");
         Self {
             tones,
             drums,
             efx,
             gs_params,
+            preset_patches,
         }
+    }
+
+    /// Finds a factory Preset Patch by 1-based index (`1..=128`).
+    pub fn find_preset_patch(&self, index: u8) -> Option<&PresetPatchEntry> {
+        self.preset_patches.iter().find(|p| p.index == index)
     }
 
     /// Finds a preset tone by `(map, bank_msb, program)`.
@@ -366,6 +401,9 @@ mod tests {
         assert_eq!(cat.efx.algorithms.len(), 64);
         assert_eq!(cat.gs_params.model_id, 0x42);
         assert_eq!(cat.gs_params.manufacturer_id, 0x41);
+        assert_eq!(cat.preset_patches.len(), 128);
+        assert_eq!(cat.find_preset_patch(1).unwrap().name, "RB STRAT");
+        assert_eq!(cat.find_preset_patch(128).unwrap().name, "EPILOGUE");
 
         // Spot check lookup helpers
         let euro_pf = cat.find_tone(ToneMap::Sc88Pro, 16, 0).unwrap();

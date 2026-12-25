@@ -8,8 +8,12 @@ use crate::protocol::{
     master_tune_tenths_to_nibbles, parse_gs_dt1, part_ctrl_addr_mid, part_ext_addr_mid,
     part_patch_addr_mid, pitch_offset_fine_nibbles_to_tenths,
     pitch_offset_fine_tenths_to_nibbles, sanitize_patch_name_bytes, sanitize_voice_reserves,
+    unpack_lcd_bitmap_16x16, DISPLAY_MODEL_ID, DT1_COMMAND_ID, ROLAND_MANUFACTURER_ID,
 };
-use crate::state::{ModSource, Sc88ProState};
+use crate::state::{
+    source_byte_to_tone_map, user_instrument_key, DrumNoteField, ModSource, Sc88ProState,
+    UserDrumSetSlot,
+};
 
 use midi_host_core::{is_midi_realtime, IngestOutcome, OutboundQueue, SynthDevice};
 
@@ -244,7 +248,7 @@ impl Sc88Pro {
 pub(super) fn ingest_hardware_midi_impl(
     device: &Sc88Pro,
     state: &mut Sc88ProState,
-    _port: u8,
+    port: u8,
     raw_msg: &[u8],
 ) -> IngestOutcome<Sc88ProParamId> {
     if raw_msg.is_empty() || is_midi_realtime(raw_msg) || raw_msg[0] >= 0xF8 {
@@ -252,17 +256,82 @@ pub(super) fn ingest_hardware_midi_impl(
     }
 
     if raw_msg[0] == 0xF0 {
-        return ingest_gs_sysex(device, state, raw_msg);
+        if raw_msg == [0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7] {
+            device.reset_state(state);
+            for p in state.parts.iter_mut().chain(state.parts_b.iter_mut()) {
+                p.rx_filters.bank_select = false;
+                p.rx_filters.nrpn = false;
+            }
+            return IngestOutcome::StateChanged {
+                touched_param: None,
+                request_pull: false,
+            };
+        }
+        return ingest_gs_sysex(device, state, port, raw_msg);
     }
 
-    ingest_channel_midi(state, raw_msg)
+    ingest_channel_midi(state, port, raw_msg)
 }
 
 fn ingest_gs_sysex(
     device: &Sc88Pro,
     state: &mut Sc88ProState,
+    port: u8,
     raw_msg: &[u8],
 ) -> IngestOutcome<Sc88ProParamId> {
+    // Handle Roland LCD Frame Draw / Display Model ID 0x45 (10 00 00 text, 10 0p 00/40 bitmap)
+    if raw_msg.len() >= 11
+        && raw_msg[0] == 0xF0
+        && raw_msg.last().copied() == Some(0xF7)
+        && raw_msg[1] == ROLAND_MANUFACTURER_ID
+        && raw_msg[3] == DISPLAY_MODEL_ID
+        && raw_msg[4] == DT1_COMMAND_ID
+    {
+        let dev_id = raw_msg[2] & 0x7F;
+        if !state.omni_device_rx && dev_id != state.device_id {
+            return IngestOutcome::Ignored;
+        }
+        let body = &raw_msg[5..raw_msg.len() - 2];
+        let cs = raw_msg[raw_msg.len() - 2];
+        if body.iter().any(|&b| b > 0x7F)
+            || cs > 0x7F
+            || midi_host_core::checksum::roland_7bit(body) != cs
+        {
+            return IngestOutcome::Ignored;
+        }
+        let addr = [body[0], body[1], body[2]];
+        let data = &body[3..];
+        if addr == [0x10, 0x00, 0x00] && !data.is_empty() {
+            state.lcd_text = data
+                .iter()
+                .take(32)
+                .map(|&b| {
+                    if (0x20..=0x7F).contains(&b) {
+                        b as char
+                    } else {
+                        ' '
+                    }
+                })
+                .collect();
+            return IngestOutcome::StateChanged {
+                touched_param: None,
+                request_pull: false,
+            };
+        }
+        if matches!(addr, [0x10, 0x01..=0x05, 0x00 | 0x40]) && data.len() == 64 {
+            let mut buf = [0u8; 64];
+            for (i, &b) in data.iter().enumerate() {
+                buf[i] = b & 0x1F;
+            }
+            state.lcd_bitmap = unpack_lcd_bitmap_16x16(&buf);
+            return IngestOutcome::StateChanged {
+                touched_param: None,
+                request_pull: false,
+            };
+        }
+        return IngestOutcome::Partial;
+    }
+
     let Some(dt1) = parse_gs_dt1(raw_msg) else {
         return IngestOutcome::Ignored;
     };
@@ -287,38 +356,117 @@ fn ingest_gs_sysex(
     let mut patch_touched = false;
     let mut voice_reserve_buf = state.system.voice_reserve;
     let mut voice_reserve_touched = false;
-    let mut pof_nibbles = [[0u8; 2]; 16];
-    let mut pof_touched = [false; 16];
+    let mut pof_nibbles_a = [[0u8; 2]; 16];
+    let mut pof_touched_a = [false; 16];
+    let mut pof_nibbles_b = [[0u8; 2]; 16];
+    let mut pof_touched_b = [false; 16];
 
     for (offset, &raw_val) in dt1.data.iter().take(128).enumerate() {
         let Some(addr) = advance_gs_address(dt1.addr, offset) else {
             break;
         };
         let val = raw_val & 0x7F;
-        match addr {
+        let is_group_b = (addr[0] == 0x50 && port == 0) || (addr[0] == 0x40 && port == 1);
+        let norm_addr = if is_group_b {
+            [0x40, addr[1], addr[2]]
+        } else {
+            addr
+        };
+        match norm_addr {
             [0x00, 0x00, 0x7F] => {
                 state.double_module_mode = val != 0;
                 mutated = true;
                 multi_param = true;
             }
-            [0x40, 0x00, 0x7F] if val == 0 => {
+            [0x40, 0x00, 0x7F] if val == 0 && !is_group_b => {
                 device.reset_state(state);
                 mutated = true;
                 multi_param = true;
             }
-            [0x40, 0x00, sub @ 0x00..=0x03] => {
+            [0x20, field @ 0x00..=0x1A, pp] if !is_group_b => {
+                let bank_idx = (field >> 4) & 0x01;
+                let param_nib = field & 0x0F;
+                let entry = state
+                    .user_memory
+                    .instruments
+                    .entry(user_instrument_key(bank_idx, pp))
+                    .or_default();
+                match param_nib {
+                    0 => entry.source_map = source_byte_to_tone_map(val),
+                    1 => entry.source_bank_msb = val,
+                    2 => entry.source_program = val,
+                    3 => entry.vib_rate = val,
+                    4 => entry.vib_depth = val,
+                    5 => entry.cutoff = val,
+                    6 => entry.resonance = val,
+                    7 => entry.attack = val,
+                    8 => entry.decay = val,
+                    9 => entry.release = val,
+                    10 => entry.vib_delay = val,
+                    _ => {}
+                }
+                mutated = true;
+                multi_param = true;
+            }
+            [0x21, bb @ 0x00..=0x19, rr] if !is_group_b => {
+                let d_idx = usize::from((bb >> 4) & 0x01);
+                let field_nib = bb & 0x0F;
+                let slot = state.user_memory.drum_sets[d_idx]
+                    .get_or_insert_with(UserDrumSetSlot::default);
+                if field_nib == 0 && rr < 12 {
+                    let mut chars: [u8; 12] = [b' '; 12];
+                    for (slot_b, b) in chars.iter_mut().zip(slot.name.bytes()) {
+                        *slot_b = b;
+                    }
+                    chars[usize::from(rr)] = if (0x20..=0x7F).contains(&val) { val } else { b' ' };
+                    slot.name = String::from_utf8_lossy(&chars)
+                        .trim_end_matches(' ')
+                        .to_string();
+                } else if let Some(field) = DrumNoteField::from_addr_nibble(field_nib) {
+                    let (lo, hi) = field.bounds();
+                    slot.notes.get_mut_or_default(rr).set(field, val.clamp(lo, hi));
+                }
+                mutated = true;
+                multi_param = true;
+            }
+            [0x22, field, pp] if !is_group_b && pp < 64 => {
+                let slot = state.user_memory.efx.entry(pp).or_default();
+                match field {
+                    0x00 => slot.source_type_msb = val,
+                    0x01 => slot.source_type_lsb = val,
+                    0x03..=0x16 => slot.params[usize::from(field - 0x03)] = val,
+                    _ => {}
+                }
+                mutated = true;
+                multi_param = true;
+            }
+            [0x23, pp, sub @ 0x08..=0x17] if !is_group_b && pp < 16 => {
+                let slot = state.user_memory.patches.entry(pp).or_default();
+                let mut chars = [b' '; 16];
+                for (b_slot, b) in chars.iter_mut().zip(slot.name.bytes()) {
+                    *b_slot = b;
+                }
+                chars[usize::from(sub - 0x08)] =
+                    if (0x20..=0x7F).contains(&val) { val } else { b' ' };
+                slot.name = String::from_utf8_lossy(&chars)
+                    .trim_end_matches(' ')
+                    .to_string();
+                mutated = true;
+                multi_param = true;
+            }
+            [0x40, 0x00, sub @ 0x00..=0x03] if !is_group_b => {
                 tune_nibbles[usize::from(sub)] = val & 0x0F;
                 tune_touched = true;
                 mutated = true;
             }
-            [0x40, 0x01, sub @ 0x00..=0x0F] => {
+            [0x40, 0x01, sub @ 0x00..=0x0F] if !is_group_b => {
                 patch_buf[usize::from(sub)] =
                     if (0x20..=0x7F).contains(&val) { val } else { b' ' };
                 patch_touched = true;
                 mutated = true;
                 multi_param = true;
             }
-            [0x40, 0x01, sub @ 0x10..=0x1F] => {
+            [0x40, 0x01, sub @ 0x10..=0x1F] if !is_group_b => {
                 if let Some(part_idx) = gs_block_to_part(sub - 0x10) {
                     voice_reserve_buf[usize::from(part_idx)] = val.min(64);
                     voice_reserve_touched = true;
@@ -329,23 +477,30 @@ fn ingest_gs_sysex(
             [0x40, bb @ 0x10..=0x1F, sub @ 0x17..=0x18] => {
                 if let Some(part_idx) = gs_block_to_part(bb & 0x0F) {
                     let p = usize::from(part_idx);
-                    if !pof_touched[p] {
-                        pof_nibbles[p] = pitch_offset_fine_tenths_to_nibbles(
-                            state.parts[p].pitch_offset_fine_tenths,
+                    let (parts, nibs, touched) = if is_group_b {
+                        (&state.parts_b, &mut pof_nibbles_b, &mut pof_touched_b)
+                    } else {
+                        (&state.parts, &mut pof_nibbles_a, &mut pof_touched_a)
+                    };
+                    if !touched[p] {
+                        nibs[p] = pitch_offset_fine_tenths_to_nibbles(
+                            parts[p].pitch_offset_fine_tenths,
                         );
-                        pof_touched[p] = true;
+                        touched[p] = true;
                     }
-                    pof_nibbles[p][usize::from(sub - 0x17)] = val & 0x0F;
-                    single_touched = Some(Sc88ProParamId::PartPitchOffsetFine(part_idx));
+                    nibs[p][usize::from(sub - 0x17)] = val & 0x0F;
+                    if !is_group_b {
+                        single_touched = Some(Sc88ProParamId::PartPitchOffsetFine(part_idx));
+                    }
                     mutated = true;
                 }
             }
-            [0x40, 0x03, 0x00] => {
+            [0x40, 0x03, 0x00] if !is_group_b => {
                 state.efx.type_msb = val;
                 mutated = true;
                 multi_param = true;
             }
-            [0x40, 0x03, 0x01] => {
+            [0x40, 0x03, 0x01] if !is_group_b => {
                 state.efx.type_lsb = val;
                 state.efx.params = [0u8; 20];
                 if let Some(algo) = catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)
@@ -361,14 +516,24 @@ fn ingest_gs_sysex(
             }
             [0x40, bb @ 0x10..=0x1F, 0x00] => {
                 if let Some(part_idx) = gs_block_to_part(bb & 0x0F) {
-                    state.parts[usize::from(part_idx)].bank_msb = val;
+                    let target = if is_group_b {
+                        &mut state.parts_b[usize::from(part_idx)]
+                    } else {
+                        &mut state.parts[usize::from(part_idx)]
+                    };
+                    target.bank_msb = val;
                     mutated = true;
                     multi_param = true;
                 }
             }
             [0x40, bb @ 0x10..=0x1F, 0x01] => {
                 if let Some(part_idx) = gs_block_to_part(bb & 0x0F) {
-                    state.parts[usize::from(part_idx)].program = val;
+                    let target = if is_group_b {
+                        &mut state.parts_b[usize::from(part_idx)]
+                    } else {
+                        &mut state.parts[usize::from(part_idx)]
+                    };
+                    target.program = val;
                     mutated = true;
                     multi_param = true;
                 }
@@ -377,27 +542,44 @@ fn ingest_gs_sysex(
                 if let (Some(part_idx), Some(m)) =
                     (gs_block_to_part(bb & 0x0F), ToneMap::from_bank_lsb(val))
                 {
-                    state.parts[usize::from(part_idx)].map = m;
+                    let target = if is_group_b {
+                        &mut state.parts_b[usize::from(part_idx)]
+                    } else {
+                        &mut state.parts[usize::from(part_idx)]
+                    };
+                    target.map = m;
                     mutated = true;
                     multi_param = true;
                 }
             }
-            [0x41, bb @ 0x00..=0x1F, _] if (bb & 0x0F) == 0 => {
+            [0x41, bb @ 0x00..=0x1F, _] if !is_group_b && (bb & 0x0F) == 0 => {
                 mutated = true;
                 multi_param = true;
             }
             _ => {
-                if let Some(param_id) = Sc88Pro::param_from_gs_address(addr, val) {
+                if let Some(param_id) = Sc88Pro::param_from_gs_address(norm_addr, val) {
                     let store_val = if matches!(param_id, Sc88ProParamId::PartRandomPan(_)) {
-                        // On GS 40 1x 1C, wire 0x00 means random_pan = true (1).
                         1
                     } else {
                         Sc88Pro::param_bounds(state, &param_id)
                             .map_or(val, |(min_v, max_v)| val.clamp(min_v, max_v))
                     };
-                    Sc88Pro::write_param_state(state, param_id, store_val);
-                    single_touched = Some(param_id);
-                    mutated = true;
+                    if is_group_b {
+                        if let Some(part_idx) = gs_block_to_part(norm_addr[1] & 0x0F) {
+                            Sc88Pro::write_part_param_on_slice(
+                                &mut state.parts_b,
+                                part_idx,
+                                param_id,
+                                store_val,
+                            );
+                            multi_param = true;
+                            mutated = true;
+                        }
+                    } else {
+                        Sc88Pro::write_param_state(state, param_id, store_val);
+                        single_touched = Some(param_id);
+                        mutated = true;
+                    }
                 }
             }
         }
@@ -415,10 +597,16 @@ fn ingest_gs_sysex(
         sanitize_voice_reserves(&mut voice_reserve_buf);
         state.system.voice_reserve = voice_reserve_buf;
     }
-    for (p, &touched) in pof_touched.iter().enumerate() {
+    for (p, &touched) in pof_touched_a.iter().enumerate() {
         if touched {
             state.parts[p].pitch_offset_fine_tenths =
-                pitch_offset_fine_nibbles_to_tenths(pof_nibbles[p]);
+                pitch_offset_fine_nibbles_to_tenths(pof_nibbles_a[p]);
+        }
+    }
+    for (p, &touched) in pof_touched_b.iter().enumerate() {
+        if touched {
+            state.parts_b[p].pitch_offset_fine_tenths =
+                pitch_offset_fine_nibbles_to_tenths(pof_nibbles_b[p]);
         }
     }
 
@@ -432,17 +620,27 @@ fn ingest_gs_sysex(
     IngestOutcome::Ignored
 }
 
-fn ingest_channel_midi(state: &mut Sc88ProState, raw_msg: &[u8]) -> IngestOutcome<Sc88ProParamId> {
+fn ingest_channel_midi(
+    state: &mut Sc88ProState,
+    port: u8,
+    raw_msg: &[u8],
+) -> IngestOutcome<Sc88ProParamId> {
     let status = raw_msg[0] & 0xF0;
     let ch = raw_msg[0] & 0x0F;
+    let use_group_b = port == 1 && state.double_module_mode;
+    let parts_slice = if use_group_b {
+        &mut state.parts_b
+    } else {
+        &mut state.parts
+    };
     match status {
         0xB0 if raw_msg.len() >= 3 => {
             let cc = raw_msg[1] & 0x7F;
             let val = raw_msg[2] & 0x7F;
             let mut mutated = false;
             let mut touched = None;
-            for part_idx in 0u8..16u8 {
-                let p = &mut state.parts[usize::from(part_idx)];
+            for (part_idx_usize, p) in parts_slice.iter_mut().enumerate() {
+                let part_idx = part_idx_usize as u8;
                 if p.midi_channel != ch {
                     continue;
                 }
@@ -459,48 +657,66 @@ fn ingest_channel_midi(state: &mut Sc88ProState, raw_msg: &[u8]) -> IngestOutcom
                     }
                     5 => {
                         p.portamento_time = val;
-                        touched = Some(Sc88ProParamId::PartPortamentoTime(part_idx));
+                        if !use_group_b {
+                            touched = Some(Sc88ProParamId::PartPortamentoTime(part_idx));
+                        }
                         mutated = true;
                     }
                     7 => {
                         p.level = val;
-                        touched = Some(Sc88ProParamId::PartLevel(part_idx));
+                        if !use_group_b {
+                            touched = Some(Sc88ProParamId::PartLevel(part_idx));
+                        }
                         mutated = true;
                     }
                     10 => {
                         p.random_pan = false;
                         p.pan = val.clamp(1, 127);
-                        touched = Some(Sc88ProParamId::PartPan(part_idx));
+                        if !use_group_b {
+                            touched = Some(Sc88ProParamId::PartPan(part_idx));
+                        }
                         mutated = true;
                     }
                     65 => {
                         p.portamento_on = val >= 64;
-                        touched = Some(Sc88ProParamId::PartPortamentoOn(part_idx));
+                        if !use_group_b {
+                            touched = Some(Sc88ProParamId::PartPortamentoOn(part_idx));
+                        }
                         mutated = true;
                     }
                     91 => {
                         p.reverb_send = val;
-                        touched = Some(Sc88ProParamId::PartReverbSend(part_idx));
+                        if !use_group_b {
+                            touched = Some(Sc88ProParamId::PartReverbSend(part_idx));
+                        }
                         mutated = true;
                     }
                     93 => {
                         p.chorus_send = val;
-                        touched = Some(Sc88ProParamId::PartChorusSend(part_idx));
+                        if !use_group_b {
+                            touched = Some(Sc88ProParamId::PartChorusSend(part_idx));
+                        }
                         mutated = true;
                     }
                     94 => {
                         p.delay_send = val;
-                        touched = Some(Sc88ProParamId::PartDelaySend(part_idx));
+                        if !use_group_b {
+                            touched = Some(Sc88ProParamId::PartDelaySend(part_idx));
+                        }
                         mutated = true;
                     }
                     126 => {
                         p.poly_mode = false;
-                        touched = Some(Sc88ProParamId::PartMonoPoly(part_idx));
+                        if !use_group_b {
+                            touched = Some(Sc88ProParamId::PartMonoPoly(part_idx));
+                        }
                         mutated = true;
                     }
                     127 => {
                         p.poly_mode = true;
-                        touched = Some(Sc88ProParamId::PartMonoPoly(part_idx));
+                        if !use_group_b {
+                            touched = Some(Sc88ProParamId::PartMonoPoly(part_idx));
+                        }
                         mutated = true;
                     }
                     _ => {}
@@ -516,7 +732,7 @@ fn ingest_channel_midi(state: &mut Sc88ProState, raw_msg: &[u8]) -> IngestOutcom
         0xC0 if raw_msg.len() >= 2 => {
             let prog = raw_msg[1] & 0x7F;
             let mut mutated = false;
-            for p in &mut state.parts {
+            for p in parts_slice.iter_mut() {
                 if p.midi_channel == ch {
                     p.program = prog;
                     mutated = true;

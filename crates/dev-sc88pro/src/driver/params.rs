@@ -14,7 +14,7 @@ use crate::protocol::{
 };
 use crate::scale_tuning::{scale_cent_to_wire, wire_to_scale_cent, NOTE_NAMES};
 use crate::state::{
-    DrumNoteField, ModDest, ModSource, PartModMatrix, RhythmMode, RxSwitch, Sc88ProState,
+    DrumNoteField, ModDest, ModSource, PartModMatrix, PartState, RhythmMode, RxSwitch, Sc88ProState,
 };
 
 use super::{Sc88Pro, Sc88ProParamId};
@@ -556,78 +556,13 @@ impl Sc88Pro {
 
     /// Mutates `state` for `id` with `clamped` raw value (no outbound MIDI emitted).
     pub(super) fn write_param_state(state: &mut Sc88ProState, id: Sc88ProParamId, clamped: u8) {
+        if let Some(p) = id_part_index(&id) {
+            if Self::write_part_param_on_slice(&mut state.parts, p, id, clamped) {
+                return;
+            }
+        }
         use Sc88ProParamId::*;
         match id {
-            PartRxChannel(p) => state.parts[usize::from(p)].midi_channel = clamped,
-            PartLevel(p) => state.parts[usize::from(p)].level = clamped,
-            PartPan(p) => {
-                let part = &mut state.parts[usize::from(p)];
-                part.pan = clamped;
-                part.random_pan = false;
-            }
-            PartRandomPan(p) => {
-                let part = &mut state.parts[usize::from(p)];
-                part.random_pan = clamped != 0;
-                part.pan = part.pan.clamp(1, 127);
-            }
-            PartReverbSend(p) => state.parts[usize::from(p)].reverb_send = clamped,
-            PartChorusSend(p) => state.parts[usize::from(p)].chorus_send = clamped,
-            PartDelaySend(p) => state.parts[usize::from(p)].delay_send = clamped,
-            PartKeyShift(p) => state.parts[usize::from(p)].key_shift = clamped,
-            PartPitchBendRange(p) => {
-                let part = &mut state.parts[usize::from(p)];
-                part.pitch_bend_range = clamped;
-                part.mod_matrix.set(ModSource::Bend, ModDest::Pitch, clamped);
-            }
-            PartCc1Controller(p) => state.parts[usize::from(p)].mod_matrix.cc1_num = clamped,
-            PartCc2Controller(p) => state.parts[usize::from(p)].mod_matrix.cc2_num = clamped,
-            PartModDepth { part, source, dest } => {
-                let p_state = &mut state.parts[usize::from(part)];
-                p_state.mod_matrix.set(source, dest, clamped);
-                if source == ModSource::Bend && dest == ModDest::Pitch {
-                    p_state.pitch_bend_range = clamped;
-                }
-            }
-            PartScaleTuning { part, note } => {
-                state.parts[usize::from(part)].scale_tuning[usize::from(note)] =
-                    wire_to_scale_cent(clamped);
-            }
-            PartFineTune(p) => state.parts[usize::from(p)].fine_tune = clamped,
-            PartMonoPoly(p) => state.parts[usize::from(p)].poly_mode = clamped != 0,
-            PartPitchOffsetFine(p) => {
-                let norm = f32::from(clamped) / 127.0;
-                state.parts[usize::from(p)].pitch_offset_fine_tenths =
-                    ((norm * 240.0).round() as i16 - 120).clamp(-120, 120);
-            }
-            PartVelSenseDepth(p) => state.parts[usize::from(p)].vel_sense_depth = clamped,
-            PartVelSenseOffset(p) => state.parts[usize::from(p)].vel_sense_offset = clamped,
-            PartKeyRangeLow(p) => state.parts[usize::from(p)].key_range_low = clamped,
-            PartKeyRangeHigh(p) => state.parts[usize::from(p)].key_range_high = clamped,
-            PartToneMap0Number(p) => state.parts[usize::from(p)].tone_map0_number = clamped,
-            PartRxSwitch { part, switch } => {
-                state.parts[usize::from(part)]
-                    .rx_filters
-                    .set(switch, clamped != 0);
-            }
-            VoiceReserve(p) => {
-                set_voice_reserve_clamped(&mut state.system.voice_reserve, p, clamped);
-            }
-            PartPortamentoOn(p) => state.parts[usize::from(p)].portamento_on = clamped != 0,
-            PartPortamentoTime(p) => state.parts[usize::from(p)].portamento_time = clamped,
-            PartVibratoRate(p) => state.parts[usize::from(p)].vibrato_rate = clamped,
-            PartVibratoDepth(p) => state.parts[usize::from(p)].vibrato_depth = clamped,
-            PartCutoff(p) => state.parts[usize::from(p)].cutoff = clamped,
-            PartResonance(p) => state.parts[usize::from(p)].resonance = clamped,
-            PartAttack(p) => state.parts[usize::from(p)].attack = clamped,
-            PartDecay(p) => state.parts[usize::from(p)].decay = clamped,
-            PartRelease(p) => state.parts[usize::from(p)].release = clamped,
-            PartVibratoDelay(p) => state.parts[usize::from(p)].vibrato_delay = clamped,
-            PartRhythmMap(p) => {
-                state.parts[usize::from(p)].set_rhythm_mode(RhythmMode::from_u8(clamped));
-            }
-            PartEqEnabled(p) => state.parts[usize::from(p)].eq_enabled = clamped != 0,
-            PartOutputAssign(p) => state.parts[usize::from(p)].output_assign = clamped,
-            PartEfxEnabled(p) => state.parts[usize::from(p)].efx_enabled = clamped != 0,
             DrumNote { map, note, field } => {
                 state.drum_maps[usize::from(map)]
                     .get_mut_or_default(note)
@@ -687,7 +622,85 @@ impl Sc88Pro {
             EfxControlSource2 => state.efx.control_source_2 = clamped,
             EfxControlDepth2 => state.efx.control_depth_2 = clamped,
             EfxSendEqSwitch => state.efx.send_eq_switch = clamped != 0,
+            VoiceReserve(p) => {
+                set_voice_reserve_clamped(&mut state.system.voice_reserve, p, clamped);
+            }
+            _ => {}
         }
+    }
+
+    /// Writes a per-part [`Sc88ProParamId`] value onto either Group A or Group B part slice.
+    pub(super) fn write_part_param_on_slice(
+        parts: &mut [PartState; 16],
+        part_idx: u8,
+        id: Sc88ProParamId,
+        clamped: u8,
+    ) -> bool {
+        if part_idx >= 16 {
+            return false;
+        }
+        let idx = usize::from(part_idx);
+        use Sc88ProParamId::*;
+        match id {
+            PartRxChannel(_) => parts[idx].midi_channel = clamped,
+            PartLevel(_) => parts[idx].level = clamped,
+            PartPan(_) => {
+                parts[idx].pan = clamped;
+                parts[idx].random_pan = false;
+            }
+            PartRandomPan(_) => {
+                parts[idx].random_pan = clamped != 0;
+                parts[idx].pan = parts[idx].pan.clamp(1, 127);
+            }
+            PartReverbSend(_) => parts[idx].reverb_send = clamped,
+            PartChorusSend(_) => parts[idx].chorus_send = clamped,
+            PartDelaySend(_) => parts[idx].delay_send = clamped,
+            PartKeyShift(_) => parts[idx].key_shift = clamped,
+            PartPitchBendRange(_) => {
+                parts[idx].pitch_bend_range = clamped;
+                parts[idx].mod_matrix.set(ModSource::Bend, ModDest::Pitch, clamped);
+            }
+            PartCc1Controller(_) => parts[idx].mod_matrix.cc1_num = clamped,
+            PartCc2Controller(_) => parts[idx].mod_matrix.cc2_num = clamped,
+            PartModDepth { source, dest, .. } => {
+                parts[idx].mod_matrix.set(source, dest, clamped);
+                if source == ModSource::Bend && dest == ModDest::Pitch {
+                    parts[idx].pitch_bend_range = clamped;
+                }
+            }
+            PartScaleTuning { note, .. } => {
+                parts[idx].scale_tuning[usize::from(note)] = wire_to_scale_cent(clamped);
+            }
+            PartFineTune(_) => parts[idx].fine_tune = clamped,
+            PartMonoPoly(_) => parts[idx].poly_mode = clamped != 0,
+            PartPitchOffsetFine(_) => {
+                let norm = f32::from(clamped) / 127.0;
+                parts[idx].pitch_offset_fine_tenths =
+                    ((norm * 240.0).round() as i16 - 120).clamp(-120, 120);
+            }
+            PartVelSenseDepth(_) => parts[idx].vel_sense_depth = clamped,
+            PartVelSenseOffset(_) => parts[idx].vel_sense_offset = clamped,
+            PartKeyRangeLow(_) => parts[idx].key_range_low = clamped,
+            PartKeyRangeHigh(_) => parts[idx].key_range_high = clamped,
+            PartToneMap0Number(_) => parts[idx].tone_map0_number = clamped,
+            PartRxSwitch { switch, .. } => parts[idx].rx_filters.set(switch, clamped != 0),
+            PartPortamentoOn(_) => parts[idx].portamento_on = clamped != 0,
+            PartPortamentoTime(_) => parts[idx].portamento_time = clamped,
+            PartVibratoRate(_) => parts[idx].vibrato_rate = clamped,
+            PartVibratoDepth(_) => parts[idx].vibrato_depth = clamped,
+            PartCutoff(_) => parts[idx].cutoff = clamped,
+            PartResonance(_) => parts[idx].resonance = clamped,
+            PartAttack(_) => parts[idx].attack = clamped,
+            PartDecay(_) => parts[idx].decay = clamped,
+            PartRelease(_) => parts[idx].release = clamped,
+            PartVibratoDelay(_) => parts[idx].vibrato_delay = clamped,
+            PartRhythmMap(_) => parts[idx].set_rhythm_mode(RhythmMode::from_u8(clamped)),
+            PartEqEnabled(_) => parts[idx].eq_enabled = clamped != 0,
+            PartOutputAssign(_) => parts[idx].output_assign = clamped,
+            PartEfxEnabled(_) => parts[idx].efx_enabled = clamped != 0,
+            _ => return false,
+        }
+        true
     }
 
     pub(super) fn set_param_raw_internal(
@@ -736,7 +749,22 @@ impl Sc88Pro {
                 Self::write_param_state(state, id, clamped);
                 let eff = Self::effective_part_level(state, p);
                 if eff != prev_eff {
-                    if let Some(addr) = Self::param_gs_address(&id) {
+                    if state.double_module_mode
+            && matches!(
+                id,
+                EqLowFreq
+                    | EqLowGain
+                    | EqHighFreq
+                    | EqHighGain
+                    | PartEqEnabled(_)
+                    | PartOutputAssign(_)
+            )
+        {
+            Self::write_param_state(state, id, clamped);
+            return;
+        }
+
+        if let Some(addr) = Self::param_gs_address(&id) {
                         out.push(encode_gs_dt1(state.port, state.device_id, addr, &[eff], true));
                     }
                 }
@@ -745,14 +773,44 @@ impl Sc88Pro {
             PartRandomPan(p) => {
                 Self::write_param_state(state, id, clamped);
                 let eff = state.parts[usize::from(p)].effective_pan_byte();
-                if let Some(addr) = Self::param_gs_address(&id) {
+                if state.double_module_mode
+            && matches!(
+                id,
+                EqLowFreq
+                    | EqLowGain
+                    | EqHighFreq
+                    | EqHighGain
+                    | PartEqEnabled(_)
+                    | PartOutputAssign(_)
+            )
+        {
+            Self::write_param_state(state, id, clamped);
+            return;
+        }
+
+        if let Some(addr) = Self::param_gs_address(&id) {
                     out.push(encode_gs_dt1(state.port, state.device_id, addr, &[eff], true));
                 }
                 return;
             }
             PartFineTune(_) => {
                 Self::write_param_state(state, id, clamped);
-                if let Some(addr) = Self::param_gs_address(&id) {
+                if state.double_module_mode
+            && matches!(
+                id,
+                EqLowFreq
+                    | EqLowGain
+                    | EqHighFreq
+                    | EqHighGain
+                    | PartEqEnabled(_)
+                    | PartOutputAssign(_)
+            )
+        {
+            Self::write_param_state(state, id, clamped);
+            return;
+        }
+
+        if let Some(addr) = Self::param_gs_address(&id) {
                     out.push(encode_gs_dt1(
                         state.port,
                         state.device_id,
@@ -785,6 +843,21 @@ impl Sc88Pro {
                 return;
             }
             _ => Self::write_param_state(state, id, clamped),
+        }
+
+        if state.double_module_mode
+            && matches!(
+                id,
+                EqLowFreq
+                    | EqLowGain
+                    | EqHighFreq
+                    | EqHighGain
+                    | PartEqEnabled(_)
+                    | PartOutputAssign(_)
+            )
+        {
+            Self::write_param_state(state, id, clamped);
+            return;
         }
 
         if let Some(addr) = Self::param_gs_address(&id) {

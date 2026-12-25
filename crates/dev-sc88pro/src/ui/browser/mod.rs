@@ -344,6 +344,36 @@ impl Sc88ProUi {
                 }
             });
         }
+
+        if rhythm_map == 0 {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("User Inst:").strong().size(10.5));
+                if ui
+                    .add(egui::Button::new("Bk 64").small().selected(!self.ui_bank_65))
+                    .clicked()
+                {
+                    self.ui_bank_65 = false;
+                }
+                if ui
+                    .add(egui::Button::new("Bk 65").small().selected(self.ui_bank_65))
+                    .clicked()
+                {
+                    self.ui_bank_65 = true;
+                }
+                ui.add(
+                    egui::DragValue::new(&mut self.ui_program)
+                        .range(0..=127)
+                        .prefix("PC "),
+                );
+                if ui.small_button("Recall").clicked() {
+                    ctx.push_cmd(Sc88ProCmd::RecallUserInstrument {
+                        part: part_idx,
+                        bank_65: self.ui_bank_65,
+                        program: self.ui_program,
+                    });
+                }
+            });
+        }
     }
 
     fn render_tone_browser_stacked(

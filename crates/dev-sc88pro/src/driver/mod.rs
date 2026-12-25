@@ -10,20 +10,30 @@ mod tests;
 pub use ingest::Sc88ProPullScope;
 
 use midi_host_core::{
-    export_device_sync_syx, IngestOutcome, ModQuickBind, OutboundQueue, SyncScope, SynthDevice,
+    export_device_sync_syx, DeviceDescriptor, IngestOutcome, ModQuickBind, OutboundQueue,
+    SyncScope, SynthDevice,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::data::{catalog, ToneMap};
 use crate::protocol::{
-    encode_bank_and_program, encode_gs_dt1, encode_gs_reset, encode_master_tune,
-    encode_patch_name, encode_pitch_offset_fine, encode_voice_reserve, part_ext_addr_mid,
-    part_patch_addr_mid, sanitize_patch_name, set_voice_reserve_clamped,
+    encode_bank_and_program, encode_gm_system_on, encode_gs_dt1, encode_gs_reset,
+    encode_lcd_bitmap_page, encode_lcd_display_page, encode_lcd_text, encode_master_tune,
+    encode_patch_name, encode_pitch_offset_fine, encode_system_mode_set,
+    encode_user_drum_name, encode_user_drum_param, encode_user_efx, encode_user_instrument,
+    encode_user_patch_name, encode_voice_reserve, part_ext_addr_mid, part_patch_addr_mid,
+    sanitize_patch_name, set_voice_reserve_clamped, SystemMode,
 };
 use crate::scale_tuning::encode_part_scale_tuning;
+use crate::section_ops::{
+    copy_mod_matrix, copy_part, copy_scale_tuning, init_part, randomize_section, swap_parts,
+    RandomizeOptions,
+};
+use crate::state::user_memory::sanitize_ascii_len;
 use crate::state::{
-    DrumNoteField, ModDest, ModSource, PartModMatrix, PartRxFilters, RhythmMode, RxSwitch,
-    Sc88ProState,
+    tone_map_to_source_byte, user_instrument_key, DrumNoteField, ModDest, ModSource,
+    PartModMatrix, PartRxFilters, PartState, RhythmMode, RxSwitch, Sc88ProState, UserDrumSetSlot,
+    UserEfxSlot, UserInstrumentSlot, UserPatchSlot,
 };
 use crate::super_part::{
     super_part_fine_tune, super_part_hz_tenths, super_part_levels, super_part_pans,
@@ -317,6 +327,97 @@ pub enum Sc88ProCmd {
         part: u8,
         soloed: bool,
     },
+    /// Switch between Single Module Mode (`Mode1Single`) and Double Module Mode (`Mode2Double`) via `00 00 7F`.
+    SetSystemMode(SystemMode),
+    /// Switch active UI editing view between Part Group A (1–16) and Group B (17–32).
+    SetEditingGroupB(bool),
+    /// Replace and diff a single part in Group B (`parts_b[part]`) emitting `[0x50, ...]` DT1 messages.
+    UpdatePartB {
+        part: u8,
+        updated: Box<PartState>,
+    },
+    /// Send Universal General MIDI System On (`F0 7E 7F 09 01 F7`) and initialize GM defaults.
+    GmSystemOn,
+    /// GS Reset + map all 16 parts to `SC-55`, `SC-88`, or `SC-88Pro` compatibility mode.
+    SetMapModeReset(ToneMap),
+    /// Initialize parts to the SC-88Pro's built-in CM-64 Sound Map (`docs/SC-88PRO_OM.pdf` p. 117).
+    InitCm64Map,
+    /// Load one of the 128 built-in Preset Patches (`index: 1..=128`).
+    LoadPresetPatch {
+        index: u8,
+    },
+    /// Copy a part's sound/modulation/performance settings to another part (preserving Rx channel).
+    CopyPart {
+        src: u8,
+        dst: u8,
+    },
+    /// Swap two parts' sound/modulation/performance settings (preserving Rx channels).
+    SwapParts {
+        a: u8,
+        b: u8,
+    },
+    /// Copy a part's 6×11 Modulation Matrix & CC1/CC2 numbers to another part.
+    CopyModMatrix {
+        src: u8,
+        dst: u8,
+    },
+    /// Copy a part's 12-note Scale Tuning table to another part.
+    CopyScaleTuning {
+        src: u8,
+        dst: u8,
+    },
+    /// Initialize `part` back to factory GS defaults (preserving its Rx channel).
+    InitPart {
+        part: u8,
+    },
+    /// Apply bounded musical randomization to `part` / EFX sections cleanly.
+    RandomizeSection {
+        part: u8,
+        seed: u64,
+        opts: RandomizeOptions,
+    },
+    /// Capture Active Part's voice + vibrato/filter/envelope offsets into User Instrument (`20 bX pp`).
+    WriteUserInstrument {
+        bank_65: bool,
+        program: u8,
+        from_part: u8,
+    },
+    /// Recall a User Instrument slot (`CC 0 = 64|65`, `PC = program`) onto `part`.
+    RecallUserInstrument {
+        part: u8,
+        bank_65: bool,
+        program: u8,
+    },
+    /// Store Drum Map 1 or 2 into User Drum Set `#65` (`slot_66 = false`) or `#66` (`slot_66 = true`).
+    WriteUserDrumSet {
+        slot_66: bool,
+        name: String,
+        from_map: u8,
+    },
+    /// Write the current EFX type & parameters into User EFX slot (`0..=63`, type `40 00..3F`).
+    WriteUserEfx {
+        slot: u8,
+    },
+    /// Recall User Effect slot (`0..=63`) as active EFX (`40 03 00 [0x40, slot]`).
+    RecallUserEfx {
+        slot: u8,
+    },
+    /// Save current global/FX/EFX state as User Patch `slot` (`0..=15` for `U01..=U16`).
+    WriteUserPatch {
+        slot: u8,
+        name: String,
+    },
+    /// Send 1..=32 sanitized ASCII characters to SC-88Pro LCD via Model ID `45h` (`10 00 00`).
+    SendLcdText(String),
+    /// Send a 16×16 dot-matrix bitmap frame to LCD page `1..=10` via Model ID `45h` (`10 0p 00/40`).
+    SendLcdBitmap {
+        page: u8,
+        pixels: [u16; 16],
+    },
+    /// Switch LCD Frame Draw display page (`0` = Bar Display, `1..=10` = Page 1..10) at `10 20 00`.
+    SetLcdDisplayPage(u8),
+    /// Toggle automatic Model ID `45h` LCD text display on Scene recall / EFX change.
+    SetLcdSyncSceneEfx(bool),
 }
 
 /// Roland SC-88Pro [`SynthDevice`] driver.
@@ -356,6 +457,16 @@ impl SynthDevice for Sc88Pro {
 
     fn vendor(&self) -> &'static str {
         "SoundEasel"
+    }
+
+    fn descriptor(&self) -> DeviceDescriptor {
+        DeviceDescriptor {
+            midi_output_ports: &["Port A (Parts 1-16)", "Port B (Parts 17-32)"],
+        }
+    }
+
+    fn secondary_output_port_active(&self, state: &Self::State) -> bool {
+        state.double_module_mode
     }
 
     fn default_sysex_cooldown_ms(&self) -> u32 {
@@ -702,6 +813,13 @@ impl SynthDevice for Sc88Pro {
                             state.efx.params[usize::from(param.param_index - 1)] = param.default;
                         }
                     }
+                    if state.lcd_sync_scene_efx {
+                        out.push(encode_lcd_text(
+                            state.port,
+                            state.device_id,
+                            &format!("EFX: {}", algo.name),
+                        ));
+                    }
                 }
                 // Non-coalescing barrier so stale parameter writes from a previous algorithm
                 // never execute after the new EFX type initializes hardware defaults.
@@ -776,6 +894,287 @@ impl SynthDevice for Sc88Pro {
                         ));
                     }
                 }
+            }
+            Sc88ProCmd::SetSystemMode(mode) => {
+                state.set_system_mode(mode);
+                out.push_sysex_with_min_cooldown(
+                    encode_system_mode_set(state.port, state.device_id, mode),
+                    50,
+                );
+            }
+            Sc88ProCmd::SetEditingGroupB(group_b) => {
+                state.editing_group_b = group_b;
+            }
+            Sc88ProCmd::UpdatePartB { part, updated } => {
+                if part >= 16 {
+                    return;
+                }
+                let mut prev_slice = state.parts_b.clone();
+                state.parts_b[usize::from(part)] = *updated;
+                sync::sanitize_state_impl(state);
+                sync::emit_part_diff_for_slice(
+                    &prev_slice,
+                    state,
+                    part,
+                    true,
+                    false,
+                    false,
+                    out,
+                );
+                let _ = &mut prev_slice;
+            }
+            Sc88ProCmd::GmSystemOn => {
+                self.reset_state(state);
+                for p in state.parts.iter_mut().chain(state.parts_b.iter_mut()) {
+                    p.rx_filters.bank_select = false;
+                    p.rx_filters.nrpn = false;
+                }
+                out.push_sysex_with_min_cooldown(encode_gm_system_on(state.port), 50);
+            }
+            Sc88ProCmd::SetMapModeReset(map) => {
+                let prev = state.clone();
+                self.reset_state(state);
+                let map0 = map.bank_lsb();
+                for p in state.parts.iter_mut().chain(state.parts_b.iter_mut()) {
+                    p.map = map;
+                    p.tone_map0_number = map0;
+                }
+                self.reset_messages(state, out);
+                let baseline = Sc88ProState::default();
+                sync::diff_states_impl(&baseline, state, out);
+                let _ = prev;
+            }
+            Sc88ProCmd::InitCm64Map => {
+                self.reset_state(state);
+                apply_cm64_map(state);
+                self.reset_messages(state, out);
+                sync::diff_states_impl(&Sc88ProState::default(), state, out);
+            }
+            Sc88ProCmd::LoadPresetPatch { index } => {
+                if let Some(patch) = catalog().find_preset_patch(index).cloned() {
+                    let prev = state.clone();
+                    state.system.patch_name = sanitize_patch_name(&patch.name);
+                    apply_preset_layer(&mut state.parts[0], &patch.map, patch.bank_msb, patch.program, patch.is_rhythm);
+                    if let Some(ref p2) = patch.part2 {
+                        apply_preset_layer(&mut state.parts[1], &p2.map, p2.bank_msb, p2.program, p2.is_rhythm);
+                    }
+                    if let Some(efx_idx) = patch.efx_index {
+                        if let Some(algo) = catalog().find_efx_by_index(efx_idx) {
+                            state.efx.type_msb = algo.type_msb;
+                            state.efx.type_lsb = algo.type_lsb;
+                            state.efx.params = [0u8; 20];
+                            for param in &algo.parameters {
+                                if (1..=20).contains(&param.param_index) {
+                                    state.efx.params[usize::from(param.param_index - 1)] = param.default;
+                                }
+                            }
+                            state.parts[0].efx_enabled = true;
+                        }
+                    } else {
+                        state.efx.type_msb = 0;
+                        state.efx.type_lsb = 0;
+                        state.parts[0].efx_enabled = false;
+                    }
+                    sync::diff_states_impl(&prev, state, out);
+                }
+            }
+            Sc88ProCmd::CopyPart { src, dst } => {
+                let prev = state.clone();
+                copy_part(state, src, dst);
+                sync::diff_states_impl(&prev, state, out);
+            }
+            Sc88ProCmd::SwapParts { a, b } => {
+                let prev = state.clone();
+                swap_parts(state, a, b);
+                sync::diff_states_impl(&prev, state, out);
+            }
+            Sc88ProCmd::CopyModMatrix { src, dst } => {
+                let prev = state.clone();
+                copy_mod_matrix(state, src, dst);
+                sync::diff_states_impl(&prev, state, out);
+            }
+            Sc88ProCmd::CopyScaleTuning { src, dst } => {
+                let prev = state.clone();
+                copy_scale_tuning(state, src, dst);
+                sync::diff_states_impl(&prev, state, out);
+            }
+            Sc88ProCmd::InitPart { part } => {
+                let prev = state.clone();
+                init_part(state, part);
+                sync::diff_states_impl(&prev, state, out);
+            }
+            Sc88ProCmd::RandomizeSection { part, seed, opts } => {
+                let prev = state.clone();
+                randomize_section(state, part, seed, opts);
+                sync::diff_states_impl(&prev, state, out);
+            }
+            Sc88ProCmd::WriteUserInstrument {
+                bank_65,
+                program,
+                from_part,
+            } => {
+                if from_part >= 16 {
+                    return;
+                }
+                let bank_idx = u8::from(bank_65);
+                let pp = program & 0x7F;
+                let src = &state.parts[usize::from(from_part)];
+                let slot = UserInstrumentSlot {
+                    source_map: src.map,
+                    source_bank_msb: src.bank_msb,
+                    source_program: src.program,
+                    vib_rate: src.vibrato_rate,
+                    vib_depth: src.vibrato_depth,
+                    cutoff: src.cutoff,
+                    resonance: src.resonance,
+                    attack: src.attack,
+                    decay: src.decay,
+                    release: src.release,
+                    vib_delay: src.vibrato_delay,
+                };
+                let wire: [u8; 11] = [
+                    tone_map_to_source_byte(slot.source_map),
+                    slot.source_bank_msb,
+                    slot.source_program,
+                    slot.vib_rate,
+                    slot.vib_depth,
+                    slot.cutoff,
+                    slot.resonance,
+                    slot.attack,
+                    slot.decay,
+                    slot.release,
+                    slot.vib_delay,
+                ];
+                state
+                    .user_memory
+                    .instruments
+                    .insert(user_instrument_key(bank_idx, pp), slot);
+                for pkt in encode_user_instrument(state.port, state.device_id, bank_idx, pp, wire) {
+                    out.push(pkt);
+                }
+            }
+            Sc88ProCmd::RecallUserInstrument {
+                part,
+                bank_65,
+                program,
+            } => {
+                let msb = if bank_65 { 65 } else { 64 };
+                select_voice_on_part(state, part, ToneMap::Sc88Pro, msb, program & 0x7F, out);
+            }
+            Sc88ProCmd::WriteUserDrumSet {
+                slot_66,
+                name,
+                from_map,
+            } => {
+                let idx = usize::from(slot_66);
+                let clean_name = sanitize_ascii_len(&name, 12);
+                let notes = state.drum_maps[usize::from(from_map.min(1))].clone();
+                let mut pkts = vec![encode_user_drum_name(
+                    state.port,
+                    state.device_id,
+                    idx as u8,
+                    &clean_name,
+                )];
+                for (note, params) in notes.iter() {
+                    for &field in &DrumNoteField::ALL {
+                        if let Some(val) = params.get(field) {
+                            pkts.push(encode_user_drum_param(
+                                state.port,
+                                state.device_id,
+                                idx as u8,
+                                field.addr_nibble(),
+                                note,
+                                val,
+                            ));
+                        }
+                    }
+                }
+                state.user_memory.drum_sets[idx] = Some(UserDrumSetSlot {
+                    name: clean_name,
+                    notes,
+                    source_map: ToneMap::Sc88Pro,
+                    source_program: 0,
+                });
+                for pkt in pkts {
+                    out.push(pkt);
+                }
+            }
+            Sc88ProCmd::WriteUserEfx { slot } => {
+                let pp = slot.min(63);
+                let entry = UserEfxSlot::from_efx_state(&state.efx);
+                for pkt in encode_user_efx(
+                    state.port,
+                    state.device_id,
+                    pp,
+                    entry.source_type_msb,
+                    entry.source_type_lsb,
+                    &entry.params,
+                ) {
+                    out.push(pkt);
+                }
+                state.user_memory.efx.insert(pp, entry);
+            }
+            Sc88ProCmd::RecallUserEfx { slot } => {
+                let pp = slot.min(63);
+                state.efx.type_msb = 0x40;
+                state.efx.type_lsb = pp;
+                out.push(encode_gs_dt1(
+                    state.port,
+                    state.device_id,
+                    [0x40, 0x03, 0x00],
+                    &[0x40, pp],
+                    false,
+                ));
+            }
+            Sc88ProCmd::WriteUserPatch { slot, name } => {
+                let pp = slot.min(15);
+                let clean_name = sanitize_patch_name(&name);
+                out.push(encode_user_patch_name(
+                    state.port,
+                    state.device_id,
+                    pp,
+                    &clean_name,
+                ));
+                state.user_memory.patches.insert(
+                    pp,
+                    UserPatchSlot {
+                        name: clean_name,
+                        system: state.system.clone(),
+                        reverb: state.reverb.clone(),
+                        chorus: state.chorus.clone(),
+                        delay: state.delay.clone(),
+                        eq: state.eq.clone(),
+                        efx: state.efx.clone(),
+                    },
+                );
+            }
+            Sc88ProCmd::SendLcdText(text) => {
+                state.lcd_text = sanitize_ascii_len(&text, 32);
+                out.push(encode_lcd_text(
+                    state.port,
+                    state.device_id,
+                    &state.lcd_text,
+                ));
+            }
+            Sc88ProCmd::SendLcdBitmap { page, pixels } => {
+                state.lcd_bitmap = pixels;
+                let p = page.clamp(1, 10);
+                out.push(encode_lcd_bitmap_page(
+                    state.port,
+                    state.device_id,
+                    p,
+                    &state.lcd_bitmap,
+                ));
+            }
+            Sc88ProCmd::SetLcdDisplayPage(page) => {
+                out.push(encode_lcd_display_page(
+                    state.port,
+                    state.device_id,
+                    page.min(10),
+                ));
+            }
+            Sc88ProCmd::SetLcdSyncSceneEfx(enabled) => {
+                state.lcd_sync_scene_efx = enabled;
             }
         }
     }
@@ -1073,11 +1472,19 @@ impl SynthDevice for Sc88Pro {
         let port = state.port;
         let omni_device_rx = state.omni_device_rx;
         let sync_scene_lcd = state.system.sync_scene_name_to_lcd;
+        let user_memory = state.user_memory.clone();
+        let lcd_text = state.lcd_text.clone();
+        let lcd_bitmap = state.lcd_bitmap;
+        let lcd_sync_scene_efx = state.lcd_sync_scene_efx;
         let syx_capture = state.syx_capture.clone();
         *state = Sc88ProState {
             device_id,
             port,
             omni_device_rx,
+            user_memory,
+            lcd_text,
+            lcd_bitmap,
+            lcd_sync_scene_efx,
             syx_capture,
             ..Sc88ProState::default()
         };
@@ -1108,11 +1515,79 @@ impl SynthDevice for Sc88Pro {
         out: &mut OutboundQueue,
     ) {
         state.system.sync_scene_name_to_lcd = prev.system.sync_scene_name_to_lcd;
+        state.lcd_sync_scene_efx = prev.lcd_sync_scene_efx;
         if state.system.sync_scene_name_to_lcd {
             let sanitized = sanitize_patch_name(scene_name);
             state.system.patch_name = sanitized.clone();
             out.push(encode_patch_name(state.port, state.device_id, &sanitized));
         }
+        if state.lcd_sync_scene_efx {
+            let txt = sanitize_ascii_len(scene_name, 32);
+            state.lcd_text = txt.clone();
+            out.push(encode_lcd_text(state.port, state.device_id, &txt));
+        }
+    }
+}
+
+fn apply_preset_layer(
+    part: &mut PartState,
+    map: &ToneMap,
+    bank_msb: u8,
+    program: u8,
+    is_rhythm: bool,
+) {
+    part.map = *map;
+    part.bank_msb = bank_msb & 0x7F;
+    part.program = program & 0x7F;
+    part.set_rhythm_mode(if is_rhythm {
+        RhythmMode::DrumMap1
+    } else {
+        RhythmMode::Normal
+    });
+}
+
+fn apply_cm64_map(state: &mut Sc88ProState) {
+    // Roland SC-88Pro Owner's Manual p. 117: CM-64 sound map table
+    const CM64_VOICES: [(u8, u8, u8); 16] = [
+        (127, 0, 64),   // P01 Acou Piano 1 (127/001), Pan 0
+        (127, 68, 54),  // P02 Slap Bass 1 (127/069), L10
+        (127, 48, 54),  // P03 Str Sect 1 (127/049), L10
+        (127, 95, 54),  // P04 Brs Sect 1 (127/096), L10
+        (127, 78, 54),  // P05 Sax 1 (127/079), L10
+        (127, 41, 18),  // P06 Ice Rain (127/042), L46
+        (127, 3, 91),   // P07 Elec Piano 1 (127/004), R27
+        (127, 110, 1),  // P08 Bottleblow (127/111), L63
+        (127, 122, 127),// P09 Orche Hit (127/123), R63
+        (0, 127, 64),   // P10 CM-64/32L Drum Set (128), Pan 0
+        (126, 27, 64),  // P11 FRETLESS 1 (126/028), Pan 0
+        (126, 29, 81),  // P12 CHOIR 1 (126/030), R17
+        (126, 0, 64),   // P13 A.PIANO 1 (126/001), Pan 0
+        (126, 37, 99),  // P14 E.ORGAN 2 (126/038), R35
+        (126, 13, 27),  // P15 E.GUITAR 1 (126/014), L37
+        (126, 46, 45),  // P16 SOFT TP 1 (126/047), L19
+    ];
+    state.system.master_volume = 127;
+    state.reverb.level = 64;
+    state.chorus.level = 64;
+    for (i, &(msb, prog, pan)) in CM64_VOICES.iter().enumerate() {
+        let p = &mut state.parts[i];
+        p.map = ToneMap::Sc55;
+        p.tone_map0_number = 1;
+        p.bank_msb = msb;
+        p.program = prog;
+        p.level = 100;
+        p.pan = pan;
+        p.random_pan = false;
+        p.reverb_send = 64;
+        p.chorus_send = 0;
+        p.pitch_bend_range = 0x40 + 12;
+        p.mod_matrix.set(ModSource::Bend, ModDest::Pitch, 0x40 + 12);
+        p.mod_matrix.set(ModSource::Mod, ModDest::Lfo1PitchDepth, 4);
+        p.set_rhythm_mode(if i == 9 {
+            RhythmMode::DrumMap1
+        } else {
+            RhythmMode::Normal
+        });
     }
 }
 

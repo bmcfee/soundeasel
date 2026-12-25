@@ -15,6 +15,7 @@ const STATE_S2_JSON: &str = include_str!("fixtures/state_s2.json");
 const STATE_S3_JSON: &str = include_str!("fixtures/state_s3.json");
 const STATE_S4_JSON: &str = include_str!("fixtures/state_s4.json");
 const STATE_S5_JSON: &str = include_str!("fixtures/state_s5.json");
+const STATE_S6_JSON: &str = include_str!("fixtures/state_s6.json");
 
 fn assert_syx_roundtrip(label: &str, dev: &Sc88Pro, state: &Sc88ProState) {
     let syx = export_device_sync_syx(dev, state, false);
@@ -528,4 +529,57 @@ fn loads_s5_fixture_preserving_performance_splits_voice_reserve_rx_and_smf_round
         q.is_empty(),
         "state_s5: expected zero diff after SMF export -> import roundtrip"
     );
+}
+
+#[test]
+fn loads_s6_fixture_preserving_mode2_group_b_user_memory_and_lcd() {
+    let mut persisted: HostPersistedState<Sc88Pro> =
+        serde_json::from_str(STATE_S6_JSON).expect("state_s6.json must deserialize cleanly");
+    let dev = Sc88Pro::new();
+    persisted.sanitize_for_device(&dev);
+
+    let s = &persisted.device_state;
+    assert!(s.double_module_mode);
+    assert!(s.editing_group_b);
+    assert_eq!(s.parts_b[0].level, 96);
+    assert_eq!(s.parts_b[0].pan, 30);
+    assert_eq!(s.parts_b[15].bank_msb, 8);
+    assert_eq!(s.parts_b[15].program, 48);
+    assert!(s.lcd_sync_scene_efx);
+    assert_eq!(s.lcd_text, "DoubleMode Stage");
+    assert_eq!(s.lcd_bitmap[0], 0x8001);
+    assert_eq!(
+        s.user_memory.drum_sets[0].as_ref().map(|d| d.name.as_str()),
+        Some("Live Kit 65")
+    );
+    assert!(s.user_memory.instruments.contains_key(&dev_sc88pro::user_instrument_key(0, 7)));
+
+    // MODE-2 constraint: sync_hardware() must emit ZERO 40 02 xx, EQ (40/50 4x 20), or Out (40/50 4x 21),
+    // and Group B edits emit [0x50, ...] DT1 that round-trips cleanly back into parts_b.
+    let mut q = OutboundQueue::new(0);
+    dev.sync_hardware(s, &mut q);
+    let mut ing = Sc88ProState::default();
+    while !q.is_empty() {
+        q.drain_ready(|pkt| {
+            let b = pkt.as_slice();
+            if pkt.is_sysex && b.len() >= 9 && b[3] == 0x42 && b[4] == 0x12 {
+                assert!(b[5] != 0x40 || b[6] != 0x02, "MODE-2 must not emit Global EQ");
+                if matches!(b[5], 0x40 | 0x50) && (0x40..=0x4F).contains(&b[6]) {
+                    assert!(
+                        !matches!(b[7], 0x20 | 0x21),
+                        "MODE-2 must not emit Part EQ or Output Assign"
+                    );
+                }
+                let _ = dev.ingest_hardware_midi(&mut ing, 0, b);
+            }
+        });
+        if !q.is_empty() {
+            q.advance_ms(50);
+        }
+    }
+    assert!(ing.double_module_mode);
+    assert_eq!(ing.parts_b[0].level, s.parts_b[0].level);
+    assert_eq!(ing.parts_b[0].pan, s.parts_b[0].pan);
+    assert_eq!(ing.parts_b[15].bank_msb, s.parts_b[15].bank_msb);
+    assert_eq!(ing.parts_b[15].program, s.parts_b[15].program);
 }

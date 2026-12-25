@@ -1,7 +1,7 @@
 //! 16-part Mixer tab for [`Sc88ProUi`].
 
 use egui::{Color32, RichText, Vec2};
-use midi_host_ui::viz::segmented_toggle;
+use midi_host_ui::viz::{segmented_toggle, COLOR_SECONDARY_AMBER};
 use midi_host_ui::HostUiContext;
 
 use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId};
@@ -19,7 +19,13 @@ impl Sc88ProUi {
         ctx: &mut HostUiContext<'_, Sc88Pro>,
     ) {
         let state = ctx.device_state().clone();
-        let any_solo = state.parts.iter().any(|p| p.soloed);
+        let group_b = state.double_module_mode && state.editing_group_b;
+        let parts_slice = if group_b {
+            &state.parts_b
+        } else {
+            &state.parts
+        };
+        let any_solo = parts_slice.iter().any(|p| p.soloed);
         let viewport_w = (ui.available_width() - 14.0).max(240.0);
 
         egui::ScrollArea::both()
@@ -27,6 +33,22 @@ impl Sc88ProUi {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    if state.double_module_mode {
+                        let mut grp_b = state.editing_group_b;
+                        if segmented_toggle(
+                            ui,
+                            &mut grp_b,
+                            &[(false, "Group A (1-16)"), (true, "Group B (17-32)")],
+                        ) {
+                            ctx.push_cmd(Sc88ProCmd::SetEditingGroupB(grp_b));
+                        }
+                        ui.label(
+                            RichText::new("MODE-2 Double: EQ & Out disabled")
+                                .size(10.5)
+                                .color(COLOR_SECONDARY_AMBER),
+                        );
+                        ui.separator();
+                    }
                     if ui
                         .add(egui::Button::new("2D Mix Stage").selected(self.show_mix_stage))
                         .on_hover_text("Toggle interactive Pan × Wet Send stereo mix stage")
@@ -96,15 +118,16 @@ impl Sc88ProUi {
                         ui.end_row();
 
                         for part_idx in 0u8..16u8 {
-                            let p = &state.parts[usize::from(part_idx)];
+                            let p = &parts_slice[usize::from(part_idx)];
                             let is_selected = state.selected_part == part_idx;
                             let is_silenced = p.muted || (any_solo && !p.soloed);
                             let rmode = p.effective_rhythm_mode();
+                            let disp_num = if group_b { part_idx + 17 } else { part_idx + 1 };
 
                             let part_lbl = if rmode.is_drum() {
-                                format!("P{:02}*", part_idx + 1)
+                                format!("P{:02}*", disp_num)
                             } else {
-                                format!("P{:02}", part_idx + 1)
+                                format!("P{:02}", disp_num)
                             };
                             let part_btn = if is_selected {
                                 RichText::new(part_lbl)
@@ -135,6 +158,174 @@ impl Sc88ProUi {
                                     ctx.unlatch_context_bank();
                                 }
                             });
+
+                            if group_b {
+                                let ch_text = if p.midi_channel < 16 {
+                                    format!("{}", p.midi_channel + 1)
+                                } else {
+                                    "OFF".to_string()
+                                };
+                                egui::ComboBox::from_id_salt(("mixer_b_ch", part_idx))
+                                    .selected_text(ch_text)
+                                    .width(38.0)
+                                    .show_ui(ui, |ui| {
+                                        for ch in 0u8..=16u8 {
+                                            let lbl = if ch < 16 {
+                                                format!("{}", ch + 1)
+                                            } else {
+                                                "OFF".to_string()
+                                            };
+                                            if ui.selectable_label(p.midi_channel == ch, lbl).clicked()
+                                                && p.midi_channel != ch
+                                            {
+                                                let mut next = p.clone();
+                                                next.midi_channel = ch;
+                                                ctx.push_cmd(Sc88ProCmd::UpdatePartB {
+                                                    part: part_idx,
+                                                    updated: Box::new(next),
+                                                });
+                                            }
+                                        }
+                                    });
+
+                                let mut rm_val = rmode.as_u8();
+                                egui::ComboBox::from_id_salt(("mixer_b_rm", part_idx))
+                                    .selected_text(rmode.label())
+                                    .width(56.0)
+                                    .show_ui(ui, |ui| {
+                                        for (v, lbl) in [(0u8, "Normal"), (1, "Drum 1"), (2, "Drum 2")] {
+                                            if ui.selectable_label(rm_val == v, lbl).clicked() {
+                                                rm_val = v;
+                                                let mut next = p.clone();
+                                                next.set_rhythm_mode(RhythmMode::from_u8(v));
+                                                ctx.push_cmd(Sc88ProCmd::UpdatePartB {
+                                                    part: part_idx,
+                                                    updated: Box::new(next),
+                                                });
+                                            }
+                                        }
+                                    });
+
+                                let voice_lbl = format!(
+                                    "MSB {:03} PC {:03}",
+                                    p.bank_msb,
+                                    p.program + 1
+                                );
+                                ui.add_sized(
+                                    Vec2::new(124.0, 22.0),
+                                    egui::Label::new(RichText::new(voice_lbl).monospace().size(11.0))
+                                        .truncate(),
+                                );
+
+                                let mut lvl = p.level;
+                                if ui.add(egui::Slider::new(&mut lvl, 0..=127)).changed() {
+                                    let mut next = p.clone();
+                                    next.level = lvl;
+                                    ctx.push_cmd(Sc88ProCmd::UpdatePartB {
+                                        part: part_idx,
+                                        updated: Box::new(next),
+                                    });
+                                }
+
+                                let mut pan = p.pan.clamp(1, 127);
+                                if ui.add(egui::Slider::new(&mut pan, 1..=127)).changed() {
+                                    let mut next = p.clone();
+                                    next.pan = pan;
+                                    next.random_pan = false;
+                                    ctx.push_cmd(Sc88ProCmd::UpdatePartB {
+                                        part: part_idx,
+                                        updated: Box::new(next),
+                                    });
+                                }
+
+                                if ui.add(egui::Button::new("Rnd").selected(p.random_pan)).clicked()
+                                {
+                                    let mut next = p.clone();
+                                    next.random_pan = !p.random_pan;
+                                    ctx.push_cmd(Sc88ProCmd::UpdatePartB {
+                                        part: part_idx,
+                                        updated: Box::new(next),
+                                    });
+                                }
+
+                                let mut rev = p.reverb_send;
+                                if ui.add(egui::DragValue::new(&mut rev).range(0..=127)).changed() {
+                                    let mut next = p.clone();
+                                    next.reverb_send = rev;
+                                    ctx.push_cmd(Sc88ProCmd::UpdatePartB {
+                                        part: part_idx,
+                                        updated: Box::new(next),
+                                    });
+                                }
+
+                                let mut cho = p.chorus_send;
+                                if ui.add(egui::DragValue::new(&mut cho).range(0..=127)).changed() {
+                                    let mut next = p.clone();
+                                    next.chorus_send = cho;
+                                    ctx.push_cmd(Sc88ProCmd::UpdatePartB {
+                                        part: part_idx,
+                                        updated: Box::new(next),
+                                    });
+                                }
+
+                                let mut dly = p.delay_send;
+                                if ui.add(egui::DragValue::new(&mut dly).range(0..=127)).changed() {
+                                    let mut next = p.clone();
+                                    next.delay_send = dly;
+                                    ctx.push_cmd(Sc88ProCmd::UpdatePartB {
+                                        part: part_idx,
+                                        updated: Box::new(next),
+                                    });
+                                }
+
+                                ui.add_enabled_ui(false, |ui| {
+                                    let _ = ui
+                                        .add(egui::Button::new("EQ").selected(p.eq_enabled))
+                                        .on_disabled_hover_text("Disabled in Double Module Mode");
+                                    let _ = ui
+                                        .button("Out")
+                                        .on_disabled_hover_text("Disabled in Double Module Mode");
+                                });
+
+                                if ui
+                                    .add(egui::Button::new("EFX").selected(p.efx_enabled))
+                                    .clicked()
+                                {
+                                    let mut next = p.clone();
+                                    next.efx_enabled = !p.efx_enabled;
+                                    ctx.push_cmd(Sc88ProCmd::UpdatePartB {
+                                        part: part_idx,
+                                        updated: Box::new(next),
+                                    });
+                                }
+
+                                if ui
+                                    .add(egui::Button::new("M").min_size(Vec2::new(22.0, 22.0)).selected(p.muted))
+                                    .clicked()
+                                {
+                                    let mut next = p.clone();
+                                    next.muted = !p.muted;
+                                    ctx.push_cmd(Sc88ProCmd::UpdatePartB {
+                                        part: part_idx,
+                                        updated: Box::new(next),
+                                    });
+                                }
+
+                                if ui
+                                    .add(egui::Button::new("S").min_size(Vec2::new(22.0, 22.0)).selected(p.soloed))
+                                    .clicked()
+                                {
+                                    let mut next = p.clone();
+                                    next.soloed = !p.soloed;
+                                    ctx.push_cmd(Sc88ProCmd::UpdatePartB {
+                                        part: part_idx,
+                                        updated: Box::new(next),
+                                    });
+                                }
+
+                                ui.end_row();
+                                continue;
+                            }
 
                             let ch_text = if p.midi_channel < 16 {
                                 format!("{}", p.midi_channel + 1)
@@ -303,37 +494,45 @@ impl Sc88ProUi {
                                 });
                             }
 
-                            let mut eq_on = p.eq_enabled;
-                            if ctx.learnable_toggle_button(
-                                ui,
-                                device,
-                                Sc88ProParamId::PartEqEnabled(part_idx),
-                                &mut eq_on,
-                                "EQ",
-                                true,
-                            ) {
-                                ctx.push_cmd(Sc88ProCmd::SetPartEqEnabled {
-                                    part: part_idx,
-                                    enabled: eq_on,
-                                });
-                            }
+                            ui.add_enabled_ui(!state.double_module_mode, |ui| {
+                                let mut eq_on = p.eq_enabled;
+                                if ctx.learnable_toggle_button(
+                                    ui,
+                                    device,
+                                    Sc88ProParamId::PartEqEnabled(part_idx),
+                                    &mut eq_on,
+                                    "EQ",
+                                    true,
+                                ) {
+                                    ctx.push_cmd(Sc88ProCmd::SetPartEqEnabled {
+                                        part: part_idx,
+                                        enabled: eq_on,
+                                    });
+                                }
+                            })
+                            .response
+                            .on_disabled_hover_text("Disabled in Double Module Mode (00 00 7F = 01)");
 
-                            let mut out_assign = p.output_assign;
-                            if ctx.learnable_combo(
-                                ui,
-                                device,
-                                ("mixer_output_assign", part_idx),
-                                Sc88ProParamId::PartOutputAssign(part_idx),
-                                &mut out_assign,
-                                &[(0, "1"), (1, "2"), (2, "2L"), (3, "2R")],
-                                0,
-                                36.0,
-                            ) {
-                                ctx.push_cmd(Sc88ProCmd::SetParamRaw {
-                                    id: Sc88ProParamId::PartOutputAssign(part_idx),
-                                    value: out_assign,
-                                });
-                            }
+                            ui.add_enabled_ui(!state.double_module_mode, |ui| {
+                                let mut out_assign = p.output_assign;
+                                if ctx.learnable_combo(
+                                    ui,
+                                    device,
+                                    ("mixer_output_assign", part_idx),
+                                    Sc88ProParamId::PartOutputAssign(part_idx),
+                                    &mut out_assign,
+                                    &[(0, "1"), (1, "2"), (2, "2L"), (3, "2R")],
+                                    0,
+                                    36.0,
+                                ) {
+                                    ctx.push_cmd(Sc88ProCmd::SetParamRaw {
+                                        id: Sc88ProParamId::PartOutputAssign(part_idx),
+                                        value: out_assign,
+                                    });
+                                }
+                            })
+                            .response
+                            .on_disabled_hover_text("Disabled in Double Module Mode (00 00 7F = 01)");
 
                             let mut efx_on = p.efx_enabled;
                             if ctx.learnable_toggle_button(

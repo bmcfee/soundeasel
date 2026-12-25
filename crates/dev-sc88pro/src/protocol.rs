@@ -2,11 +2,14 @@
 
 use midi_host_core::checksum::roland_7bit;
 use midi_host_core::{OutboundPacket, OutboundQueue};
+use serde::{Deserialize, Serialize};
 
 /// Roland manufacturer ID (`41H`).
 pub const ROLAND_MANUFACTURER_ID: u8 = 0x41;
 /// Roland GS model ID (`42H`).
 pub const GS_MODEL_ID: u8 = 0x42;
+/// Roland SC-88Pro LCD Frame Draw / Display model ID (`45H`).
+pub const DISPLAY_MODEL_ID: u8 = 0x45;
 /// Data Request 1 (RQ1) command ID (`11H`).
 pub const RQ1_COMMAND_ID: u8 = 0x11;
 /// Data Set 1 (DT1) command ID (`12H`).
@@ -182,15 +185,12 @@ pub const fn drum_setup_addr(map: u8, field_nibble: u8, note: u8) -> [u8; 3] {
     ]
 }
 
-/// Encodes a Roland GS DT1 SysEx message:
-/// `F0 41 <dev> 42 12 <aa> <bb> <cc> <data...> <checksum> F7`
-///
-/// When `coalesce` is `true`, sets `coalesce_key = Some([port, aa, bb, cc])`
-/// so rapid parameter drags overwrite in place. When `false`, sets
-/// `coalesce_key = None` to guarantee strict FIFO ordering.
-pub fn encode_gs_dt1(
+/// Encodes a Roland DT1 SysEx message for any `model_id` (`0x42` = GS, `0x45` = LCD Display):
+/// `F0 41 <dev> <model> 12 <aa> <bb> <cc> <data...> <checksum> F7`.
+pub fn encode_roland_dt1(
     port: u8,
     device_id: u8,
+    model_id: u8,
     addr: [u8; 3],
     data: &[u8],
     coalesce: bool,
@@ -199,14 +199,14 @@ pub fn encode_gs_dt1(
     let total_len = 5 + 3 + data.len() + 2;
     assert!(
         total_len <= midi_host_core::MAX_PACKET_LEN,
-        "GS DT1 payload too large ({total_len} bytes)"
+        "Roland DT1 payload too large ({total_len} bytes)"
     );
 
     let mut buf = [0u8; midi_host_core::MAX_PACKET_LEN];
     buf[0] = 0xF0;
     buf[1] = ROLAND_MANUFACTURER_ID;
     buf[2] = device_id & 0x7F;
-    buf[3] = GS_MODEL_ID;
+    buf[3] = model_id & 0x7F;
     buf[4] = DT1_COMMAND_ID;
     buf[5] = addr[0] & 0x7F;
     buf[6] = addr[1] & 0x7F;
@@ -225,6 +225,176 @@ pub fn encode_gs_dt1(
     };
 
     OutboundPacket::sysex(port, &buf[..total_len], coalesce_key)
+}
+
+/// Encodes a Roland GS DT1 (`model_id = 0x42`) SysEx message.
+pub fn encode_gs_dt1(
+    port: u8,
+    device_id: u8,
+    addr: [u8; 3],
+    data: &[u8],
+    coalesce: bool,
+) -> OutboundPacket {
+    encode_roland_dt1(port, device_id, GS_MODEL_ID, addr, data, coalesce)
+}
+
+/// SC-88Pro operating System Mode (`00 00 7F`, `docs/SC-88PRO_OM.pdf` pp. 118, 193, 196).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SystemMode {
+    #[default]
+    Mode1Single = 0,
+    Mode2Double = 1,
+}
+
+impl SystemMode {
+    #[inline]
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Mode1Single => 0x00,
+            Self::Mode2Double => 0x01,
+        }
+    }
+
+    #[inline]
+    pub const fn from_u8(val: u8) -> Self {
+        if val == 0 {
+            Self::Mode1Single
+        } else {
+            Self::Mode2Double
+        }
+    }
+}
+
+/// Encodes SC-88Pro System Mode Set (`F0 41 <dev> 42 12 00 00 7F <mode> <cs> F7`)
+/// with `coalesce_key = None` and `post_delay_us = Some(50_000)`.
+pub fn encode_system_mode_set(port: u8, device_id: u8, mode: SystemMode) -> OutboundPacket {
+    encode_gs_dt1(port, device_id, [0x00, 0x00, 0x7F], &[mode.as_u8()], false)
+        .with_post_delay_ms(50)
+}
+
+/// Encodes Universal Non-Realtime General MIDI System On (`F0 7E 7F 09 01 F7`)
+/// with `coalesce_key = None` and `post_delay_us = Some(50_000)`.
+pub fn encode_gm_system_on(port: u8) -> OutboundPacket {
+    OutboundPacket::sysex(port, &[0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7], None).with_post_delay_ms(50)
+}
+
+/// Encodes a GS DT1 message targeting either Part Group A (`addr_msb = 0x40`) or
+/// Part Group B (`addr_msb = 0x50` from Port A, `0x40` on Port B, per manual p. 198).
+pub fn encode_part_group_dt1(
+    port: u8,
+    device_id: u8,
+    group_b: bool,
+    mid: u8,
+    lsb: u8,
+    data: &[u8],
+    coalesce: bool,
+) -> OutboundPacket {
+    let msb = if group_b && port == 0 { 0x50 } else { 0x40 };
+    encode_gs_dt1(port, device_id, [msb, mid, lsb], data, coalesce)
+}
+
+/// Built-in 16×16 icons for the SC-88Pro LCD Frame Draw editor (row 0 = top, bit 0 = col 0).
+pub const LCD_ICON_NOTE: [u16; 16] = [
+    0x0000, 0x0380, 0x0F80, 0x3C80, 0x3080, 0x0080, 0x0080, 0x0080, 0x0080, 0x0080, 0x00F8,
+    0x00FC, 0x00FC, 0x0078, 0x0000, 0x0000,
+];
+pub const LCD_ICON_WAVE: [u16; 16] = [
+    0x0000, 0x0000, 0x0030, 0x0048, 0x0084, 0x0084, 0x8102, 0x4201, 0x4201, 0x2400, 0x2400,
+    0x1800, 0x0000, 0x0000, 0x0000, 0x0000,
+];
+pub const LCD_ICON_SMILE: [u16; 16] = [
+    0x07E0, 0x1FF8, 0x3FFC, 0x6006, 0x4002, 0xC663, 0xC663, 0xC003, 0xC003, 0xC423, 0xC3C3,
+    0x6006, 0x3FFC, 0x1FF8, 0x07E0, 0x0000,
+];
+
+/// Packs a 16×16 LCD pixel grid (`pixels[row]` bit `col` = leftmost `0` .. rightmost `15`)
+/// into 64 Roland Frame Draw dot bytes (`0x00..=0x1F`) per `docs/SC-88PRO_OM.pdf` p. 195:
+/// strip 0 (`d00..=d15`) = cols 0..4, strip 1 (`d16..=d31`) = cols 5..9,
+/// strip 2 (`d32..=d47`) = cols 10..14, strip 3 (`d48..=d63`) = col 15 in bit 4 (`0x10`).
+pub fn pack_lcd_bitmap_16x16(pixels: &[u16; 16]) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    for (row, &row_bits) in pixels.iter().enumerate() {
+        for col in 0..16usize {
+            if (row_bits & (1u16 << col)) != 0 {
+                let strip = col / 5;
+                let bit = 4 - (col % 5);
+                out[strip * 16 + row] |= 1u8 << bit;
+            }
+        }
+    }
+    out
+}
+
+/// Unpacks 64 Roland Frame Draw dot bytes (`45h 10 0p 00/40`) back into 16×16 row bitmasks.
+pub fn unpack_lcd_bitmap_16x16(bytes: &[u8; 64]) -> [u16; 16] {
+    let mut pixels = [0u16; 16];
+    for (row, row_bits) in pixels.iter_mut().enumerate() {
+        for col in 0..16usize {
+            let strip = col / 5;
+            let bit = 4 - (col % 5);
+            if (bytes[strip * 16 + row] & (1u8 << bit)) != 0 {
+                *row_bits |= 1u16 << col;
+            }
+        }
+    }
+    pixels
+}
+
+/// Encodes Model ID `45h` ASCII Display Text (`10 00 00`, `1..=32` sanitized ASCII bytes `0x20..=0x7F`).
+pub fn encode_lcd_text(port: u8, device_id: u8, text: &str) -> OutboundPacket {
+    let mut bytes = [b' '; 32];
+    let mut len = 0usize;
+    for ch in text.chars().take(32) {
+        let b = ch as u32;
+        bytes[len] = if (0x20..=0x7F).contains(&b) {
+            b as u8
+        } else {
+            b' '
+        };
+        len += 1;
+    }
+    let send_len = len.max(1);
+    encode_roland_dt1(
+        port,
+        device_id,
+        DISPLAY_MODEL_ID,
+        [0x10, 0x00, 0x00],
+        &bytes[..send_len],
+        true,
+    )
+}
+
+/// Encodes Model ID `45h` 16×16 Dot-Matrix Bitmap (`10 0p 00/40`, `page` in `1..=10`, Page 1 displays immediately).
+pub fn encode_lcd_bitmap_page(
+    port: u8,
+    device_id: u8,
+    page: u8,
+    pixels: &[u16; 16],
+) -> OutboundPacket {
+    let p_num = page.clamp(1, 10);
+    let mid = p_num.div_ceil(2);
+    let lsb = if p_num % 2 == 1 { 0x00 } else { 0x40 };
+    let packed = pack_lcd_bitmap_16x16(pixels);
+    encode_roland_dt1(
+        port,
+        device_id,
+        DISPLAY_MODEL_ID,
+        [0x10, mid, lsb],
+        &packed,
+        true,
+    )
+}
+
+/// Encodes Model ID `45h` Display Page selector (`10 20 00`: `0` = Bar Display, `1..=10` = Page 1..10).
+pub fn encode_lcd_display_page(port: u8, device_id: u8, page: u8) -> OutboundPacket {
+    encode_roland_dt1(
+        port,
+        device_id,
+        DISPLAY_MODEL_ID,
+        [0x10, 0x20, 0x00],
+        &[page.min(10)],
+        true,
+    )
 }
 
 /// Encodes a Roland GS Reset message (`40 00 7F 00`) with `coalesce_key = None`:
@@ -420,4 +590,108 @@ pub fn encode_bank_and_program(
         bank_lsb & 0x7F,
     ));
     out.push_ordered(OutboundPacket::channel_2(port, 0xC0 | ch, program & 0x7F));
+}
+
+/// Encodes an 11-byte User Instrument block (`20 b0..bA pp`, Variation `64 + bank_idx`, `pp = program`).
+pub fn encode_user_instrument(
+    port: u8,
+    device_id: u8,
+    bank_idx: u8,
+    program: u8,
+    params_b0_to_ba: [u8; 11],
+) -> Vec<OutboundPacket> {
+    let b = bank_idx & 0x01;
+    let pp = program & 0x7F;
+    params_b0_to_ba
+        .into_iter()
+        .enumerate()
+        .map(|(idx, val)| {
+            encode_gs_dt1(
+                port,
+                device_id,
+                [0x20, (b << 4) | (idx as u8), pp],
+                &[val & 0x7F],
+                false,
+            )
+        })
+        .collect()
+}
+
+/// Encodes User Drum Set Name (`21 d0 00`, 12 ASCII bytes, `d = 0` for #65 / `1` for #66).
+pub fn encode_user_drum_name(
+    port: u8,
+    device_id: u8,
+    drum_idx: u8,
+    name: &str,
+) -> OutboundPacket {
+    let d = drum_idx & 0x01;
+    let mut ascii = [b' '; 12];
+    for (slot, ch) in ascii.iter_mut().zip(name.chars()) {
+        let b = ch as u32;
+        if (0x20..=0x7F).contains(&b) {
+            *slot = b as u8;
+        }
+    }
+    encode_gs_dt1(port, device_id, [0x21, d << 4, 0x00], &ascii, true)
+}
+
+/// Encodes a single User Drum note parameter (`21 d1..dC rr`).
+pub fn encode_user_drum_param(
+    port: u8,
+    device_id: u8,
+    drum_idx: u8,
+    field_nibble: u8,
+    note: u8,
+    val: u8,
+) -> OutboundPacket {
+    let d = drum_idx & 0x01;
+    encode_gs_dt1(
+        port,
+        device_id,
+        [0x21, (d << 4) | (field_nibble & 0x0F), note & 0x7F],
+        &[val & 0x7F],
+        true,
+    )
+}
+
+/// Encodes a User Effect slot (`22 00 pp` 2 bytes + `22 03..16 pp`, `pp = 0..=63`).
+pub fn encode_user_efx(
+    port: u8,
+    device_id: u8,
+    slot_idx: u8,
+    type_msb: u8,
+    type_lsb: u8,
+    params: &[u8; 20],
+) -> Vec<OutboundPacket> {
+    let pp = slot_idx.min(63);
+    let mut pkts = Vec::with_capacity(21);
+    pkts.push(encode_gs_dt1(
+        port,
+        device_id,
+        [0x22, 0x00, pp],
+        &[type_msb & 0x7F, type_lsb & 0x7F],
+        false,
+    ));
+    for (idx, &v) in params.iter().enumerate() {
+        pkts.push(encode_gs_dt1(
+            port,
+            device_id,
+            [0x22, 0x03 + (idx as u8), pp],
+            &[v & 0x7F],
+            false,
+        ));
+    }
+    pkts
+}
+
+/// Encodes User Patch Name (`23 pp 08`, 16 sanitized ASCII bytes, `pp = 0..=15` for `U01..=U16`).
+pub fn encode_user_patch_name(
+    port: u8,
+    device_id: u8,
+    patch_idx: u8,
+    name: &str,
+) -> OutboundPacket {
+    let pp = patch_idx.min(15);
+    let ascii = sanitize_patch_name_bytes(name);
+    encode_gs_dt1(port, device_id, [0x23, pp, 0x08], &ascii, true)
 }

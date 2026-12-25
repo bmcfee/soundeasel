@@ -785,11 +785,29 @@ impl Sc88ProUi {
 
                 ui.add_space(6.0);
 
-                hardware_module_frame(
-                    ui,
-                    "GLOBAL 2-BAND EQ (40 02 00..03)",
-                    Color32::from_rgb(120, 215, 145),
-                    |ui| {
+                if state.double_module_mode {
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(56, 38, 12))
+                        .stroke(egui::Stroke::new(1.0, Color32::from_rgb(255, 169, 14)))
+                        .corner_radius(egui::CornerRadius::same(4))
+                        .inner_margin(egui::Margin::symmetric(8, 4))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("Disabled in Double Module Mode (MODE-2): hardware bypasses Global 2-Band EQ & Global Delay.")
+                                    .strong()
+                                    .size(11.0)
+                                    .color(Color32::from_rgb(255, 220, 145)),
+                            );
+                        });
+                    ui.add_space(4.0);
+                }
+
+                ui.add_enabled_ui(!state.double_module_mode, |ui| {
+                    hardware_module_frame(
+                        ui,
+                        "GLOBAL 2-BAND EQ (40 02 00..03)",
+                        Color32::from_rgb(120, 215, 145),
+                        |ui| {
                         viz_ui::render_global_eq_bode_plot(
                             ui,
                             device,
@@ -879,7 +897,8 @@ impl Sc88ProUi {
                             }
                         });
                     },
-                );
+                    );
+                });
                 ui.min_rect().width()
             });
         #[cfg(test)]

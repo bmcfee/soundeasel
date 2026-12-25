@@ -8,7 +8,7 @@ use crate::data::catalog;
 use crate::driver::Sc88Pro;
 use crate::state::Sc88ProState;
 
-use super::{fuzzy_score, PartSynthSubTab, PerfSubTab, Sc88ProTab, Sc88ProUi};
+use super::{fuzzy_score, PartSynthSubTab, PerfSubTab, Sc88ProTab, Sc88ProUi, ToolsSubTab};
 
 #[test]
 fn fuzzy_matcher_ranks_exact_and_subsequence() {
@@ -184,6 +184,17 @@ fn all_tabs_and_efx_topologies_fit_wide_medium_and_compact_viewports() {
             assert_fits_viewport(lbl, vp, &mut ui, &mut persisted, false);
         }
 
+        for (lbl, subtab) in [
+            ("Tools-ModeResets", ToolsSubTab::ModeResets),
+            ("Tools-PresetsRandomizer", ToolsSubTab::PresetsRandomizer),
+            ("Tools-UserMemory", ToolsSubTab::UserMemory),
+            ("Tools-LcdDisplay", ToolsSubTab::LcdDisplay),
+        ] {
+            ui.active_tab = Sc88ProTab::SystemTools;
+            ui.tools_subtab = subtab;
+            assert_fits_viewport(lbl, vp, &mut ui, &mut persisted, false);
+        }
+
         ui.active_tab = Sc88ProTab::Efx;
         for (name, msb, lsb) in [
             ("EFX-Thru", 0x00, 0x00),
@@ -331,6 +342,22 @@ fn all_tabs_fit_1100x720_without_horizontal_scroll() {
         ] {
             ui.active_tab = Sc88ProTab::Performance;
             ui.perf_subtab = subtab;
+            assert_fits_viewport(lbl, vp, &mut ui, &mut persisted, show_modulators);
+            assert!(
+                ui.last_content_width <= max_inner_w,
+                "{lbl} (mod={show_modulators}) inner width {:.1} > {max_inner_w:.1}",
+                ui.last_content_width
+            );
+        }
+
+        for (lbl, subtab) in [
+            ("Tools-ModeResets", ToolsSubTab::ModeResets),
+            ("Tools-PresetsRandomizer", ToolsSubTab::PresetsRandomizer),
+            ("Tools-UserMemory", ToolsSubTab::UserMemory),
+            ("Tools-LcdDisplay", ToolsSubTab::LcdDisplay),
+        ] {
+            ui.active_tab = Sc88ProTab::SystemTools;
+            ui.tools_subtab = subtab;
             assert_fits_viewport(lbl, vp, &mut ui, &mut persisted, show_modulators);
             assert!(
                 ui.last_content_width <= max_inner_w,

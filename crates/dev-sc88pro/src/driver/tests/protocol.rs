@@ -7,7 +7,7 @@ use crate::driver::{Sc88Pro, Sc88ProCmd, Sc88ProParamId, Sc88ProPullScope};
 use crate::protocol::{
     encode_gs_dt1, encode_gs_rq1, encode_master_tune, encode_patch_name,
     master_tune_nibbles_to_tenths, master_tune_tenths_to_nibbles, part_ctrl_addr_mid,
-    part_patch_addr_mid, sanitize_patch_name_bytes,
+    part_patch_addr_mid, sanitize_patch_name_bytes, SystemMode,
 };
 use crate::scale_tuning::{encode_part_scale_tuning, TemperamentPreset};
 use crate::state::{
@@ -649,7 +649,6 @@ fn full_syx_export_and_ingest_roundtrip_and_raw_archive_capture() {
     let mut src = Sc88ProState::default();
     let mut discard = OutboundQueue::default();
 
-    src.double_module_mode = true;
     src.reverb.r#macro = 5;
     src.reverb.level = 82;
     src.reverb.predelay_time = 24;
@@ -1865,4 +1864,300 @@ fn end_to_end_smf_setup_roundtrip_and_multitrack_note_on_cutoff() {
     assert_eq!(rep.stopped_at_tick, 120);
     assert_eq!(cut_state.parts[0].key_range_low, 48);
     assert_eq!(cut_state.parts[0].level, 110);
+}
+
+#[test]
+fn golden_mode1_mode2_gm_on_and_port_b_roundtrip() {
+    let dev = Sc88Pro::new();
+    assert_eq!(
+        dev.descriptor().midi_output_ports,
+        &["Port A (Parts 1-16)", "Port B (Parts 17-32)"]
+    );
+
+    let mut state = Sc88ProState::default();
+    assert!(!dev.secondary_output_port_active(&state));
+    let mut q = OutboundQueue::default();
+
+    // MODE-2: F0 41 10 42 12 00 00 7F 01 00 F7
+    dev.apply_edit(&mut state, Sc88ProCmd::SetSystemMode(SystemMode::Mode2Double), &mut q);
+    assert!(dev.secondary_output_port_active(&state));
+    let pkts = drain_all_packets(&mut q);
+    assert_eq!(pkts.len(), 1);
+    assert!(pkts[0].coalesce_key.is_none());
+    assert_eq!(pkts[0].post_delay_us, 50_000);
+    assert_eq!(
+        pkts[0].as_slice(),
+        &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x00, 0x00, 0x7F, 0x01, 0x00, 0xF7]
+    );
+
+    // MODE-1: F0 41 10 42 12 00 00 7F 00 01 F7
+    dev.apply_edit(&mut state, Sc88ProCmd::SetSystemMode(SystemMode::Mode1Single), &mut q);
+    assert!(!dev.secondary_output_port_active(&state));
+    let pkts1 = drain_all_packets(&mut q);
+    assert_eq!(pkts1.len(), 1);
+    assert!(pkts1[0].coalesce_key.is_none());
+    assert_eq!(pkts1[0].post_delay_us, 50_000);
+    assert_eq!(
+        pkts1[0].as_slice(),
+        &[0xF0, 0x41, 0x10, 0x42, 0x12, 0x00, 0x00, 0x7F, 0x00, 0x01, 0xF7]
+    );
+
+    // GM System On: F0 7E 7F 09 01 F7
+    dev.apply_edit(&mut state, Sc88ProCmd::GmSystemOn, &mut q);
+    assert!(!state.parts[0].rx_filters.bank_select);
+    assert!(!state.parts[0].rx_filters.nrpn);
+    let gm_pkts = drain_all_packets(&mut q);
+    assert_eq!(gm_pkts.len(), 1);
+    assert_eq!(gm_pkts[0].post_delay_us, 50_000);
+    assert_eq!(gm_pkts[0].as_slice(), &[0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7]);
+
+    let mut gm_ing = Sc88ProState::default();
+    assert!(dev.ingest_hardware_midi(&mut gm_ing, 0, gm_pkts[0].as_slice()).is_state_changed());
+    assert!(!gm_ing.parts[0].rx_filters.bank_select);
+    assert!(!gm_ing.parts[15].rx_filters.nrpn);
+
+    // Port B UpdatePartB (emits [0x50, ...] over Port A and decodes cleanly back into parts_b)
+    dev.apply_edit(&mut state, Sc88ProCmd::SetSystemMode(SystemMode::Mode2Double), &mut q);
+    q.clear();
+    let mut pb = state.parts_b[0].clone();
+    pb.level = 84;
+    pb.pan = 32;
+    pb.bank_msb = 16;
+    pb.program = 24;
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::UpdatePartB {
+            part: 0,
+            updated: Box::new(pb),
+        },
+        &mut q,
+    );
+    let pb_pkts = drain_all_packets(&mut q);
+    assert!(!pb_pkts.is_empty());
+    assert!(pb_pkts.iter().all(|p| p.as_slice()[5] == 0x50));
+    let mut ing_b = Sc88ProState {
+        double_module_mode: true,
+        ..Default::default()
+    };
+    for pkt in &pb_pkts {
+        assert!(dev.ingest_hardware_midi(&mut ing_b, 0, pkt.as_slice()).is_state_changed());
+    }
+    assert_eq!(ing_b.parts_b[0].level, 84);
+    assert_eq!(ing_b.parts_b[0].pan, 32);
+    assert_eq!(ing_b.parts_b[0].bank_msb, 16);
+    assert_eq!(ing_b.parts_b[0].program, 24);
+
+    // CM-64 & Preset Patch #128 (EPILOGUE)
+    dev.apply_edit(&mut state, Sc88ProCmd::InitCm64Map, &mut q);
+    assert_eq!(state.parts[0].map, ToneMap::Sc55);
+    assert_eq!(state.parts[0].bank_msb, 127);
+    assert_eq!(state.parts[0].program, 0);
+    assert_eq!(state.parts[9].program, 127);
+    assert_eq!(state.parts[15].bank_msb, 126);
+    assert_eq!(state.parts[15].program, 46);
+    q.clear();
+    dev.apply_edit(&mut state, Sc88ProCmd::LoadPresetPatch { index: 128 }, &mut q);
+    assert_eq!(state.system.patch_name, "EPILOGUE");
+    assert_eq!(state.parts[0].program, 54);
+    assert_eq!(state.parts[0].bank_msb, 16);
+    assert!(state.parts[0].efx_enabled);
+}
+
+#[test]
+fn mode2_constraint_skips_global_eq_part_eq_and_output_assign() {
+    let dev = Sc88Pro::new();
+    let mut state = Sc88ProState {
+        double_module_mode: true,
+        ..Default::default()
+    };
+    state.eq.low_gain = 0x48;
+    state.eq.high_gain = 0x38;
+    state.parts[0].eq_enabled = false;
+    state.parts[0].output_assign = 2;
+    state.parts[9].output_assign = 1;
+    state.parts_b[0].eq_enabled = false;
+    state.parts_b[0].output_assign = 3;
+    state.parts_b[0].level = 92; // ensure Group B emits normal params
+
+    let mut q = OutboundQueue::default();
+    dev.sync_hardware(&state, &mut q);
+    let pkts = drain_all_packets(&mut q);
+    assert!(!pkts.is_empty());
+
+    for pkt in &pkts {
+        let s = pkt.as_slice();
+        if s.len() >= 9 && s[0] == 0xF0 && s[3] == 0x42 && s[4] == 0x12 {
+            let addr = [s[5], s[6], s[7]];
+            assert!(
+                addr[0] != 0x40 || addr[1] != 0x02,
+                "MODE-2 must never emit Global 2-Band EQ (40 02 xx): {s:02X?}"
+            );
+            let is_part_ext = matches!(addr[0], 0x40 | 0x50) && (0x40..=0x4F).contains(&addr[1]);
+            assert!(
+                !(is_part_ext && matches!(addr[2], 0x20 | 0x21)),
+                "MODE-2 must never emit Part EQ (20) or Output Assign (21): {s:02X?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn golden_lcd_45h_text_and_16x16_bitmap_packing_and_roundtrip() {
+    use crate::protocol::{
+        encode_lcd_bitmap_page, encode_lcd_text, pack_lcd_bitmap_16x16, unpack_lcd_bitmap_16x16,
+    };
+
+    let dev = Sc88Pro::new();
+    let pkt = encode_lcd_text(0, 0x10, "Piano\u{00E9}!");
+    let b = pkt.as_slice();
+    assert_eq!(&b[..8], &[0xF0, 0x41, 0x10, 0x45, 0x12, 0x10, 0x00, 0x00]);
+    assert_eq!(&b[8..15], b"Piano !");
+    assert_eq!(
+        midi_host_core::checksum::roland_7bit(&b[5..b.len() - 2]),
+        b[b.len() - 2]
+    );
+    assert_eq!(b.last().copied(), Some(0xF7));
+
+    // >32 characters truncates cleanly to 32 bytes
+    let long_pkt = encode_lcd_text(0, 0x10, &"A".repeat(48));
+    assert_eq!(long_pkt.as_slice().len(), 5 + 3 + 32 + 2);
+
+    // 16x16 bitmap packing per SC-88Pro manual p. 195
+    assert_eq!(pack_lcd_bitmap_16x16(&[0u16; 16]), [0u8; 64]);
+    let all_on = pack_lcd_bitmap_16x16(&[0xFFFFu16; 16]);
+    assert!(all_on[..48].iter().all(|&v| v == 0x1F));
+    assert!(all_on[48..64].iter().all(|&v| v == 0x10));
+
+    let mut corners = [0u16; 16];
+    corners[0] |= 1 << 0; // (row=0, col=0) => d00 bit 4 (0x10)
+    corners[0] |= 1 << 15; // (row=0, col=15) => d48 bit 4 (0x10)
+    corners[15] |= 1 << 0; // (row=15, col=0) => d15 bit 4 (0x10)
+    corners[15] |= 1 << 15; // (row=15, col=15) => d63 bit 4 (0x10)
+    let packed = pack_lcd_bitmap_16x16(&corners);
+    assert_eq!(packed[0], 0x10);
+    assert_eq!(packed[48], 0x10);
+    assert_eq!(packed[15], 0x10);
+    assert_eq!(packed[63], 0x10);
+    assert_eq!(unpack_lcd_bitmap_16x16(&packed), corners);
+
+    let bmp_pkt = encode_lcd_bitmap_page(0, 0x10, 1, &corners);
+    assert_eq!(bmp_pkt.as_slice()[..8], [0xF0, 0x41, 0x10, 0x45, 0x12, 0x10, 0x01, 0x00]);
+    assert_eq!(bmp_pkt.as_slice().len(), 5 + 3 + 64 + 2);
+
+    let mut ing = Sc88ProState::default();
+    assert!(dev.ingest_hardware_midi(&mut ing, 0, pkt.as_slice()).is_state_changed());
+    assert_eq!(ing.lcd_text, "Piano !");
+    assert!(dev.ingest_hardware_midi(&mut ing, 0, bmp_pkt.as_slice()).is_state_changed());
+    assert_eq!(ing.lcd_bitmap, corners);
+}
+
+#[test]
+fn user_memory_addressing_section_copy_swap_and_bounded_randomizer() {
+    let dev = Sc88Pro::new();
+    let mut state = Sc88ProState::default();
+    let mut q = OutboundQueue::default();
+
+    // User Instrument write & DT1 ingest round-trip
+    state.parts[0].map = ToneMap::Sc88;
+    state.parts[0].bank_msb = 16;
+    state.parts[0].program = 4;
+    state.parts[0].cutoff = 78;
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::WriteUserInstrument {
+            bank_65: true,
+            program: 12,
+            from_part: 0,
+        },
+        &mut q,
+    );
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::WriteUserDrumSet {
+            slot_66: false,
+            name: "Studio Kit".to_string(),
+            from_map: 0,
+        },
+        &mut q,
+    );
+    dev.apply_edit(&mut state, Sc88ProCmd::WriteUserEfx { slot: 3 }, &mut q);
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::WriteUserPatch {
+            slot: 2,
+            name: "Custom U03".to_string(),
+        },
+        &mut q,
+    );
+
+    let user_pkts = drain_all_packets(&mut q);
+    assert!(user_pkts.iter().any(|p| p.as_slice()[5..8] == [0x20, 0x15, 12]));
+    assert!(user_pkts.iter().any(|p| p.as_slice()[5..8] == [0x21, 0x00, 0x00]));
+    assert!(user_pkts.iter().any(|p| p.as_slice()[5..8] == [0x22, 0x00, 3]));
+    assert!(user_pkts.iter().any(|p| p.as_slice()[5..8] == [0x23, 2, 0x08]));
+
+    let mut ing_u = Sc88ProState::default();
+    for pkt in &user_pkts {
+        assert!(dev.ingest_hardware_midi(&mut ing_u, 0, pkt.as_slice()).is_state_changed());
+    }
+    let ui_slot = ing_u
+        .user_memory
+        .instruments
+        .get(&crate::user_instrument_key(1, 12))
+        .expect("User Instrument (65, 12) must ingest");
+    assert_eq!(ui_slot.source_map, ToneMap::Sc88);
+    assert_eq!(ui_slot.source_bank_msb, 16);
+    assert_eq!(ui_slot.source_program, 4);
+    assert_eq!(ui_slot.cutoff, 78);
+    assert_eq!(
+        ing_u.user_memory.drum_sets[0].as_ref().unwrap().name,
+        "Studio Kit"
+    );
+    assert_eq!(
+        ing_u.user_memory.patches.get(&2).unwrap().name,
+        "Custom U03"
+    );
+
+    // Section Copy / Swap / Bounded Randomizer + StateHistory Undo
+    let mut history = midi_host_core::StateHistory::new();
+    state.parts[0].level = 115;
+    state.parts[0].cutoff = 92;
+    state.parts[1].level = 80;
+    state.parts[1].cutoff = 40;
+    history.push_undo_checkpoint_forced(state.clone());
+
+    dev.apply_edit(&mut state, Sc88ProCmd::SwapParts { a: 0, b: 1 }, &mut q);
+    assert_eq!(state.parts[0].midi_channel, 0); // preserved!
+    assert_eq!(state.parts[1].midi_channel, 1); // preserved!
+    assert_eq!(state.parts[0].level, 80);
+    assert_eq!(state.parts[1].level, 115);
+
+    history.push_undo_checkpoint_forced(state.clone());
+    let locked_map = state.parts[0].map;
+    let locked_prog = state.parts[0].program;
+    let locked_ch = state.parts[0].midi_channel;
+    dev.apply_edit(
+        &mut state,
+        Sc88ProCmd::RandomizeSection {
+            part: 0,
+            seed: 42,
+            opts: crate::RandomizeOptions {
+                randomize_tvf_tva: true,
+                randomize_mod_matrix: true,
+                randomize_efx_params: true,
+                lock_tone_and_channel: true,
+            },
+        },
+        &mut q,
+    );
+    assert_eq!(state.parts[0].map, locked_map);
+    assert_eq!(state.parts[0].program, locked_prog);
+    assert_eq!(state.parts[0].midi_channel, locked_ch);
+    assert!((36..=98).contains(&state.parts[0].cutoff));
+    assert!((40..=92).contains(&state.parts[0].resonance));
+
+    // Undo restores cleanly to pre-randomize state
+    let (_, undone) = history.undo(&state).unwrap();
+    assert_eq!(undone.parts[0].level, 80);
+    assert_eq!(undone.parts[0].cutoff, 40);
 }

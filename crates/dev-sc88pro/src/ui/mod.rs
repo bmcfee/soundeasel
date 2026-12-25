@@ -17,9 +17,11 @@ mod signal_flow;
 mod synth;
 #[cfg(test)]
 mod tests;
+mod tools;
 mod viz_ui;
 
 use performance::PerfSubTab;
+use tools::ToolsSubTab;
 
 use std::path::PathBuf;
 
@@ -46,6 +48,7 @@ pub(crate) enum Sc88ProTab {
     GlobalDelayEq = 5,
     DrumEditor = 6,
     Performance = 7,
+    SystemTools = 8,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,6 +115,28 @@ pub struct Sc88ProUi {
     pub(crate) super_resonance: u8,
     pub(crate) super_attack: u8,
     pub(crate) super_release: u8,
+    // Tools tab (Resets, 128 Presets, Randomizer, User Memory, LCD 45h)
+    pub(crate) tools_subtab: ToolsSubTab,
+    pub(crate) preset_search: String,
+    pub(crate) sec_src_part: u8,
+    pub(crate) sec_dst_part: u8,
+    pub(crate) rand_seed: u64,
+    pub(crate) rand_tvf_tva: bool,
+    pub(crate) rand_mod_matrix: bool,
+    pub(crate) rand_efx_params: bool,
+    pub(crate) rand_lock_tone_ch: bool,
+    pub(crate) ui_bank_65: bool,
+    pub(crate) ui_program: u8,
+    pub(crate) ud_slot_66: bool,
+    pub(crate) ud_name_draft: String,
+    pub(crate) ud_from_map: u8,
+    pub(crate) uefx_slot: u8,
+    pub(crate) upatch_slot: u8,
+    pub(crate) upatch_name_draft: String,
+    pub(crate) lcd_page: u8,
+    pub(crate) lcd_text_draft: String,
+    pub(crate) lcd_text_synced: String,
+    pub(crate) lcd_bitmap_draft: [u16; 16],
     #[cfg(test)]
     pub(crate) last_content_width: f32,
 }
@@ -172,6 +197,27 @@ impl Sc88ProUi {
             super_resonance: 64,
             super_attack: 64,
             super_release: 64,
+            tools_subtab: ToolsSubTab::ModeResets,
+            preset_search: String::new(),
+            sec_src_part: 0,
+            sec_dst_part: 1,
+            rand_seed: 1,
+            rand_tvf_tva: true,
+            rand_mod_matrix: true,
+            rand_efx_params: false,
+            rand_lock_tone_ch: true,
+            ui_bank_65: false,
+            ui_program: 0,
+            ud_slot_66: false,
+            ud_name_draft: "USER DRUM 1".to_string(),
+            ud_from_map: 0,
+            uefx_slot: 0,
+            upatch_slot: 0,
+            upatch_name_draft: "USER PATCH 01".to_string(),
+            lcd_page: 1,
+            lcd_text_draft: "SoundEasel SC-88Pro".to_string(),
+            lcd_text_synced: String::new(),
+            lcd_bitmap_draft: crate::protocol::LCD_ICON_NOTE,
             #[cfg(test)]
             last_content_width: 0.0,
         }
@@ -227,6 +273,7 @@ impl SynthUi<Sc88Pro> for Sc88ProUi {
             Sc88ProTab::GlobalDelayEq => self.render_global_delay_eq_tab(ui, device, ctx),
             Sc88ProTab::DrumEditor => self.render_drum_editor_tab(ui, device, ctx),
             Sc88ProTab::Performance => self.render_performance_tab(ui, device, ctx),
+            Sc88ProTab::SystemTools => self.render_tools_tab(ui, device, ctx),
         }
     }
 }
@@ -245,246 +292,289 @@ impl Sc88ProUi {
         }
     }
 
+    fn render_header_tabs(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: &Sc88ProState,
+        active_part: u8,
+        ctx: &mut HostUiContext<'_, Sc88Pro>,
+    ) {
+        for (tab, label) in [
+            (Sc88ProTab::Mixer, "Mixer"),
+            (Sc88ProTab::Browser, "Browser"),
+            (Sc88ProTab::PartSynth, "Part Synth"),
+            (Sc88ProTab::DrumEditor, "Drum Editor"),
+            (Sc88ProTab::Performance, "Perf"),
+            (Sc88ProTab::SystemTools, "Tools"),
+            (Sc88ProTab::Efx, "EFX"),
+            (Sc88ProTab::GlobalRevCho, "Rev & Cho"),
+            (Sc88ProTab::GlobalDelayEq, "Delay & EQ"),
+        ] {
+            let is_active = self.active_tab == tab;
+            let text = if is_active {
+                RichText::new(label).strong().color(Color32::WHITE)
+            } else {
+                RichText::new(label).color(Color32::from_gray(195))
+            };
+            if ui.selectable_label(is_active, text).clicked() && !is_active {
+                self.active_tab = tab;
+                if tab == Sc88ProTab::Browser {
+                    self.focus_browser_on_part(state, active_part);
+                } else if tab == Sc88ProTab::DrumEditor {
+                    if let Some(m) = state.parts[usize::from(active_part)]
+                        .effective_rhythm_mode()
+                        .drum_map_index()
+                    {
+                        ctx.push_cmd(Sc88ProCmd::SelectDrumNote {
+                            map: m,
+                            note: state.selected_drum_note & 0x7F,
+                        });
+                    }
+                }
+                ctx.unlatch_context_bank();
+            }
+        }
+    }
+
+    fn render_header_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: &Sc88ProState,
+        active_part: u8,
+        active_tone_label: &str,
+        current_dev_id: u8,
+        ctx: &mut HostUiContext<'_, Sc88Pro>,
+    ) {
+        Frame::new()
+            .fill(Color32::from_rgb(26, 30, 38))
+            .stroke(Stroke::new(1.0, Color32::from_rgb(56, 68, 86)))
+            .corner_radius(CornerRadius::same(4))
+            .inner_margin(Margin::symmetric(6, 2))
+            .show(ui, |ui| {
+                let badge_max = ui.available_width().clamp(60.0, 175.0);
+                ui.set_max_width(badge_max);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("P{:02}: {active_tone_label}", active_part + 1))
+                            .strong()
+                            .size(11.0)
+                            .color(Color32::from_rgb(170, 215, 255)),
+                    )
+                    .truncate(),
+                );
+            });
+
+        ui.separator();
+
+        ui.label(RichText::new("Dev ID:").weak());
+        let mut new_dev_id: Option<u8> = None;
+        egui::ComboBox::from_id_salt("sc88pro_device_id")
+            .selected_text(format!("{} (0x{:02X})", current_dev_id + 1, current_dev_id))
+            .width(74.0)
+            .show_ui(ui, |ui| {
+                for id in 0u8..=0x1Fu8 {
+                    let label = format!("{} (0x{id:02X})", id + 1);
+                    if ui.selectable_label(current_dev_id == id, label).clicked() {
+                        new_dev_id = Some(id);
+                    }
+                }
+            });
+
+        if let Some(id) = new_dev_id {
+            if id != current_dev_id {
+                ctx.push_cmd(Sc88ProCmd::SetDeviceId { device_id: id });
+                ctx.set_status(format!("Roland Device ID set to {} (0x{id:02X})", id + 1));
+            }
+        }
+
+        ui.separator();
+        if ui
+            .add(egui::Button::new("Flow").selected(self.show_signal_flow))
+            .on_hover_text("Toggle live multitimbral signal-flow & EFX topology diagram")
+            .clicked()
+        {
+            self.show_signal_flow = !self.show_signal_flow;
+        }
+
+        ui.separator();
+        let pull_tip = "Requires SC-88Pro MIDI OUT cable and MIDI OUT/THRU set to OUT (power cycle required; disables MIDI THRU).";
+        let menu_resp = ui.menu_button("Pull / Backup", |ui| {
+            ui.label(RichText::new("Live State Pull (RQ1)").size(10.5).weak());
+            for scope in [
+                Sc88ProPullScope::ActiveSession,
+                Sc88ProPullScope::SystemAndEfx,
+                Sc88ProPullScope::ActivePartParams,
+                Sc88ProPullScope::PartGroupA,
+            ] {
+                if ui.button(scope.label()).clicked() {
+                    self.last_archive_slug = scope.slug().to_string();
+                    ctx.push_cmd(Sc88ProCmd::RequestBulkScope(scope));
+                    ctx.set_status(format!("Requested {} from SC-88Pro...", scope.label()));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            ui.label(RichText::new("Raw Bulk Dump Archive (.syx)").size(10.5).weak());
+            for (label, scope) in [
+                ("Archive Active Session (GS 2, .syx)", Sc88ProPullScope::ActiveSession),
+                ("Archive User Instruments (.syx)", Sc88ProPullScope::UserInstruments),
+                ("Archive User Drum Sets (.syx)", Sc88ProPullScope::UserDrumSets),
+                ("Archive User Effects (.syx)", Sc88ProPullScope::UserEffects),
+                ("Archive User Patches (.syx)", Sc88ProPullScope::UserPatches),
+                ("Archive ALL (~25s, .syx)", Sc88ProPullScope::All),
+            ] {
+                if ui.button(label).clicked() {
+                    self.last_archive_slug = scope.slug().to_string();
+                    ctx.push_cmd(Sc88ProCmd::StartRawSyxArchive(scope));
+                    ctx.set_status(format!(
+                        "Archiving {} (.syx) — awaiting DT1 frames...",
+                        scope.label()
+                    ));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            let mut omni = state.omni_device_rx;
+            if ui
+                .checkbox(&mut omni, "Omni Device ID RX")
+                .on_hover_text("Accept incoming DT1 SysEx from any Roland Device ID")
+                .changed()
+            {
+                ctx.push_cmd(Sc88ProCmd::SetOmniDeviceRx(omni));
+            }
+            let mut mode2 = state.double_module_mode;
+            if ui
+                .checkbox(&mut mode2, "Double Module Mode (Mode 2)")
+                .on_hover_text("System Mode Set (00 00 7F): bypasses Global Delay and 2-Band EQ")
+                .changed()
+            {
+                ctx.push_cmd(Sc88ProCmd::SetDoubleModuleMode(mode2));
+            }
+        });
+        menu_resp.response.on_hover_text(pull_tip);
+
+        let cap = state.syx_capture.snapshot();
+        if cap.armed || cap.packet_count > 0 {
+            let kb = (cap.byte_count as f32) / 1024.0;
+            if cap.is_streaming {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100));
+                let prog = match cap.expected_packets {
+                    Some(exp) => format!("RX {}/{exp} pkts • {kb:.1} KB", cap.packet_count),
+                    None => format!("RX {} pkts • {kb:.1} KB", cap.packet_count),
+                };
+                Frame::new()
+                    .fill(Color32::from_rgb(56, 40, 14))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(255, 169, 14)))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(Margin::symmetric(6, 2))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(prog)
+                                .monospace()
+                                .size(10.5)
+                                .color(Color32::from_rgb(255, 220, 145)),
+                        );
+                    });
+            } else if cap.is_complete {
+                Frame::new()
+                    .fill(Color32::from_rgb(20, 48, 34))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(80, 210, 140)))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(Margin::symmetric(6, 2))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("{} pkts • {kb:.1} KB", cap.packet_count))
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(Color32::from_rgb(160, 245, 195)),
+                            );
+                            if ui.small_button("Save Archive .syx").clicked() {
+                                let dir = default_patches_dir();
+                                let ts = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_secs())
+                                    .unwrap_or(0);
+                                let filename = format!(
+                                    "sc88pro_{}_{ts}.syx",
+                                    self.last_archive_slug
+                                );
+                                let path = dir.join(filename);
+                                let bytes = state.syx_capture.bytes();
+                                let res = std::fs::create_dir_all(&dir)
+                                    .and_then(|_| std::fs::write(&path, &bytes));
+                                match res {
+                                    Ok(()) => {
+                                        ctx.set_status(format!(
+                                            "Saved {} ({} bytes) to {}",
+                                            cap.scope_label,
+                                            bytes.len(),
+                                            path.display()
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        ctx.set_status(format!(
+                                            "Failed to save archive: {e}"
+                                        ));
+                                    }
+                                }
+                            }
+                            if ui.small_button("X").on_hover_text("Dismiss capture").clicked() {
+                                state.syx_capture.clear();
+                            }
+                        });
+                    });
+            } else if cap.packet_count == 0
+                && ui
+                    .small_button("RX Idle (Clear)")
+                    .on_hover_text(
+                        "No DT1 packets received yet — check MIDI OUT cable & OUT/THRU switch",
+                    )
+                    .clicked()
+            {
+                state.syx_capture.clear();
+            }
+        }
+    }
+
     fn render_header(&mut self, ui: &mut egui::Ui, ctx: &mut HostUiContext<'_, Sc88Pro>) {
         let state = ctx.device_state().clone();
         let active_part = state.selected_part.min(15);
         let active_tone_label = current_part_voice_label(&state, active_part);
         let current_dev_id = state.device_id;
 
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(5.0, 3.0);
-            for (tab, label) in [
-                (Sc88ProTab::Mixer, "Mixer"),
-                (Sc88ProTab::Browser, "Browser"),
-                (Sc88ProTab::PartSynth, "Part Synth"),
-                (Sc88ProTab::DrumEditor, "Drum Editor"),
-                (Sc88ProTab::Performance, "Perf"),
-                (Sc88ProTab::Efx, "EFX"),
-                (Sc88ProTab::GlobalRevCho, "Rev & Cho"),
-                (Sc88ProTab::GlobalDelayEq, "Delay & EQ"),
-            ] {
-                let is_active = self.active_tab == tab;
-                let text = if is_active {
-                    RichText::new(label).strong().color(Color32::WHITE)
-                } else {
-                    RichText::new(label).color(Color32::from_gray(195))
-                };
-                if ui.selectable_label(is_active, text).clicked() && !is_active {
-                    self.active_tab = tab;
-                    if tab == Sc88ProTab::Browser {
-                        self.focus_browser_on_part(&state, active_part);
-                    } else if tab == Sc88ProTab::DrumEditor {
-                        if let Some(m) = state.parts[usize::from(active_part)]
-                            .effective_rhythm_mode()
-                            .drum_map_index()
-                        {
-                            ctx.push_cmd(Sc88ProCmd::SelectDrumNote {
-                                map: m,
-                                note: state.selected_drum_note & 0x7F,
-                            });
-                        }
-                    }
-                    ctx.unlatch_context_bank();
-                }
-            }
-
-            ui.separator();
-
-            Frame::new()
-                .fill(Color32::from_rgb(26, 30, 38))
-                .stroke(Stroke::new(1.0, Color32::from_rgb(56, 68, 86)))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::symmetric(6, 2))
-                .show(ui, |ui| {
-                    let badge_max = ui.available_width().clamp(60.0, 175.0);
-                    ui.set_max_width(badge_max);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(format!(
-                                "P{:02}: {active_tone_label}",
-                                active_part + 1
-                            ))
-                            .strong()
-                            .size(11.0)
-                            .color(Color32::from_rgb(170, 215, 255)),
-                        )
-                        .truncate(),
-                    );
-                });
-
-            ui.separator();
-
-            ui.label(RichText::new("Dev ID:").weak());
-            let mut new_dev_id: Option<u8> = None;
-            egui::ComboBox::from_id_salt("sc88pro_device_id")
-                .selected_text(format!("{} (0x{:02X})", current_dev_id + 1, current_dev_id))
-                .width(74.0)
-                .show_ui(ui, |ui| {
-                    for id in 0u8..=0x1Fu8 {
-                        let label = format!("{} (0x{id:02X})", id + 1);
-                        if ui.selectable_label(current_dev_id == id, label).clicked() {
-                            new_dev_id = Some(id);
-                        }
-                    }
-                });
-
-            if let Some(id) = new_dev_id {
-                if id != current_dev_id {
-                    ctx.push_cmd(Sc88ProCmd::SetDeviceId { device_id: id });
-                    ctx.set_status(format!("Roland Device ID set to {} (0x{id:02X})", id + 1));
-                }
-            }
-
-            ui.separator();
-            if ui
-                .add(egui::Button::new("Flow").selected(self.show_signal_flow))
-                .on_hover_text("Toggle live multitimbral signal-flow & EFX topology diagram")
-                .clicked()
-            {
-                self.show_signal_flow = !self.show_signal_flow;
-            }
-
-            ui.separator();
-            let pull_tip = "Requires SC-88Pro MIDI OUT cable and MIDI OUT/THRU set to OUT (power cycle required; disables MIDI THRU).";
-            let menu_resp = ui.menu_button("Pull / Backup", |ui| {
-                ui.label(RichText::new("Live State Pull (RQ1)").size(10.5).weak());
-                for scope in [
-                    Sc88ProPullScope::ActiveSession,
-                    Sc88ProPullScope::SystemAndEfx,
-                    Sc88ProPullScope::ActivePartParams,
-                    Sc88ProPullScope::PartGroupA,
-                ] {
-                    if ui.button(scope.label()).clicked() {
-                        self.last_archive_slug = scope.slug().to_string();
-                        ctx.push_cmd(Sc88ProCmd::RequestBulkScope(scope));
-                        ctx.set_status(format!("Requested {} from SC-88Pro...", scope.label()));
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                ui.label(RichText::new("Raw Bulk Dump Archive (.syx)").size(10.5).weak());
-                for (label, scope) in [
-                    ("Archive Active Session (GS 2, .syx)", Sc88ProPullScope::ActiveSession),
-                    ("Archive User Instruments (.syx)", Sc88ProPullScope::UserInstruments),
-                    ("Archive User Drum Sets (.syx)", Sc88ProPullScope::UserDrumSets),
-                    ("Archive User Effects (.syx)", Sc88ProPullScope::UserEffects),
-                    ("Archive User Patches (.syx)", Sc88ProPullScope::UserPatches),
-                    ("Archive ALL (~25s, .syx)", Sc88ProPullScope::All),
-                ] {
-                    if ui.button(label).clicked() {
-                        self.last_archive_slug = scope.slug().to_string();
-                        ctx.push_cmd(Sc88ProCmd::StartRawSyxArchive(scope));
-                        ctx.set_status(format!(
-                            "Archiving {} (.syx) — awaiting DT1 frames...",
-                            scope.label()
-                        ));
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                let mut omni = state.omni_device_rx;
-                if ui
-                    .checkbox(&mut omni, "Omni Device ID RX")
-                    .on_hover_text("Accept incoming DT1 SysEx from any Roland Device ID")
-                    .changed()
-                {
-                    ctx.push_cmd(Sc88ProCmd::SetOmniDeviceRx(omni));
-                }
-                let mut mode2 = state.double_module_mode;
-                if ui
-                    .checkbox(&mut mode2, "Double Module Mode (Mode 2)")
-                    .on_hover_text("System Mode Set (00 00 7F): bypasses Global Delay and 2-Band EQ")
-                    .changed()
-                {
-                    ctx.push_cmd(Sc88ProCmd::SetDoubleModuleMode(mode2));
-                }
+        if ui.available_width() < 860.0 {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(5.0, 3.0);
+                self.render_header_tabs(ui, &state, active_part, ctx);
             });
-            menu_resp.response.on_hover_text(pull_tip);
-
-            let cap = state.syx_capture.snapshot();
-            if cap.armed || cap.packet_count > 0 {
-                let kb = (cap.byte_count as f32) / 1024.0;
-                if cap.is_streaming {
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(100));
-                    let prog = match cap.expected_packets {
-                        Some(exp) => format!("RX {}/{exp} pkts • {kb:.1} KB", cap.packet_count),
-                        None => format!("RX {} pkts • {kb:.1} KB", cap.packet_count),
-                    };
-                    Frame::new()
-                        .fill(Color32::from_rgb(56, 40, 14))
-                        .stroke(Stroke::new(1.0, Color32::from_rgb(255, 169, 14)))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::symmetric(6, 2))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(prog)
-                                    .monospace()
-                                    .size(10.5)
-                                    .color(Color32::from_rgb(255, 220, 145)),
-                            );
-                        });
-                } else if cap.is_complete {
-                    Frame::new()
-                        .fill(Color32::from_rgb(20, 48, 34))
-                        .stroke(Stroke::new(1.0, Color32::from_rgb(80, 210, 140)))
-                        .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::symmetric(6, 2))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!("{} pkts • {kb:.1} KB", cap.packet_count))
-                                        .monospace()
-                                        .size(10.5)
-                                        .color(Color32::from_rgb(160, 245, 195)),
-                                );
-                                if ui.small_button("Save Archive .syx").clicked() {
-                                    let dir = default_patches_dir();
-                                    let ts = std::time::SystemTime::now()
-                                        .duration_since(std::time::UNIX_EPOCH)
-                                        .map(|d| d.as_secs())
-                                        .unwrap_or(0);
-                                    let filename = format!(
-                                        "sc88pro_{}_{ts}.syx",
-                                        self.last_archive_slug
-                                    );
-                                    let path = dir.join(filename);
-                                    let bytes = state.syx_capture.bytes();
-                                    let res = std::fs::create_dir_all(&dir)
-                                        .and_then(|_| std::fs::write(&path, &bytes));
-                                    match res {
-                                        Ok(()) => {
-                                            ctx.set_status(format!(
-                                                "Saved {} ({} bytes) to {}",
-                                                cap.scope_label,
-                                                bytes.len(),
-                                                path.display()
-                                            ));
-                                        }
-                                        Err(e) => {
-                                            ctx.set_status(format!(
-                                                "Failed to save archive: {e}"
-                                            ));
-                                        }
-                                    }
-                                }
-                                if ui.small_button("X").on_hover_text("Dismiss capture").clicked() {
-                                    state.syx_capture.clear();
-                                }
-                            });
-                        });
-                } else if cap.packet_count == 0
-                    && ui
-                        .small_button("RX Idle (Clear)")
-                        .on_hover_text(
-                            "No DT1 packets received yet — check MIDI OUT cable & OUT/THRU switch",
-                        )
-                        .clicked()
-                {
-                    state.syx_capture.clear();
-                }
-            }
-        });
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(5.0, 3.0);
+                self.render_header_controls(
+                    ui,
+                    &state,
+                    active_part,
+                    &active_tone_label,
+                    current_dev_id,
+                    ctx,
+                );
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(5.0, 3.0);
+                self.render_header_tabs(ui, &state, active_part, ctx);
+                ui.separator();
+                self.render_header_controls(
+                    ui,
+                    &state,
+                    active_part,
+                    &active_tone_label,
+                    current_dev_id,
+                    ctx,
+                );
+            });
+        }
     }
 }
 

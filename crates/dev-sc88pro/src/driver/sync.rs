@@ -4,13 +4,16 @@ use midi_host_core::{OutboundQueue, SyncScope, SynthDevice};
 
 use crate::data::catalog;
 use crate::protocol::{
-    drum_setup_addr, encode_cc, encode_gs_dt1, encode_master_tune, encode_patch_name,
-    encode_pitch_offset_fine, encode_voice_reserve, part_ctrl_addr_mid, part_ext_addr_mid,
-    part_patch_addr_mid, sanitize_patch_name, sanitize_patch_name_bytes, sanitize_voice_reserves,
+    drum_setup_addr, encode_cc, encode_gs_dt1, encode_master_tune, encode_part_group_dt1,
+    encode_patch_name, encode_pitch_offset_fine, encode_voice_reserve, part_ctrl_addr_mid,
+    part_ext_addr_mid, part_patch_addr_mid, sanitize_patch_name, sanitize_patch_name_bytes,
+    sanitize_voice_reserves,
 };
-use crate::scale_tuning::encode_part_scale_tuning;
+use crate::scale_tuning::scale_cent_to_wire;
+use crate::state::user_memory::sanitize_ascii_len;
 use crate::state::{
-    DrumNoteField, DrumNoteParams, ModDest, ModSource, PartModMatrix, RxSwitch, Sc88ProState,
+    DrumNoteField, DrumNoteParams, ModDest, ModSource, PartModMatrix, PartState, RxSwitch,
+    Sc88ProState,
 };
 
 use super::params::{
@@ -89,26 +92,29 @@ fn emit_macro_group_diff(
     }
 }
 
-fn emit_part_diff(
-    from: &Sc88ProState,
+pub(super) fn emit_part_diff_for_slice(
+    from_parts: &[PartState; 16],
     to: &Sc88ProState,
     part_idx: u8,
+    group_b: bool,
     force_tone: bool,
     force_efx_toggle: bool,
     out: &mut OutboundQueue,
 ) {
-    let p = &to.parts[usize::from(part_idx)];
-    let fp = &from.parts[usize::from(part_idx)];
+    let to_parts = if group_b { &to.parts_b } else { &to.parts };
+    let p = &to_parts[usize::from(part_idx)];
+    let fp = &from_parts[usize::from(part_idx)];
+    let msb = if group_b && to.port == 0 { 0x50 } else { 0x40 };
     let mid = part_patch_addr_mid(part_idx);
     let ctrl = part_ctrl_addr_mid(part_idx);
     let ext = part_ext_addr_mid(part_idx);
 
-    emit_dt1_if_diff(to, [0x40, mid, 0x02], p.midi_channel, fp.midi_channel, out);
+    emit_dt1_if_diff(to, [msb, mid, 0x02], p.midi_channel, fp.midi_channel, out);
     let rhythm_changed = p.effective_rhythm_mode() != fp.effective_rhythm_mode();
     if rhythm_changed {
         emit_dt1_always(
             to,
-            [0x40, mid, 0x15],
+            [msb, mid, 0x15],
             p.effective_rhythm_mode().as_u8(),
             false,
             out,
@@ -122,62 +128,83 @@ fn emit_part_diff(
         || p.program != fp.program
     {
         if force_tone || p.map != fp.map {
-            emit_dt1_always(to, [0x40, ext, 0x00], p.map.bank_lsb(), true, out);
+            emit_dt1_always(to, [msb, ext, 0x00], p.map.bank_lsb(), true, out);
         }
         out.push(encode_gs_dt1(
             to.port,
             to.device_id,
-            [0x40, mid, 0x00],
+            [msb, mid, 0x00],
             &[p.bank_msb, p.program],
             true,
         ));
     }
 
-    emit_dt1_if_diff(to, [0x40, mid, 0x16], p.key_shift, fp.key_shift, out);
+    emit_dt1_if_diff(to, [msb, mid, 0x16], p.key_shift, fp.key_shift, out);
     if p.pitch_offset_fine_tenths != fp.pitch_offset_fine_tenths {
-        out.push(encode_pitch_offset_fine(
-            to.port,
-            to.device_id,
-            part_idx,
-            p.pitch_offset_fine_tenths,
-        ));
+        if group_b {
+            let nibs = crate::protocol::pitch_offset_fine_tenths_to_nibbles(
+                p.pitch_offset_fine_tenths,
+            );
+            out.push(encode_part_group_dt1(
+                to.port,
+                to.device_id,
+                true,
+                mid,
+                0x17,
+                &nibs,
+                true,
+            ));
+        } else {
+            out.push(encode_pitch_offset_fine(
+                to.port,
+                to.device_id,
+                part_idx,
+                p.pitch_offset_fine_tenths,
+            ));
+        }
     }
     if p.fine_tune != fp.fine_tune {
         out.push(encode_gs_dt1(
             to.port,
             to.device_id,
-            [0x40, mid, 0x2A],
+            [msb, mid, 0x2A],
             &[p.fine_tune, 0x00],
             true,
         ));
     }
+    let ch_port = if group_b && to.double_module_mode {
+        1
+    } else {
+        to.port
+    };
     if p.midi_channel < 16 {
         let ch_changed = p.midi_channel != fp.midi_channel;
         if p.portamento_on != fp.portamento_on || (ch_changed && p.portamento_on) {
             out.push_ordered(encode_cc(
-                to.port,
+                ch_port,
                 p.midi_channel,
                 65,
                 if p.portamento_on { 127 } else { 0 },
             ));
         }
         if p.portamento_time != fp.portamento_time || (ch_changed && p.portamento_time > 0) {
-            out.push_ordered(encode_cc(to.port, p.midi_channel, 5, p.portamento_time));
+            out.push_ordered(encode_cc(ch_port, p.midi_channel, 5, p.portamento_time));
         }
     }
-    let to_eff_level = Sc88Pro::effective_part_level(to, part_idx);
-    let from_eff_level = Sc88Pro::effective_part_level(from, part_idx);
-    emit_dt1_if_diff(to, [0x40, mid, 0x19], to_eff_level, from_eff_level, out);
+    let to_eff_level = effective_level_on_slice(to_parts, part_idx);
+    let from_eff_level = effective_level_on_slice(from_parts, part_idx);
+    emit_dt1_if_diff(to, [msb, mid, 0x19], to_eff_level, from_eff_level, out);
     emit_dt1_if_diff(
         to,
-        [0x40, mid, 0x1C],
+        [msb, mid, 0x1C],
         p.effective_pan_byte(),
         fp.effective_pan_byte(),
         out,
     );
+    let mut temp_from = to.clone_single_part(from_parts, part_idx);
+    let mut temp_to = to.clone_single_part(to_parts, part_idx);
     for spec in PART_PARAM_SPECS {
         let id = (spec.make_id)(part_idx);
-        // RxChannel, RhythmMap, Level, and EfxEnabled have dedicated ordering/routing logic above or below.
         if matches!(
             id,
             Sc88ProParamId::PartRxChannel(_)
@@ -187,12 +214,23 @@ fn emit_part_diff(
         ) {
             continue;
         }
-        if let Some(addr) = Sc88Pro::param_gs_address(&id) {
-            let tv = Sc88Pro::get_param_raw(to, &id).unwrap_or(0);
-            let fv = Sc88Pro::get_param_raw(from, &id).unwrap_or(0);
+        // Double Module Mode (MODE-2) hardware bypasses Part EQ On/Off and Output Assign
+        if to.double_module_mode
+            && matches!(
+                id,
+                Sc88ProParamId::PartEqEnabled(_) | Sc88ProParamId::PartOutputAssign(_)
+            )
+        {
+            continue;
+        }
+        if let Some(mut addr) = Sc88Pro::param_gs_address(&id) {
+            addr[0] = msb;
+            let tv = Sc88Pro::get_param_raw(&temp_to, &id).unwrap_or(0);
+            let fv = Sc88Pro::get_param_raw(&temp_from, &id).unwrap_or(0);
             emit_dt1_if_diff(to, addr, tv, fv, out);
         }
     }
+    let _ = (&mut temp_from, &mut temp_to);
     for src in ModSource::ALL {
         for dst in ModDest::ALL {
             let to_v = if src == ModSource::Bend && dst == ModDest::Pitch {
@@ -207,7 +245,7 @@ fn emit_part_diff(
             };
             emit_dt1_if_diff(
                 to,
-                [0x40, ctrl, PartModMatrix::addr_lsb(src, dst)],
+                [msb, ctrl, PartModMatrix::addr_lsb(src, dst)],
                 to_v,
                 from_v,
                 out,
@@ -215,35 +253,80 @@ fn emit_part_diff(
         }
     }
     if force_efx_toggle || p.efx_enabled != fp.efx_enabled {
-        if let Some(addr) = Sc88Pro::param_gs_address(&Sc88ProParamId::PartEfxEnabled(part_idx)) {
+        if let Some(mut addr) =
+            Sc88Pro::param_gs_address(&Sc88ProParamId::PartEfxEnabled(part_idx))
+        {
+            addr[0] = msb;
             emit_dt1_always(to, addr, u8::from(p.efx_enabled), true, out);
         }
     }
     for &sw in &RxSwitch::ALL {
         emit_dt1_if_diff(
             to,
-            [0x40, mid, sw.addr_lsb()],
+            [msb, mid, sw.addr_lsb()],
             u8::from(p.rx_filters.get(sw)),
             u8::from(fp.rx_filters.get(sw)),
             out,
         );
     }
     if p.scale_tuning != fp.scale_tuning {
-        out.push(encode_part_scale_tuning(
+        let data: [u8; 12] = std::array::from_fn(|i| scale_cent_to_wire(p.scale_tuning[i]));
+        out.push(encode_gs_dt1(
             to.port,
             to.device_id,
-            part_idx,
-            &p.scale_tuning,
+            [msb, mid, 0x40],
+            &data,
+            true,
         ));
     }
 }
 
-pub(super) fn sanitize_state_impl(state: &mut Sc88ProState) {
-    state.device_id = state.device_id.min(0x1F);
-    state.port = state.port.min(1);
-    state.selected_part = state.selected_part.min(15);
+fn effective_level_on_slice(parts: &[PartState; 16], part: u8) -> u8 {
+    if part >= 16 {
+        return 0;
+    }
+    let any_solo = parts.iter().any(|p| p.soloed);
+    let p = &parts[usize::from(part)];
+    if p.muted || (any_solo && !p.soloed) {
+        0
+    } else {
+        p.level
+    }
+}
 
-    for p in &mut state.parts {
+trait PartViewHelper {
+    fn clone_single_part(&self, slice: &[PartState; 16], part_idx: u8) -> Sc88ProState;
+}
+
+impl PartViewHelper for Sc88ProState {
+    fn clone_single_part(&self, slice: &[PartState; 16], part_idx: u8) -> Sc88ProState {
+        let mut s = Sc88ProState::default();
+        s.parts[usize::from(part_idx)] = slice[usize::from(part_idx)].clone();
+        s
+    }
+}
+
+fn emit_part_diff(
+    from: &Sc88ProState,
+    to: &Sc88ProState,
+    part_idx: u8,
+    force_tone: bool,
+    force_efx_toggle: bool,
+    out: &mut OutboundQueue,
+) {
+    emit_part_diff_for_slice(
+        &from.parts,
+        to,
+        part_idx,
+        false,
+        force_tone,
+        force_efx_toggle,
+        out,
+    );
+}
+
+fn sanitize_part_slice(parts: &mut [PartState; 16]) {
+    for p in parts {
         p.midi_channel = p.midi_channel.min(16);
         p.bank_msb &= 0x7F;
         p.program &= 0x7F;
@@ -289,6 +372,17 @@ pub(super) fn sanitize_state_impl(state: &mut Sc88ProState) {
             *c = (*c).clamp(-64, 63);
         }
     }
+}
+
+pub(super) fn sanitize_state_impl(state: &mut Sc88ProState) {
+    state.device_id = state.device_id.min(0x1F);
+    state.port = state.port.min(1);
+    state.selected_part = state.selected_part.min(15);
+
+    sanitize_part_slice(&mut state.parts);
+    sanitize_part_slice(&mut state.parts_b);
+    state.user_memory.sanitize();
+    state.lcd_text = sanitize_ascii_len(&state.lcd_text, 32);
 
     state.system.master_tune_tenths = state.system.master_tune_tenths.clamp(-1000, 1000);
     state.system.master_volume &= 0x7F;
@@ -411,10 +505,13 @@ pub(super) fn diff_states_impl(
     emit_macro_group_diff(from, to, &CHORUS_SPECS[0], &CHORUS_SPECS[1..], out);
     emit_macro_group_diff(from, to, &DELAY_SPECS[0], &DELAY_SPECS[1..], out);
 
-    for spec in EQ_SPECS {
-        let tv = Sc88Pro::get_param_raw(to, &spec.id).unwrap_or(0);
-        let fv = Sc88Pro::get_param_raw(from, &spec.id).unwrap_or(0);
-        emit_dt1_if_diff(to, spec.addr, tv, fv, out);
+    // Global 2-Band EQ (40 02 00..03) is bypassed by SC-88Pro hardware in Double Module Mode
+    if !to.double_module_mode {
+        for spec in EQ_SPECS {
+            let tv = Sc88Pro::get_param_raw(to, &spec.id).unwrap_or(0);
+            let fv = Sc88Pro::get_param_raw(from, &spec.id).unwrap_or(0);
+            emit_dt1_if_diff(to, spec.addr, tv, fv, out);
+        }
     }
 
     let efx_type_changed =
@@ -458,6 +555,20 @@ pub(super) fn diff_states_impl(
 
     for part_idx in 0u8..16u8 {
         emit_part_diff(from, to, part_idx, false, false, out);
+    }
+
+    if to.double_module_mode || to.parts_b != from.parts_b {
+        for part_idx in 0u8..16u8 {
+            emit_part_diff_for_slice(
+                &from.parts_b,
+                to,
+                part_idx,
+                true,
+                false,
+                false,
+                out,
+            );
+        }
     }
 
     for map in 0u8..2u8 {

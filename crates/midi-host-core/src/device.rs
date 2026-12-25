@@ -59,6 +59,21 @@ impl<P> IngestOutcome<P> {
     }
 }
 
+/// Static capabilities and MIDI port layout descriptor for a [`SynthDevice`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceDescriptor {
+    /// Human-readable labels for each logical MIDI output port (`port = 0, 1, ...`).
+    pub midi_output_ports: &'static [&'static str],
+}
+
+impl Default for DeviceDescriptor {
+    fn default() -> Self {
+        Self {
+            midi_output_ports: &["MIDI Out"],
+        }
+    }
+}
+
 /// Hardware synthesizer driver contract decoupled from GUI and MIDI I/O.
 pub trait SynthDevice: Send + Sync + 'static {
     /// Complete serializable snapshot of the hardware synthesizer state.
@@ -78,6 +93,16 @@ pub trait SynthDevice: Send + Sync + 'static {
 
     /// Vendor string reported to plugin hosts and UI metadata.
     fn vendor(&self) -> &'static str;
+
+    /// Returns static device capabilities and logical MIDI output port labels.
+    fn descriptor(&self) -> DeviceDescriptor {
+        DeviceDescriptor::default()
+    }
+
+    /// Returns `true` when secondary MIDI output port (`port == 1`) should be exposed in host UI.
+    fn secondary_output_port_active(&self, _state: &Self::State) -> bool {
+        false
+    }
 
     /// Default SysEx pacing cooldown in milliseconds for this device.
     fn default_sysex_cooldown_ms(&self) -> u32 {
