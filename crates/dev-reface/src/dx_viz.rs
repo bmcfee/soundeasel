@@ -547,6 +547,66 @@ pub enum HarmonicityClass {
     Inharmonic,
 }
 
+/// Deterministic vertical lane & bounding rectangle for one operator pin on the Ratio & Sideband Ruler.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RulerPinLayout {
+    pub op_idx: usize,
+    pub anchor_x: f32,
+    pub lane: usize,
+    pub min_x: f32,
+    pub min_y: f32,
+    pub max_x: f32,
+    pub max_y: f32,
+}
+
+/// Assigns deterministic, pairwise non-overlapping vertical lanes for `(op_idx, anchor_x, pill_width)`
+/// operator pins along the Ratio & Sideband Ruler horizontal range `[min_x, max_x]`.
+pub fn compute_ruler_pin_lanes(
+    pins: &[(usize, f32, f32)],
+    base_y: f32,
+    lane_height: f32,
+    pill_height: f32,
+    min_x: f32,
+    max_x: f32,
+) -> Vec<RulerPinLayout> {
+    let mut placed: Vec<RulerPinLayout> = Vec::with_capacity(pins.len());
+    let span_w = (max_x - min_x).max(1.0);
+    const H_PAD: f32 = 2.0;
+
+    for &(op_idx, anchor_x, raw_w) in pins {
+        let pill_w = raw_w.clamp(12.0, span_w);
+        let max_left = (max_x - pill_w).max(min_x);
+        let pill_min_x = (anchor_x - pill_w * 0.5).clamp(min_x, max_left);
+        let pill_max_x = (pill_min_x + pill_w).min(max_x);
+
+        let mut lane = 0usize;
+        loop {
+            let collides = placed.iter().any(|existing| {
+                existing.lane == lane
+                    && !(pill_max_x + H_PAD <= existing.min_x
+                        || pill_min_x >= existing.max_x + H_PAD)
+            });
+            if !collides {
+                break;
+            }
+            lane += 1;
+        }
+
+        let pill_min_y = base_y + (lane as f32) * lane_height;
+        placed.push(RulerPinLayout {
+            op_idx,
+            anchor_x,
+            lane,
+            min_x: pill_min_x,
+            min_y: pill_min_y,
+            max_x: pill_max_x,
+            max_y: pill_min_y + pill_height,
+        });
+    }
+
+    placed
+}
+
 fn make_sideband(
     signed_freq_hz: f32,
     amplitude: f32,
@@ -1146,5 +1206,36 @@ mod tests {
         );
         assert!(!sbs_comp.is_empty());
         assert!(sbs_comp.len() <= 96);
+    }
+
+    #[test]
+    fn compute_ruler_pin_lanes_stacks_coincident_ops_without_overlap() {
+        let pins = [
+            (0usize, 150.0, 56.0),
+            (1, 150.0, 56.0),
+            (2, 150.0, 56.0),
+            (3, 150.0, 56.0),
+        ];
+        let layouts = compute_ruler_pin_lanes(&pins, 10.0, 13.5, 12.5, 20.0, 400.0);
+        assert_eq!(layouts.len(), 4);
+        for (i, l) in layouts.iter().enumerate() {
+            assert_eq!(l.op_idx, i);
+            assert_eq!(l.lane, i);
+            assert!((l.anchor_x - 150.0).abs() < 1e-4);
+        }
+        for i in 0..4 {
+            for j in (i + 1)..4 {
+                let overlap_x =
+                    layouts[i].min_x < layouts[j].max_x && layouts[j].min_x < layouts[i].max_x;
+                let overlap_y =
+                    layouts[i].min_y < layouts[j].max_y && layouts[j].min_y < layouts[i].max_y;
+                assert!(
+                    !(overlap_x && overlap_y),
+                    "pins {i} and {j} overlapped: {:?} vs {:?}",
+                    layouts[i],
+                    layouts[j]
+                );
+            }
+        }
     }
 }

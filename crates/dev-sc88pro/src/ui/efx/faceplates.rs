@@ -5,12 +5,13 @@ use midi_host_ui::HostUiContext;
 
 use crate::data::{EfxAlgorithm, EfxParameter};
 use crate::driver::Sc88Pro;
+use crate::sc88pro_viz::is_efx_post_eq_or_output;
 use crate::state::Sc88ProState;
 
-use super::board::{render_draggable_rack, BoardPanel, PanelBody};
+use super::board::{render_hardware_rack, BoardPanel, EmbeddedStagePlot, PanelBody, RackChainMode};
 use super::format::{
     boss_theme_chorus, boss_theme_delay, boss_theme_eq, boss_theme_lofi, boss_theme_out,
-    boss_theme_pitch, boss_theme_rotary, boss_theme_trem, boss_theme_wah, is_post_eq_or_output,
+    boss_theme_pitch, boss_theme_rotary, boss_theme_trem, boss_theme_wah,
 };
 use super::racks::{
     make_param_panel, render_parallel_dual_rack, render_series_pedalboard,
@@ -67,7 +68,7 @@ fn render_stereo_eq_rack(
                 accent: Color32::from_rgb(95, 195, 250),
             },
             header_switch: None,
-            static_led: None,
+            embedded_plot: EmbeddedStagePlot::None,
             max_width: 150.0,
             est_size: Vec2::new(134.0, 154.0),
             body: PanelBody::EqShelfBand {
@@ -82,7 +83,7 @@ fn render_stereo_eq_rack(
                 accent: Color32::from_rgb(100, 222, 155),
             },
             header_switch: None,
-            static_led: None,
+            embedded_plot: EmbeddedStagePlot::None,
             max_width: 210.0,
             est_size: Vec2::new(194.0, 154.0),
             body: PanelBody::EqMidBand {
@@ -98,7 +99,7 @@ fn render_stereo_eq_rack(
                 accent: Color32::from_rgb(242, 204, 82),
             },
             header_switch: None,
-            static_led: None,
+            embedded_plot: EmbeddedStagePlot::None,
             max_width: 210.0,
             est_size: Vec2::new(194.0, 154.0),
             body: PanelBody::EqMidBand {
@@ -114,7 +115,7 @@ fn render_stereo_eq_rack(
                 accent: Color32::from_rgb(248, 132, 98),
             },
             header_switch: None,
-            static_led: None,
+            embedded_plot: EmbeddedStagePlot::None,
             max_width: 150.0,
             est_size: Vec2::new(134.0, 154.0),
             body: PanelBody::EqShelfBand {
@@ -126,7 +127,7 @@ fn render_stereo_eq_rack(
             title: "OUTPUT".to_string(),
             theme: boss_theme_out(),
             header_switch: None,
-            static_led: None,
+            embedded_plot: EmbeddedStagePlot::None,
             max_width: 120.0,
             est_size: Vec2::new(108.0, 154.0),
             body: PanelBody::SingleKnob {
@@ -136,7 +137,7 @@ fn render_stereo_eq_rack(
         },
     ];
 
-    render_draggable_rack(
+    render_hardware_rack(
         ui,
         device,
         state,
@@ -144,7 +145,7 @@ fn render_stereo_eq_rack(
         "01: STEREO-EQ — 4-BAND PARAMETRIC EQUALIZER",
         boss_theme_eq().accent,
         rack_w,
-        false,
+        RackChainMode::None,
         board,
         panels,
         |_| {},
@@ -169,7 +170,7 @@ fn render_spectrum_graphic_eq(
             title: "8-BAND GRAPHIC EQ".to_string(),
             theme,
             header_switch: None,
-            static_led: Some(true),
+            embedded_plot: EmbeddedStagePlot::None,
             max_width: 470.0,
             est_size: Vec2::new(450.0, 195.0),
             body: PanelBody::SpectrumBands { algo },
@@ -178,7 +179,7 @@ fn render_spectrum_graphic_eq(
             title: "SHAPE & OUTPUT".to_string(),
             theme: boss_theme_out(),
             header_switch: None,
-            static_led: None,
+            embedded_plot: EmbeddedStagePlot::None,
             max_width: 220.0,
             est_size: Vec2::new(206.0, 165.0),
             body: PanelBody::SpectrumOut {
@@ -189,7 +190,7 @@ fn render_spectrum_graphic_eq(
         },
     ];
 
-    render_draggable_rack(
+    render_hardware_rack(
         ui,
         device,
         state,
@@ -197,7 +198,7 @@ fn render_spectrum_graphic_eq(
         "02: SPECTRUM — 8-BAND GRAPHIC EQUALIZER",
         theme.accent,
         rack_w,
-        false,
+        RackChainMode::None,
         board,
         panels,
         |_| {},
@@ -233,7 +234,7 @@ fn render_autowah_pedal(
     let out: Vec<&EfxParameter> = algo
         .parameters
         .iter()
-        .filter(|p| is_post_eq_or_output(&p.name))
+        .filter(|p| is_efx_post_eq_or_output(&p.name))
         .collect();
 
     let panels = vec![
@@ -241,24 +242,32 @@ fn render_autowah_pedal(
             "FILTER & ENVELOPE",
             aw,
             None,
-            Some(true),
+            EmbeddedStagePlot::Bode,
             filter_env,
             "",
             rack_w,
         ),
-        make_param_panel("AUTO LFO", boss_theme_trem(), None, None, lfo, "", rack_w),
+        make_param_panel(
+            "AUTO LFO",
+            boss_theme_trem(),
+            None,
+            EmbeddedStagePlot::None,
+            lfo,
+            "",
+            rack_w,
+        ),
         make_param_panel(
             "TONE & OUTPUT",
             boss_theme_out(),
             None,
-            None,
+            EmbeddedStagePlot::None,
             out,
             "",
             rack_w,
         ),
     ];
 
-    render_draggable_rack(
+    render_hardware_rack(
         ui,
         device,
         state,
@@ -266,7 +275,7 @@ fn render_autowah_pedal(
         "08: AUTO WAH — DYNAMIC FILTER",
         aw.accent,
         rack_w,
-        false,
+        RackChainMode::None,
         board,
         panels,
         |_| {},
@@ -298,7 +307,7 @@ fn render_rotary_cabinet(
         .parameters
         .iter()
         .filter(|p| {
-            matches!(p.name.as_str(), "Speed" | "Separate") || is_post_eq_or_output(&p.name)
+            matches!(p.name.as_str(), "Speed" | "Separate") || is_efx_post_eq_or_output(&p.name)
         })
         .collect();
 
@@ -311,24 +320,32 @@ fn render_rotary_cabinet(
             "WOOFER (LOW ROTOR)",
             woofer_theme,
             None,
-            None,
+            EmbeddedStagePlot::None,
             low_params,
             "",
             rack_w,
         ),
-        make_param_panel("HORN (HIGH ROTOR)", rt, None, None, hi_params, "", rack_w),
+        make_param_panel(
+            "HORN (HIGH ROTOR)",
+            rt,
+            None,
+            EmbeddedStagePlot::None,
+            hi_params,
+            "",
+            rack_w,
+        ),
         make_param_panel(
             "MOTOR, EQ & OUT",
             boss_theme_out(),
             None,
-            None,
+            EmbeddedStagePlot::None,
             motor_out,
             "",
             rack_w,
         ),
     ];
 
-    render_draggable_rack(
+    render_hardware_rack(
         ui,
         device,
         state,
@@ -336,7 +353,7 @@ fn render_rotary_cabinet(
         "09: ROTARY — DUAL-ROTOR SPEAKER CABINET",
         rt.accent,
         rack_w,
-        false,
+        RackChainMode::None,
         board,
         panels,
         |_| {},
@@ -367,7 +384,7 @@ fn render_hexa_chorus_pedal(
     let out: Vec<&EfxParameter> = algo
         .parameters
         .iter()
-        .filter(|p| is_post_eq_or_output(&p.name))
+        .filter(|p| is_efx_post_eq_or_output(&p.name))
         .collect();
 
     let dev_theme = BossTheme {
@@ -375,20 +392,36 @@ fn render_hexa_chorus_pedal(
         accent: Color32::from_rgb(125, 195, 255),
     };
     let panels = vec![
-        make_param_panel("CHORUS CORE", cho, None, Some(true), core, "", rack_w),
-        make_param_panel("6-VOICE SPREAD", dev_theme, None, None, dev, "", rack_w),
+        make_param_panel(
+            "CHORUS CORE",
+            cho,
+            None,
+            EmbeddedStagePlot::None,
+            core,
+            "",
+            rack_w,
+        ),
+        make_param_panel(
+            "6-VOICE SPREAD",
+            dev_theme,
+            None,
+            EmbeddedStagePlot::None,
+            dev,
+            "",
+            rack_w,
+        ),
         make_param_panel(
             "TONE & OUTPUT",
             boss_theme_out(),
             None,
-            None,
+            EmbeddedStagePlot::None,
             out,
             "",
             rack_w,
         ),
     ];
 
-    render_draggable_rack(
+    render_hardware_rack(
         ui,
         device,
         state,
@@ -396,7 +429,7 @@ fn render_hexa_chorus_pedal(
         "16: HEXA CHORUS — 6-VOICE CHORUS",
         cho.accent,
         rack_w,
-        false,
+        RackChainMode::None,
         board,
         panels,
         |_| {},
@@ -428,24 +461,40 @@ fn render_tremolo_chorus_pedal(
     let out_p: Vec<&EfxParameter> = algo
         .parameters
         .iter()
-        .filter(|p| is_post_eq_or_output(&p.name))
+        .filter(|p| is_efx_post_eq_or_output(&p.name))
         .collect();
 
     let panels = vec![
-        make_param_panel("CHORUS", cho, None, Some(true), cho_p, "", rack_w),
-        make_param_panel("TREMOLO", trem, None, Some(true), trem_p, "", rack_w),
+        make_param_panel(
+            "CHORUS",
+            cho,
+            None,
+            EmbeddedStagePlot::None,
+            cho_p,
+            "",
+            rack_w,
+        ),
+        make_param_panel(
+            "TREMOLO",
+            trem,
+            None,
+            EmbeddedStagePlot::None,
+            trem_p,
+            "",
+            rack_w,
+        ),
         make_param_panel(
             "TONE & OUTPUT",
             boss_theme_out(),
             None,
-            None,
+            EmbeddedStagePlot::None,
             out_p,
             "",
             rack_w,
         ),
     ];
 
-    render_draggable_rack(
+    render_hardware_rack(
         ui,
         device,
         state,
@@ -453,7 +502,7 @@ fn render_tremolo_chorus_pedal(
         "17: TREMOLO CHORUS",
         cho.accent,
         rack_w,
-        false,
+        RackChainMode::None,
         board,
         panels,
         |_| {},
@@ -474,7 +523,7 @@ fn render_mod_delay_pedal(
     let dly_p: Vec<&EfxParameter> = algo
         .parameters
         .iter()
-        .filter(|p| !p.name.starts_with("Mod ") && !is_post_eq_or_output(&p.name))
+        .filter(|p| !p.name.starts_with("Mod ") && !is_efx_post_eq_or_output(&p.name))
         .collect();
     let mod_p: Vec<&EfxParameter> = algo
         .parameters
@@ -484,16 +533,24 @@ fn render_mod_delay_pedal(
     let out_p: Vec<&EfxParameter> = algo
         .parameters
         .iter()
-        .filter(|p| is_post_eq_or_output(&p.name))
+        .filter(|p| is_efx_post_eq_or_output(&p.name))
         .collect();
 
     let panels = vec![
-        make_param_panel("DELAY & FEEDBACK", dly, None, Some(true), dly_p, "", rack_w),
+        make_param_panel(
+            "DELAY & FEEDBACK",
+            dly,
+            None,
+            EmbeddedStagePlot::Delay,
+            dly_p,
+            "",
+            rack_w,
+        ),
         make_param_panel(
             "MODULATION",
             boss_theme_chorus(),
             None,
-            None,
+            EmbeddedStagePlot::None,
             mod_p,
             "",
             rack_w,
@@ -502,14 +559,14 @@ fn render_mod_delay_pedal(
             "TONE & OUTPUT",
             boss_theme_out(),
             None,
-            None,
+            EmbeddedStagePlot::None,
             out_p,
             "",
             rack_w,
         ),
     ];
 
-    render_draggable_rack(
+    render_hardware_rack(
         ui,
         device,
         state,
@@ -517,7 +574,7 @@ fn render_mod_delay_pedal(
         "22: MOD DELAY — MODULATED STEREO DELAY",
         dly.accent,
         rack_w,
-        false,
+        RackChainMode::None,
         board,
         panels,
         |_| {},
@@ -551,15 +608,17 @@ fn render_multitap_delay_rack(
         .filter(|p| !p.name.starts_with("Dly Tm ") && !p.name.starts_with("Dly Lev "))
         .collect();
 
-    let taps_w = ((tap_times.len().max(1) as f32) * 86.0 + 26.0).min(rack_w);
+    let taps_w = ((tap_times.len().max(1) as f32) * 86.0 + 26.0)
+        .max(260.0)
+        .min(rack_w);
     let panels = vec![
         BoardPanel {
             title: "DELAY TAPS (TIME / LEVEL)".to_string(),
             theme: dly,
             header_switch: None,
-            static_led: Some(true),
+            embedded_plot: EmbeddedStagePlot::Delay,
             max_width: taps_w,
-            est_size: Vec2::new(taps_w, 224.0),
+            est_size: Vec2::new(taps_w, 290.0),
             body: PanelBody::MultiTapMatrix {
                 times: tap_times,
                 levels: tap_levels,
@@ -569,7 +628,7 @@ fn render_multitap_delay_rack(
             "FEEDBACK, EQ & OUT",
             boss_theme_out(),
             None,
-            None,
+            EmbeddedStagePlot::None,
             rest,
             "",
             rack_w,
@@ -581,7 +640,7 @@ fn render_multitap_delay_rack(
         algo.index,
         algo.name.to_uppercase()
     );
-    render_draggable_rack(
+    render_hardware_rack(
         ui,
         device,
         state,
@@ -589,7 +648,7 @@ fn render_multitap_delay_rack(
         &title,
         dly.accent,
         rack_w,
-        false,
+        RackChainMode::None,
         board,
         panels,
         |_| {},
@@ -628,20 +687,36 @@ fn render_dual_pitch_shifter(
         accent: Color32::from_rgb(185, 145, 255),
     };
     let panels = vec![
-        make_param_panel("PITCH VOICE A", ps, None, Some(true), v1, "", rack_w),
-        make_param_panel("PITCH VOICE B", v2_theme, None, Some(true), v2, "", rack_w),
+        make_param_panel(
+            "PITCH VOICE A",
+            ps,
+            None,
+            EmbeddedStagePlot::None,
+            v1,
+            "",
+            rack_w,
+        ),
+        make_param_panel(
+            "PITCH VOICE B",
+            v2_theme,
+            None,
+            EmbeddedStagePlot::None,
+            v2,
+            "",
+            rack_w,
+        ),
         make_param_panel(
             "MODE, MIX & OUT",
             boss_theme_out(),
             None,
-            None,
+            EmbeddedStagePlot::None,
             rest,
             "",
             rack_w,
         ),
     ];
 
-    render_draggable_rack(
+    render_hardware_rack(
         ui,
         device,
         state,
@@ -649,7 +724,7 @@ fn render_dual_pitch_shifter(
         "29: 2 PITCH SHIFTER — DUAL HARMONIZER",
         ps.accent,
         rack_w,
-        false,
+        RackChainMode::None,
         board,
         panels,
         |_| {},
@@ -667,14 +742,20 @@ fn render_lofi2_rack(
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
     let lofi = boss_theme_lofi();
-    let mut buckets: Vec<(&str, BossTheme, Vec<&EfxParameter>)> = vec![
-        ("DEGRADER & FILTER", lofi, Vec::new()),
+    let mut buckets: Vec<(&str, BossTheme, EmbeddedStagePlot, Vec<&EfxParameter>)> = vec![
+        (
+            "DEGRADER & FILTER",
+            lofi,
+            EmbeddedStagePlot::Bode,
+            Vec::new(),
+        ),
         (
             "RADIO DETUNE",
             BossTheme {
                 panel_bg: Color32::from_rgb(66, 28, 34),
                 accent: Color32::from_rgb(245, 120, 110),
             },
+            EmbeddedStagePlot::None,
             Vec::new(),
         ),
         (
@@ -683,6 +764,7 @@ fn render_lofi2_rack(
                 panel_bg: Color32::from_rgb(38, 44, 52),
                 accent: Color32::from_rgb(175, 195, 215),
             },
+            EmbeddedStagePlot::None,
             Vec::new(),
         ),
         (
@@ -691,6 +773,7 @@ fn render_lofi2_rack(
                 panel_bg: Color32::from_rgb(52, 28, 64),
                 accent: Color32::from_rgb(205, 145, 240),
             },
+            EmbeddedStagePlot::None,
             Vec::new(),
         ),
         (
@@ -699,9 +782,15 @@ fn render_lofi2_rack(
                 panel_bg: Color32::from_rgb(26, 52, 42),
                 accent: Color32::from_rgb(125, 215, 165),
             },
+            EmbeddedStagePlot::None,
             Vec::new(),
         ),
-        ("MIX, EQ & OUT", boss_theme_out(), Vec::new()),
+        (
+            "MIX, EQ & OUT",
+            boss_theme_out(),
+            EmbeddedStagePlot::None,
+            Vec::new(),
+        ),
     ];
 
     for p in &algo.parameters {
@@ -713,21 +802,21 @@ fn render_lofi2_rack(
             3
         } else if p.name.starts_with("Hum") {
             4
-        } else if is_post_eq_or_output(&p.name) || p.name == "M/S" || p.name == "Pan(Mono)" {
+        } else if is_efx_post_eq_or_output(&p.name) || p.name == "M/S" || p.name == "Pan(Mono)" {
             5
         } else {
             0
         };
-        buckets[idx].2.push(p);
+        buckets[idx].3.push(p);
     }
-    buckets.retain(|(_, _, ps)| !ps.is_empty());
+    buckets.retain(|(_, _, _, ps)| !ps.is_empty());
 
     let panels: Vec<BoardPanel<'_>> = buckets
         .into_iter()
-        .map(|(title, theme, ps)| make_param_panel(title, theme, None, None, ps, "", rack_w))
+        .map(|(title, theme, plot, ps)| make_param_panel(title, theme, None, plot, ps, "", rack_w))
         .collect();
 
-    render_draggable_rack(
+    render_hardware_rack(
         ui,
         device,
         state,
@@ -735,7 +824,7 @@ fn render_lofi2_rack(
         "34: LO-FI 2 — RADIO / VINYL / NOISE PROCESSOR",
         lofi.accent,
         rack_w,
-        false,
+        RackChainMode::None,
         board,
         panels,
         |_| {},

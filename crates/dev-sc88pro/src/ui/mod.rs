@@ -87,6 +87,7 @@ pub struct Sc88ProUi {
     pub(crate) efx_board: efx::EfxPanelBoard,
     // Visualization workspace toggles
     pub(crate) show_signal_flow: bool,
+    pub(crate) efx_show_signal_flow: bool,
     pub(crate) hovered_flow_part: Option<u8>,
     pub(crate) show_mix_stage: bool,
     pub(crate) mix_stage_y: viz_ui::MixStageYAxis,
@@ -172,6 +173,7 @@ impl Sc88ProUi {
             efx_search: String::new(),
             efx_board: efx::EfxPanelBoard::default(),
             show_signal_flow: true,
+            efx_show_signal_flow: false,
             hovered_flow_part: None,
             show_mix_stage: true,
             mix_stage_y: viz_ui::MixStageYAxis::Reverb,
@@ -238,7 +240,12 @@ impl SynthUi<Sc88Pro> for Sc88ProUi {
         ctx.active_tab_id = self.active_tab as u8;
         ui.separator();
 
-        if self.show_signal_flow && ui.available_height() >= 360.0 {
+        let flow_visible = if self.active_tab == Sc88ProTab::Efx {
+            self.efx_show_signal_flow
+        } else {
+            self.show_signal_flow
+        };
+        if flow_visible && ui.available_height() >= 360.0 {
             let state_snapshot = ctx.device_state().clone();
             let mut switch_tab = None;
             viz_ui::render_signal_flow_strip(
@@ -388,12 +395,17 @@ impl Sc88ProUi {
         }
 
         ui.separator();
+        let flow_visible = if self.active_tab == Sc88ProTab::Efx {
+            &mut self.efx_show_signal_flow
+        } else {
+            &mut self.show_signal_flow
+        };
         if ui
-            .add(egui::Button::new("Flow").selected(self.show_signal_flow))
+            .add(egui::Button::new("Flow").selected(*flow_visible))
             .on_hover_text("Toggle live multitimbral signal-flow & EFX topology diagram")
             .clicked()
         {
-            self.show_signal_flow = !self.show_signal_flow;
+            *flow_visible = !*flow_visible;
         }
 
         ui.separator();

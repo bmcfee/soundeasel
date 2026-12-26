@@ -353,6 +353,10 @@ impl SynthDevice for RefaceCs {
         "SoundEasel"
     }
 
+    fn descriptor(&self) -> midi_host_core::DeviceDescriptor {
+        midi_host_core::DeviceDescriptor::default()
+    }
+
     fn default_sysex_cooldown_ms(&self) -> u32 {
         20
     }
@@ -563,11 +567,11 @@ impl SynthDevice for RefaceCs {
     }
 
     fn context_bank(&self, _state: &Self::State, _tab_id: u8) -> [Option<Self::ParamId>; 8] {
-        // Launchkey CC 21..=28:
-        // Osc Mod, Osc Texture, LFO Depth, Cutoff, Resonance, EG Attack, EG Decay/Release, FX Depth
+        // Launchkey CC 21..=28 (strictly left-to-right across UI):
+        // Osc Texture, Osc Mod, LFO Depth, Cutoff, Resonance, EG Attack, EG Release, FX Depth
         [
-            Some(RefaceCsParamId::OscMod),
             Some(RefaceCsParamId::OscTexture),
+            Some(RefaceCsParamId::OscMod),
             Some(RefaceCsParamId::LfoDepth),
             Some(RefaceCsParamId::Cutoff),
             Some(RefaceCsParamId::Resonance),
@@ -1073,5 +1077,22 @@ mod tests {
         assert_eq!(big.device_id, 5);
         assert_eq!(big.midi_channel, 4);
         assert_eq!(big.tg_bytes, CS_INIT_TG_BYTES);
+
+        let desc = dev.descriptor();
+        assert!(!desc.is_multitimbral);
+        assert!(!desc.has_independent_efx_sync);
+        assert_eq!(
+            dev.context_bank(&big, 0),
+            [
+                Some(RefaceCsParamId::OscTexture),
+                Some(RefaceCsParamId::OscMod),
+                Some(RefaceCsParamId::LfoDepth),
+                Some(RefaceCsParamId::Cutoff),
+                Some(RefaceCsParamId::Resonance),
+                Some(RefaceCsParamId::EgAttack),
+                Some(RefaceCsParamId::EgRelease),
+                Some(RefaceCsParamId::EffectDepth),
+            ]
+        );
     }
 }

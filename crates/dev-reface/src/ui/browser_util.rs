@@ -217,19 +217,53 @@ fn scan_dir_rec(root: &Path, dir: &Path, depth: usize, out: &mut Vec<LibraryEntr
     }
 }
 
+/// Returns `true` when a patch name contains at least one alphanumeric character
+/// (rejecting empty strings or punctuation-only names like `"."`, `"( )"`, `"---"`).
+pub fn is_meaningful_patch_name(name: &str) -> bool {
+    name.trim().chars().any(|c| c.is_alphanumeric())
+}
+
+/// Splits a formatted display name like `"MotionPad (#45)"` into `("MotionPad", Some("#45"))`.
+/// Non-SoundMondo names return `(display_name, None)`.
+pub fn split_patch_display_name(display_name: &str) -> (&str, Option<&str>) {
+    if let Some(stripped) = display_name.strip_suffix(')') {
+        if let Some(idx) = stripped.rfind(" (#") {
+            let id_digits = &stripped[idx + 3..];
+            if !id_digits.is_empty() && id_digits.bytes().all(|b| b.is_ascii_digit()) {
+                let title = stripped[..idx].trim_end();
+                let id_tag = &stripped[idx + 2..];
+                return (title, Some(id_tag));
+            }
+        }
+    }
+    (display_name, None)
+}
+
 /// Filters `entries` using whitespace-separated case-insensitive substring tokens,
 /// optionally restricting to favorited items.
+#[cfg(test)]
 pub fn filter_entries(
     entries: &[LibraryEntry],
     query: &str,
     favorites_only: bool,
     favorites: &HashSet<String>,
 ) -> Vec<usize> {
+    filter_entries_with_options(entries, query, favorites_only, false, favorites)
+}
+
+/// Filters `entries` with optional `"Hide unnamed"` filtering in addition to query & favorites.
+pub fn filter_entries_with_options(
+    entries: &[LibraryEntry],
+    query: &str,
+    favorites_only: bool,
+    hide_unnamed: bool,
+    favorites: &HashSet<String>,
+) -> Vec<usize> {
     let tokens: Vec<String> = query
         .split_whitespace()
         .map(|t| t.to_ascii_lowercase())
         .collect();
-    if tokens.is_empty() && !favorites_only {
+    if tokens.is_empty() && !favorites_only && !hide_unnamed {
         return (0..entries.len()).collect();
     }
     entries
@@ -238,6 +272,12 @@ pub fn filter_entries(
         .filter_map(|(idx, e)| {
             if favorites_only && !favorites.contains(&e.path_key) {
                 return None;
+            }
+            if hide_unnamed {
+                let (title, _) = split_patch_display_name(&e.display_name);
+                if !is_meaningful_patch_name(title) {
+                    return None;
+                }
             }
             tokens
                 .iter()
@@ -866,6 +906,85 @@ pub fn star_toggle_button(ui: &mut egui::Ui, filled: bool, size: f32) -> egui::R
     resp
 }
 
+/// Renders a left-aligned patch title (truncated cleanly on overflow) with a right-aligned
+/// muted SoundMondo ID column (`#107413`) and full-name hover tooltip.
+pub fn render_patch_library_row(
+    ui: &mut egui::Ui,
+    entry: &LibraryEntry,
+    selected: bool,
+    avail_w: f32,
+    row_h: f32,
+    hover_text: &str,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(
+        Vec2::new(avail_w.max(60.0), (row_h - 2.0).max(16.0)),
+        Sense::click(),
+    );
+    if ui.is_rect_visible(rect) {
+        let (raw_title, id_tag) = split_patch_display_name(&entry.display_name);
+        let title_text = if entry.is_syx {
+            if raw_title.is_empty() {
+                "(unnamed)"
+            } else {
+                raw_title
+            }
+            .to_string()
+        } else if raw_title.is_empty() {
+            "(unnamed) [json]".to_string()
+        } else {
+            format!("{raw_title} [json]")
+        };
+
+        let painter = ui.painter_at(rect);
+        let title_color = if selected {
+            Color32::WHITE
+        } else if resp.hovered() {
+            Color32::from_gray(245)
+        } else {
+            Color32::from_gray(225)
+        };
+        let mut id_reserved = 0.0f32;
+        if let Some(id_str) = id_tag {
+            let id_font = egui::FontId::monospace(10.0);
+            let id_col = if selected {
+                Color32::from_gray(195)
+            } else {
+                Color32::from_gray(135)
+            };
+            let id_galley = painter.layout_no_wrap(id_str.to_string(), id_font, id_col);
+            id_reserved = id_galley.size().x + 6.0;
+            let id_pos = Pos2::new(
+                rect.right() - 2.0 - id_galley.size().x,
+                rect.center().y - id_galley.size().y * 0.5,
+            );
+            painter.galley(id_pos, id_galley, id_col);
+        }
+
+        let title_max_w = (rect.width() - id_reserved - 4.0).max(20.0);
+        let mut job = egui::text::LayoutJob::single_section(
+            title_text,
+            egui::TextFormat {
+                font_id: egui::FontId::proportional(11.5),
+                color: title_color,
+                ..Default::default()
+            },
+        );
+        job.wrap = egui::text::TextWrapping {
+            max_width: title_max_w,
+            max_rows: 1,
+            break_anywhere: false,
+            overflow_character: Some('…'),
+        };
+        let title_galley = painter.layout_job(job);
+        let title_pos = Pos2::new(
+            rect.left() + 2.0,
+            rect.center().y - title_galley.size().y * 0.5,
+        );
+        painter.galley(title_pos, title_galley, title_color);
+    }
+    resp.on_hover_text(hover_text)
+}
+
 /// Paints a subtle rounded row background for alternating/selected patch list items.
 pub fn paint_list_row_bg(ui: &egui::Ui, rect: Rect, selected: bool, hovered: bool, zebra: bool) {
     let bg = if selected {
@@ -940,6 +1059,58 @@ mod tests {
             assert!(idx < 10);
         }
         assert_eq!(next_random_index(&mut rng, 0), None);
+    }
+
+    #[test]
+    fn meaningful_patch_name_and_hide_unnamed_filter_work() {
+        for rejected in ["", "   ", ".", "( )", "---"] {
+            assert!(
+                !is_meaningful_patch_name(rejected),
+                "expected {rejected:?} to be rejected"
+            );
+        }
+        for accepted in ["Bass", "e-Piano", "808 SKOPE"] {
+            assert!(
+                is_meaningful_patch_name(accepted),
+                "expected {accepted:?} to be accepted"
+            );
+        }
+
+        assert_eq!(
+            split_patch_display_name("MotionPad (#45)"),
+            ("MotionPad", Some("#45"))
+        );
+        assert_eq!(split_patch_display_name("--- (#12)"), ("---", Some("#12")));
+        assert_eq!(
+            split_patch_display_name("My Custom (v2)"),
+            ("My Custom (v2)", None)
+        );
+
+        let entries = vec![
+            LibraryEntry {
+                path: PathBuf::from("/tmp/a.syx"),
+                path_key: "a".to_string(),
+                display_name: "--- (#12)".to_string(),
+                search_key: "--- (#12)".to_string(),
+                is_syx: true,
+            },
+            LibraryEntry {
+                path: PathBuf::from("/tmp/b.syx"),
+                path_key: "b".to_string(),
+                display_name: "808 SKOPE (#99)".to_string(),
+                search_key: "808 skope (#99)".to_string(),
+                is_syx: true,
+            },
+        ];
+        let favs = HashSet::new();
+        assert_eq!(
+            filter_entries_with_options(&entries, "", false, true, &favs),
+            vec![1]
+        );
+        assert_eq!(
+            filter_entries_with_options(&entries, "", false, false, &favs),
+            vec![0, 1]
+        );
     }
 
     #[test]

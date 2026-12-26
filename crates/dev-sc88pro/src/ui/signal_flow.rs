@@ -184,13 +184,16 @@ pub(crate) fn render_signal_flow_strip(
                 if resp.hovered() {
                     next_hovered = Some(pi);
                 }
-                if resp.clicked() && state.selected_part != pi {
-                    ctx.push_cmd(Sc88ProCmd::SelectPart { part: pi });
+                if resp.clicked() {
+                    ctx.push_cmd(Sc88ProCmd::SetPartEfxEnabled {
+                        part: pi,
+                        enabled: !p.efx_enabled,
+                    });
                     ctx.unlatch_context_bank();
                 }
                 let voice_lbl = current_part_voice_label(state, pi);
                 let _ = resp.on_hover_text(format!(
-                    "Part {:02}: {voice_lbl}\nRev:{} Cho:{} Dly:{} {}",
+                    "Part {:02}: {voice_lbl}\nRev:{} Cho:{} Dly:{} {}\nClick to toggle Part EFX Assign",
                     pi + 1,
                     p.reverb_send,
                     p.chorus_send,
@@ -392,29 +395,26 @@ pub(crate) fn render_signal_flow_strip(
             focus_p.reverb_send > 0 || state.efx.send_to_reverb > 0 || cho_to_rev,
             Color32::from_rgb(135, 165, 250),
         );
-        let cho_lbl = match (cho_to_rev, cho_to_dly) {
-            (true, true) => "CHO→R/D",
-            (true, false) => "CHO→R",
-            (false, true) => "CHO→D",
-            (false, false) => "CHO",
-        };
+        let cho_lbl = crate::sc88pro_viz::format_send_routing_label(
+            "CHO",
+            u8::from(cho_to_rev),
+            u8::from(cho_to_dly),
+        );
         draw_fx_box(
             cho_rect,
-            cho_lbl,
+            &cho_lbl,
             state.chorus.level,
             focus_p.chorus_send > 0 || state.efx.send_to_chorus > 0 || cho_to_rev || cho_to_dly,
             Color32::from_rgb(95, 215, 225),
         );
         let dly_lbl = if state.double_module_mode {
-            "DLY BYP"
-        } else if state.delay.send_to_reverb > 0 {
-            "DLY ->R"
+            "DLY BYP".to_string()
         } else {
-            "DLY"
+            crate::sc88pro_viz::format_send_routing_label("DLY", state.delay.send_to_reverb, 0)
         };
         draw_fx_box(
             dly_rect,
-            dly_lbl,
+            &dly_lbl,
             state.delay.level,
             !state.double_module_mode && (focus_p.delay_send > 0 || state.efx.send_to_delay > 0),
             if state.double_module_mode {

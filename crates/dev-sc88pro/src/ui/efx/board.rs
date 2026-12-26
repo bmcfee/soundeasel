@@ -1,8 +1,6 @@
-//! Interactive draggable EFX pedalboard canvas engine.
+//! Fixed-order hardware EFX pedalboard canvas renderer.
 
-use egui::{
-    Color32, CornerRadius, CursorIcon, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2,
-};
+use egui::{Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use midi_host_ui::viz::draw_arrowhead;
 use midi_host_ui::HostUiContext;
 
@@ -17,6 +15,23 @@ use super::racks::{
     render_param_group_stripped, render_rotary_module_body, render_unified_stompbox_body,
 };
 use super::{AlgoBoardState, BossTheme, SPECTRUM_BAND_LABELS};
+
+/// Optional Bode or Delay plot embedded directly inside its owning stage card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(super) enum EmbeddedStagePlot {
+    #[default]
+    None,
+    Bode,
+    Delay,
+}
+
+/// Signal-routing cable topology drawn between fixed-order stage cards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RackChainMode {
+    None,
+    Serial,
+    Parallel,
+}
 
 pub(super) enum PanelBody<'a> {
     ParamGroup {
@@ -61,16 +76,16 @@ pub(super) struct BoardPanel<'a> {
     pub(super) title: String,
     pub(super) theme: BossTheme,
     pub(super) header_switch: Option<&'a EfxParameter>,
-    pub(super) static_led: Option<bool>,
+    pub(super) embedded_plot: EmbeddedStagePlot,
     pub(super) max_width: f32,
     pub(super) est_size: Vec2,
     pub(super) body: PanelBody<'a>,
 }
 
-/// Renders a hardware rack header with a `Reset Layout` button and an interactive
-/// draggable pedalboard canvas where every panel can be dragged into position.
+/// Renders a fixed-order hardware EFX rack in deterministic DSP order with clean
+/// mid-height patch cables (or parallel split/merge rails) and co-located stage plots.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn render_draggable_rack(
+pub(super) fn render_hardware_rack(
     ui: &mut egui::Ui,
     device: &Sc88Pro,
     state: &Sc88ProState,
@@ -78,13 +93,16 @@ pub(super) fn render_draggable_rack(
     rack_title: &str,
     rack_accent: Color32,
     rack_w: f32,
-    draw_chain_cables: bool,
+    chain_mode: RackChainMode,
     board: &mut AlgoBoardState,
     panels: Vec<BoardPanel<'_>>,
     top_banner: impl FnOnce(&mut egui::Ui),
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
-    let gap_x = if draw_chain_cables { 24.0 } else { 10.0 };
+    let gap_x = match chain_mode {
+        RackChainMode::Serial | RackChainMode::Parallel => 20.0,
+        RackChainMode::None => 10.0,
+    };
     let gap_y = 10.0;
     let initial_sizes: Vec<Vec2> = panels.iter().map(|p| p.est_size).collect();
     board.ensure_panels(panels.len(), &initial_sizes, rack_w, gap_x);
@@ -105,52 +123,35 @@ pub(super) fn render_draggable_rack(
                         .size(11.5)
                         .color(rack_accent),
                 );
-                if panels.len() > 1 {
-                    ui.separator();
-                    ui.label(
-                        RichText::new("Drag :: headers to arrange")
-                            .size(10.5)
-                            .weak(),
-                    );
-                    let reset_btn = if board.user_arranged {
-                        egui::Button::new(
-                            RichText::new("Reset Layout")
-                                .size(10.5)
-                                .strong()
-                                .color(Color32::WHITE),
-                        )
-                        .fill(Color32::from_rgb(45, 78, 122))
-                    } else {
-                        egui::Button::new(RichText::new("Auto-Arrange").size(10.5))
-                    };
-                    if ui
-                        .add(reset_btn)
-                        .on_hover_text("Snap all effect panels back into clean rows")
-                        .clicked()
-                    {
-                        board.user_arranged = false;
-                        board.recompute_auto_layout(rack_w, gap_x, gap_y);
-                    }
-                }
             });
 
             ui.add_space(4.0);
             top_banner(ui);
-            if evaluate_efx_bode_db(algo, &state.efx.params, 1000.0).is_some() {
-                viz_ui::render_efx_bode_plot(ui, algo, &state.efx.params, rack_w.min(720.0), 88.0);
-                ui.add_space(6.0);
-            }
-            if let Some(taps) = compute_efx_delay_taps(algo, &state.efx.params) {
-                viz_ui::render_delay_impulse_plot(
-                    ui,
-                    &taps,
-                    ctx.host_bpm,
-                    rack_w.min(720.0),
-                    88.0,
-                    &algo.name,
-                    false,
-                );
-                ui.add_space(6.0);
+            let any_embedded = panels
+                .iter()
+                .any(|p| p.embedded_plot != EmbeddedStagePlot::None);
+            if !any_embedded {
+                if evaluate_efx_bode_db(algo, &state.efx.params, 1000.0).is_some() {
+                    viz_ui::render_efx_bode_plot(
+                        ui,
+                        algo,
+                        &state.efx.params,
+                        rack_w.min(720.0),
+                        68.0,
+                    );
+                    ui.add_space(6.0);
+                } else if let Some(taps) = compute_efx_delay_taps(algo, &state.efx.params) {
+                    viz_ui::render_delay_impulse_plot(
+                        ui,
+                        &taps,
+                        ctx.host_bpm,
+                        rack_w.min(720.0),
+                        68.0,
+                        &algo.name,
+                        false,
+                    );
+                    ui.add_space(6.0);
+                }
             }
 
             let mut max_x = if panels.len() > 1 {
@@ -170,7 +171,7 @@ pub(super) fn render_draggable_rack(
 
             if panels.len() > 1 {
                 let painter = ui.painter_at(canvas_rect);
-                let grid_col = Color32::from_rgba_unmultiplied(120, 132, 152, 24);
+                let grid_col = Color32::from_rgba_unmultiplied(120, 132, 152, 20);
                 let step = 24.0;
                 let mut gx = canvas_rect.left() + step;
                 while gx < canvas_rect.right() {
@@ -182,59 +183,112 @@ pub(super) fn render_draggable_rack(
                     gx += step;
                 }
 
-                if draw_chain_cables && panels.len() >= 2 {
-                    let cable_stroke = Stroke::new(2.0, Color32::from_rgb(125, 138, 160));
-                    for i in 0..(panels.len() - 1) {
-                        let a_pos = canvas_rect.min + board.positions[i].to_vec2();
-                        let a_sz = board.measured_sizes[i];
-                        let b_pos = canvas_rect.min + board.positions[i + 1].to_vec2();
-                        let b_sz = board.measured_sizes[i + 1];
+                let cable_stroke = Stroke::new(2.0, Color32::from_rgb(125, 138, 160));
+                match chain_mode {
+                    RackChainMode::Serial if panels.len() >= 2 => {
+                        for i in 0..(panels.len() - 1) {
+                            let a_pos = canvas_rect.min + board.positions[i].to_vec2();
+                            let a_sz = board.measured_sizes[i];
+                            let b_pos = canvas_rect.min + board.positions[i + 1].to_vec2();
+                            let b_sz = board.measured_sizes[i + 1];
 
-                        let start = Pos2::new(a_pos.x + a_sz.x, a_pos.y + a_sz.y * 0.5);
-                        let end = Pos2::new(b_pos.x, b_pos.y + b_sz.y * 0.5);
-
-                        if (start.y - end.y).abs() < 40.0 && end.x >= start.x - 4.0 {
-                            painter.line_segment([start, end], cable_stroke);
-                            draw_arrowhead(
-                                &painter,
-                                end,
-                                Vec2::new(1.0, 0.0),
-                                6.0,
-                                cable_stroke.color,
-                            );
-                        } else {
-                            let mid_y = if (start.y - end.y).abs() < 40.0 {
-                                (a_pos.y + a_sz.y).max(b_pos.y + b_sz.y) + 8.0
+                            let a_cy = a_pos.y + a_sz.y * 0.5;
+                            let b_cy = b_pos.y + b_sz.y * 0.5;
+                            if (a_cy - b_cy).abs() < 85.0 && b_pos.x >= a_pos.x + a_sz.x - 2.0 {
+                                let lo_y = a_pos.y.max(b_pos.y) + 14.0;
+                                let hi_y = (a_pos.y + a_sz.y).min(b_pos.y + b_sz.y) - 14.0;
+                                let mid_y = if lo_y <= hi_y {
+                                    (0.5 * (a_cy + b_cy)).clamp(lo_y, hi_y)
+                                } else {
+                                    0.5 * (a_cy + b_cy)
+                                };
+                                let start = Pos2::new(a_pos.x + a_sz.x, mid_y);
+                                let end = Pos2::new(b_pos.x, mid_y);
+                                painter.line_segment([start, end], cable_stroke);
+                                draw_arrowhead(
+                                    &painter,
+                                    end,
+                                    Vec2::new(1.0, 0.0),
+                                    6.0,
+                                    cable_stroke.color,
+                                );
                             } else {
-                                0.5 * (start.y + end.y)
-                            };
-                            let p1 = Pos2::new(start.x + 10.0, start.y);
-                            let p2 = Pos2::new(start.x + 10.0, mid_y);
-                            let p3 = Pos2::new((end.x - 10.0).max(canvas_rect.left() + 2.0), mid_y);
-                            let p4 = Pos2::new(p3.x, end.y);
-                            painter.add(egui::Shape::line(
-                                vec![start, p1, p2, p3, p4, end],
+                                let start = Pos2::new(a_pos.x + a_sz.x, a_cy);
+                                let end = Pos2::new(b_pos.x, b_cy);
+                                let row_gap_y = 0.5
+                                    * ((a_pos.y + a_sz.y) + b_pos.y).max(a_pos.y + a_sz.y + 4.0);
+                                let p1 = Pos2::new(start.x + 8.0, start.y);
+                                let p2 = Pos2::new(start.x + 8.0, row_gap_y);
+                                let p3 = Pos2::new(
+                                    (end.x - 8.0).max(canvas_rect.left() + 2.0),
+                                    row_gap_y,
+                                );
+                                let p4 = Pos2::new(p3.x, end.y);
+                                painter.add(egui::Shape::line(
+                                    vec![start, p1, p2, p3, p4, end],
+                                    cable_stroke,
+                                ));
+                                draw_arrowhead(
+                                    &painter,
+                                    end,
+                                    Vec2::new(1.0, 0.0),
+                                    6.0,
+                                    cable_stroke.color,
+                                );
+                            }
+                        }
+                    }
+                    RackChainMode::Parallel if panels.len() >= 3 => {
+                        let out_idx = panels.len() - 1;
+                        let out_pos = canvas_rect.min + board.positions[out_idx].to_vec2();
+                        let out_sz = board.measured_sizes[out_idx];
+                        let out_left = Pos2::new(out_pos.x, out_pos.y + out_sz.y * 0.5);
+
+                        // Connect parallel paths cleanly when MASTER OUT sits to their right on the same band
+                        let merge_x = (out_left.x - 10.0).max(canvas_rect.left() + 4.0);
+                        let mut bus_min_y = out_left.y;
+                        let mut bus_max_y = out_left.y;
+                        let mut any_horizontal = false;
+
+                        for i in 0..out_idx {
+                            let p_pos = canvas_rect.min + board.positions[i].to_vec2();
+                            let p_sz = board.measured_sizes[i];
+                            let right_mid = Pos2::new(p_pos.x + p_sz.x, p_pos.y + p_sz.y * 0.5);
+                            if right_mid.x <= merge_x {
+                                any_horizontal = true;
+                                bus_min_y = bus_min_y.min(right_mid.y);
+                                bus_max_y = bus_max_y.max(right_mid.y);
+                                painter.line_segment(
+                                    [right_mid, Pos2::new(merge_x, right_mid.y)],
+                                    cable_stroke,
+                                );
+                            }
+                        }
+                        if any_horizontal {
+                            painter.line_segment(
+                                [Pos2::new(merge_x, bus_min_y), Pos2::new(merge_x, bus_max_y)],
                                 cable_stroke,
-                            ));
+                            );
+                            painter.line_segment(
+                                [Pos2::new(merge_x, out_left.y), out_left],
+                                cable_stroke,
+                            );
                             draw_arrowhead(
                                 &painter,
-                                end,
+                                out_left,
                                 Vec2::new(1.0, 0.0),
                                 6.0,
                                 cable_stroke.color,
                             );
                         }
                     }
+                    _ => {}
                 }
             }
 
-            let order = board.z_order.clone();
-            let mut dragged_idx: Option<(usize, bool, Vec2, bool)> = None;
-            let mut clicked_front_idx: Option<usize> = None;
             let mut size_changed = false;
 
-            for idx in order {
-                let panel = &panels[idx];
+            for (idx, panel) in panels.iter().enumerate() {
                 let top_left = canvas_rect.min + board.positions[idx].to_vec2();
                 let child_rect =
                     Rect::from_min_size(top_left, Vec2::new(panel.max_width.max(96.0), 1400.0));
@@ -247,17 +301,7 @@ pub(super) fn render_draggable_rack(
                         .scope_id(panel_id),
                 );
 
-                let (frame_rect, drag_started, drag_delta, drag_stopped, pressed_inside) =
-                    render_board_panel(
-                        &mut child_ui,
-                        device,
-                        state,
-                        algo.index,
-                        panel,
-                        board.measured_sizes[idx].x,
-                        panels.len() > 1,
-                        ctx,
-                    );
+                let frame_rect = render_board_panel(&mut child_ui, device, state, algo, panel, ctx);
 
                 let actual_size = frame_rect.size();
                 if (actual_size.x - board.measured_sizes[idx].x).abs() > 1.5
@@ -266,110 +310,52 @@ pub(super) fn render_draggable_rack(
                     board.measured_sizes[idx] = actual_size;
                     size_changed = true;
                 }
-
-                if pressed_inside {
-                    clicked_front_idx = Some(idx);
-                }
-                if drag_started || drag_delta != Vec2::ZERO || drag_stopped {
-                    dragged_idx = Some((idx, drag_started, drag_delta, drag_stopped));
-                }
             }
 
-            if let Some((idx, started, delta, stopped)) = dragged_idx {
-                if started {
-                    board.bring_to_front(idx);
-                }
-                if delta != Vec2::ZERO {
-                    board.user_arranged = true;
-                    board.bring_to_front(idx);
-                    board.positions[idx].x = (board.positions[idx].x + delta.x).max(0.0);
-                    board.positions[idx].y = (board.positions[idx].y + delta.y).max(0.0);
-                }
-                if stopped && board.user_arranged {
-                    board.positions[idx].x = (board.positions[idx].x / 8.0).round() * 8.0;
-                    board.positions[idx].y = (board.positions[idx].y / 8.0).round() * 8.0;
-                }
-                ui.ctx().request_repaint();
-            } else if let Some(idx) = clicked_front_idx {
-                if panels.len() > 1 && board.z_order.last() != Some(&idx) {
-                    board.bring_to_front(idx);
-                    ui.ctx().request_repaint();
-                }
-            } else if size_changed && !board.user_arranged {
+            if size_changed {
                 board.recompute_auto_layout(rack_w, gap_x, gap_y);
                 ui.ctx().request_repaint();
             }
         });
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_board_panel(
     ui: &mut egui::Ui,
     device: &Sc88Pro,
     state: &Sc88ProState,
-    algo_idx: u8,
+    algo: &EfxAlgorithm,
     panel: &BoardPanel<'_>,
-    known_panel_width: f32,
-    draggable: bool,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
-) -> (Rect, bool, Vec2, bool, bool) {
+) -> Rect {
+    let algo_idx = algo.index;
     let sw_on = panel
         .header_switch
         .map(|p| state.efx.params[usize::from(p.param_index - 1)] != 0);
-    let led_state = sw_on.or(panel.static_led);
-    let is_bypassed = led_state == Some(false);
+    let is_bypassed = sw_on == Some(false);
 
-    let drag_id = ui.make_persistent_id("panel_header_drag");
-    let is_currently_dragged = draggable && ui.ctx().is_being_dragged(drag_id);
-
-    let border_col = if is_currently_dragged {
-        Color32::WHITE
-    } else if is_bypassed {
+    let border_col = if is_bypassed {
         Color32::from_gray(64)
     } else {
         panel.theme.accent.gamma_multiply(0.92)
     };
-    let border_width = if is_currently_dragged { 1.8 } else { 1.3 };
     let bg_col = if is_bypassed {
         Color32::from_rgb(24, 25, 29)
     } else {
         panel.theme.panel_bg
     };
 
-    let mut drag_started = false;
-    let mut drag_delta = Vec2::ZERO;
-    let mut drag_stopped = false;
-
     let frame_resp = Frame::new()
         .fill(bg_col)
-        .stroke(Stroke::new(border_width, border_col))
+        .stroke(Stroke::new(1.3, border_col))
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::same(8))
         .show(ui, |ui| {
             let max_inner_w = (panel.max_width - 18.0).max(86.0);
             ui.set_max_width(max_inner_w);
             ui.vertical(|ui| {
-                let header_left = ui.cursor().left();
-                let mut drag_right_limit =
-                    header_left + (known_panel_width - 18.0).clamp(60.0, max_inner_w);
-                let header_row = ui.horizontal(|ui| {
-                    if draggable {
-                        let (grip_rect, _) =
-                            ui.allocate_exact_size(Vec2::new(14.0, 16.0), Sense::hover());
-                        ui.painter().text(
-                            grip_rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            "::",
-                            egui::FontId::proportional(12.0),
-                            if is_currently_dragged {
-                                Color32::WHITE
-                            } else {
-                                Color32::from_gray(195)
-                            },
-                        );
-                    }
-
-                    if let Some(on) = led_state {
+                ui.horizontal(|ui| {
+                    // Paint circular status LED ONLY on stages with an actual hardware bypass switch
+                    if let Some(on) = sw_on {
                         let (led_rect, _) =
                             ui.allocate_exact_size(Vec2::splat(9.0), Sense::hover());
                         let led_col = if on {
@@ -389,10 +375,9 @@ fn render_board_panel(
                             } else {
                                 Color32::WHITE
                             });
-                    let title_resp = ui.add(egui::Label::new(title_text).selectable(false));
+                    ui.add(egui::Label::new(title_text).selectable(false));
 
                     if let Some(sw) = panel.header_switch {
-                        drag_right_limit = title_resp.rect.right().max(header_left + 40.0);
                         let mut active = state.efx.params[usize::from(sw.param_index - 1)] != 0;
                         let lbl = if active { "ON" } else { "BYP" };
                         if ctx.learnable_toggle_button(
@@ -408,44 +393,8 @@ fn render_board_panel(
                                 value: u8::from(active),
                             });
                         }
-                    } else {
-                        drag_right_limit = drag_right_limit.max(title_resp.rect.right());
                     }
                 });
-
-                if draggable {
-                    let row_rect = header_row.response.rect;
-                    let drag_rect = Rect::from_min_max(
-                        Pos2::new(row_rect.left() - 2.0, row_rect.top() - 2.0),
-                        Pos2::new(
-                            drag_right_limit.max(row_rect.left() + 40.0),
-                            row_rect.bottom() + 2.0,
-                        ),
-                    );
-                    let drag_resp = ui.interact(drag_rect, drag_id, Sense::drag());
-                    let is_dragged = drag_resp.dragged();
-                    if drag_resp.hovered() || is_dragged {
-                        ui.painter().rect_filled(
-                            drag_rect,
-                            CornerRadius::same(3),
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 18),
-                        );
-                    }
-                    let drag_resp = drag_resp.on_hover_cursor(if is_dragged {
-                        CursorIcon::Grabbing
-                    } else {
-                        CursorIcon::Grab
-                    });
-                    if drag_resp.drag_started() {
-                        drag_started = true;
-                    }
-                    if drag_resp.dragged() {
-                        drag_delta += drag_resp.drag_delta();
-                    }
-                    if drag_resp.drag_stopped() {
-                        drag_stopped = true;
-                    }
-                }
 
                 ui.separator();
 
@@ -646,24 +595,40 @@ fn render_board_panel(
                         });
                     }
                 }
+
+                match panel.embedded_plot {
+                    EmbeddedStagePlot::None => {}
+                    EmbeddedStagePlot::Bode => {
+                        if evaluate_efx_bode_db(algo, &state.efx.params, 1000.0).is_some() {
+                            ui.add_space(4.0);
+                            viz_ui::render_efx_bode_plot(
+                                ui,
+                                algo,
+                                &state.efx.params,
+                                max_inner_w.clamp(190.0, 360.0),
+                                60.0,
+                            );
+                        }
+                    }
+                    EmbeddedStagePlot::Delay => {
+                        if let Some(taps) = compute_efx_delay_taps(algo, &state.efx.params) {
+                            ui.add_space(4.0);
+                            viz_ui::render_delay_impulse_plot(
+                                ui,
+                                &taps,
+                                ctx.host_bpm,
+                                max_inner_w.clamp(190.0, 360.0),
+                                60.0,
+                                &panel.title,
+                                false,
+                            );
+                        }
+                    }
+                }
             });
         });
 
-    let rect = frame_resp.response.rect;
-    let press_pos = if egui::Popup::is_any_open(ui.ctx()) {
-        None
-    } else {
-        ui.input(|i| {
-            i.pointer
-                .primary_pressed()
-                .then(|| i.pointer.interact_pos())
-                .flatten()
-        })
-    };
-    let pressed_inside = press_pos.is_some_and(|pos| {
-        rect.contains(pos) && ui.ctx().memory(|m| m.layer_id_at(pos)) == Some(ui.layer_id())
-    });
-    (rect, drag_started, drag_delta, drag_stopped, pressed_inside)
+    frame_resp.response.rect
 }
 
 fn render_eq_freq_toggle(

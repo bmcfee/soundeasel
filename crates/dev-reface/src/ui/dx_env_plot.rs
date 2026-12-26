@@ -243,8 +243,8 @@ pub fn render_overlaid_envelope_plot(
                 ui.add_space(4.0);
 
                 // ---- Top Ruler Bar + Multi-Op Plot Canvas ----
-                let ruler_h = 20.0f32;
-                let plot_h = 270.0f32;
+                let ruler_h = 16.0f32;
+                let plot_h = 218.0f32;
                 let (full_rect, _) =
                     ui.allocate_exact_size(Vec2::new(inner_w, ruler_h + plot_h), Sense::hover());
 
@@ -495,7 +495,7 @@ pub fn render_overlaid_envelope_plot(
                         format_time_short(tick_s)
                     };
                     painter.text(
-                        Pos2::new(tx + 2.0, ruler_rect.top() + 3.0),
+                        Pos2::new(tx + 2.0, ruler_rect.top() + 2.0),
                         egui::Align2::LEFT_TOP,
                         lbl,
                         egui::FontId::monospace(8.5),
@@ -515,9 +515,17 @@ pub fn render_overlaid_envelope_plot(
                     4.0,
                     3.0,
                 );
+                let (note_off_x, note_off_align) = if hold_x - plot.left() < 55.0 {
+                    (
+                        (hold_x + 5.0).min(plot.right() - 4.0),
+                        egui::Align2::LEFT_TOP,
+                    )
+                } else {
+                    (hold_x - 5.0, egui::Align2::RIGHT_TOP)
+                };
                 painter.text(
-                    Pos2::new((hold_x + 3.0).min(plot.right() - 42.0), plot.top() + 2.0),
-                    egui::Align2::LEFT_TOP,
+                    Pos2::new(note_off_x, plot.top() + 2.0),
+                    note_off_align,
                     "Note Off",
                     egui::FontId::monospace(8.5),
                     Color32::from_rgba_unmultiplied(245, 205, 110, 195),

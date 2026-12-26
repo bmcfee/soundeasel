@@ -409,16 +409,17 @@ pub fn draw_harmonic_grid(
     }
 }
 
-/// Draws a crisp vertical time scrubber cursor line with a top triangular thumb.
+/// Draws a crisp vertical time scrubber cursor line with a downward triangular thumb
+/// anchored below `ruler_bottom` (never extending into the top tick-label strip).
 pub fn draw_scrubber_cursor(painter: &egui::Painter, x: f32, ruler_bottom: f32, plot_bottom: f32) {
     painter.line_segment(
         [Pos2::new(x, ruler_bottom), Pos2::new(x, plot_bottom)],
         Stroke::new(1.5, Color32::from_rgba_unmultiplied(245, 250, 255, 210)),
     );
     let thumb = vec![
-        Pos2::new(x, ruler_bottom),
-        Pos2::new(x - 5.0, ruler_bottom - 8.0),
-        Pos2::new(x + 5.0, ruler_bottom - 8.0),
+        Pos2::new(x - 5.0, ruler_bottom),
+        Pos2::new(x + 5.0, ruler_bottom),
+        Pos2::new(x, ruler_bottom + 7.5),
     ];
     painter.add(Shape::convex_polygon(
         thumb,

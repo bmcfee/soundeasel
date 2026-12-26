@@ -36,6 +36,7 @@ pub struct CsVizConfig {
     pub ref_pitch: RefPitchPreset,
     pub show_pre_filter: bool,
     pub show_foldovers: bool,
+    pub show_hz_axis: bool,
     pub env_log_time: bool,
     pub note_hold_s: f32,
     pub scrubber_time_s: f32,
@@ -48,6 +49,7 @@ impl Default for CsVizConfig {
             ref_pitch: RefPitchPreset::A3,
             show_pre_filter: true,
             show_foldovers: true,
+            show_hz_axis: true,
             env_log_time: true,
             note_hold_s: 1.5,
             scrubber_time_s: 0.25,
@@ -193,7 +195,7 @@ fn render_cs_osc_workspace(
 
                 // ---- 1. Morphing Signal-Flow Schematic ----
                 let (schem_rect, _) =
-                    ui.allocate_exact_size(Vec2::new(inner_w, 56.0), Sense::hover());
+                    ui.allocate_exact_size(Vec2::new(inner_w, 54.0), Sense::hover());
                 draw_osc_schematic(
                     &ui.painter_at(schem_rect),
                     schem_rect,
@@ -204,7 +206,7 @@ fn render_cs_osc_workspace(
                 ui.add_space(4.0);
 
                 // ---- 2. 2-Cycle Pre-Filter Scope + Interactive 2D Texture × Mod Pad ----
-                let pad_h = 152.0f32;
+                let pad_h = 144.0f32;
                 let (pad_rect, pad_resp) =
                     ui.allocate_exact_size(Vec2::new(inner_w, pad_h), Sense::click_and_drag());
                 pad_rect_out = pad_rect;
@@ -388,20 +390,42 @@ fn render_cs_osc_workspace(
                     Stroke::new(1.8, Color32::WHITE),
                 );
 
-                // Compact axis captions inside corners
-                painter.text(
-                    Pos2::new(pad_rect.left() + 5.0, pad_rect.top() + 3.0),
+                // Compact axis captions inside opaque dark rounded pills so dense waveforms never obscure text
+                let paint_corner_pill = |anchor: Pos2, align: egui::Align2, text: String| {
+                    let galley = painter.layout_no_wrap(
+                        text,
+                        egui::FontId::monospace(8.5),
+                        Color32::from_gray(225),
+                    );
+                    let pad = Vec2::new(4.0, 2.0);
+                    let size = galley.size() + pad * 2.0;
+                    let min = match align {
+                        egui::Align2::LEFT_TOP => anchor,
+                        _ => Pos2::new(anchor.x - size.x, anchor.y - size.y),
+                    };
+                    let pill_rect = Rect::from_min_size(min, size);
+                    painter.rect_filled(
+                        pill_rect,
+                        CornerRadius::same(3),
+                        Color32::from_rgba_unmultiplied(13, 16, 21, 232),
+                    );
+                    painter.rect_stroke(
+                        pill_rect,
+                        CornerRadius::same(3),
+                        Stroke::new(0.8, Color32::from_rgb(56, 68, 86)),
+                        egui::StrokeKind::Inside,
+                    );
+                    painter.galley(pill_rect.min + pad, galley, Color32::from_gray(225));
+                };
+                paint_corner_pill(
+                    Pos2::new(pad_rect.left() + 4.0, pad_rect.top() + 3.0),
                     egui::Align2::LEFT_TOP,
                     format!("Y: {mod_lbl} ({cur_mod})"),
-                    egui::FontId::monospace(8.5),
-                    Color32::from_gray(195),
                 );
-                painter.text(
-                    Pos2::new(pad_rect.right() - 5.0, pad_rect.bottom() - 3.0),
+                paint_corner_pill(
+                    Pos2::new(pad_rect.right() - 4.0, pad_rect.bottom() - 3.0),
                     egui::Align2::RIGHT_BOTTOM,
                     format!("X: {tex_lbl} ({cur_tex})"),
-                    egui::FontId::monospace(8.5),
-                    Color32::from_gray(195),
                 );
             });
         });
@@ -782,6 +806,19 @@ fn render_cs_bode_and_ruler(
                     ui.checkbox(&mut cfg.show_pre_filter, RichText::new("Pre/Post").size(9.5));
                     ui.checkbox(&mut cfg.show_foldovers, RichText::new("Fold").size(9.5));
 
+                    if ui
+                        .selectable_label(!cfg.show_hz_axis, RichText::new("Ratio (×f0)").size(9.5))
+                        .clicked()
+                    {
+                        cfg.show_hz_axis = false;
+                    }
+                    if ui
+                        .selectable_label(cfg.show_hz_axis, RichText::new("Hz").size(9.5))
+                        .clicked()
+                    {
+                        cfg.show_hz_axis = true;
+                    }
+
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if is_near_self_oscillation(snap.resonance) {
                             Frame::new()
@@ -801,7 +838,7 @@ fn render_cs_bode_and_ruler(
                         }
                         ui.label(
                             RichText::new(format!(
-                                "{} | Q:{}",
+                                "{} | Res: {}",
                                 format_hz_short(effective_cutoff_hz),
                                 snap.resonance
                             ))
@@ -814,7 +851,7 @@ fn render_cs_bode_and_ruler(
 
                 ui.add_space(3.0);
 
-                let canvas_h = 118.0f32;
+                let canvas_h = 112.0f32;
                 let (rect, resp) =
                     ui.allocate_exact_size(Vec2::new(inner_w, canvas_h), Sense::click_and_drag());
                 bode_rect_out = rect;
@@ -992,7 +1029,7 @@ fn render_cs_bode_and_ruler(
                     );
                 }
 
-                // Shared integer harmonic grid relative to ref_f0_hz
+                // Shared frequency/harmonic axis grid relative to ref_f0_hz
                 draw_harmonic_grid(
                     &painter,
                     plot,
@@ -1000,8 +1037,31 @@ fn render_cs_bode_and_ruler(
                     ref_f0_hz,
                     CS_CUTOFF_MIN_HZ,
                     CS_CUTOFF_MAX_HZ,
-                    false,
+                    cfg.show_hz_axis,
                 );
+                if !cfg.show_hz_axis {
+                    // Secondary Hz ticks along top axis border when Ratio mode is active
+                    for (hz, lbl) in [
+                        (100.0f32, "100"),
+                        (500.0, "500"),
+                        (1000.0, "1k"),
+                        (5000.0, "5k"),
+                        (10_000.0, "10k"),
+                    ] {
+                        let hx = hz_to_px(hz);
+                        painter.line_segment(
+                            [Pos2::new(hx, plot.top()), Pos2::new(hx, plot.top() + 3.5)],
+                            Stroke::new(0.8, color_with_alpha(COLOR_MUTED_SLATE, 0.55)),
+                        );
+                        painter.text(
+                            Pos2::new(hx, plot.top() + 4.0),
+                            egui::Align2::CENTER_TOP,
+                            lbl,
+                            egui::FontId::monospace(7.5),
+                            Color32::from_gray(135),
+                        );
+                    }
+                }
 
                 // Target-anchored LFO -> Pitch spread markers on fundamental/octaves
                 if snap.lfo_assign == CsLfoAssign::Pitch && snap.lfo_depth > 0 {
@@ -1248,8 +1308,8 @@ fn render_cs_envelope_plot(
 
                 ui.add_space(3.0);
 
-                let ruler_h = 15.0f32;
-                let plot_h = 62.0f32;
+                let ruler_h = 16.0f32;
+                let plot_h = 58.0f32;
                 let (full_rect, _) =
                     ui.allocate_exact_size(Vec2::new(inner_w, ruler_h + plot_h), Sense::hover());
 
@@ -1262,8 +1322,8 @@ fn render_cs_envelope_plot(
                     full_rect.max,
                 );
                 let plot = Rect::from_min_max(
-                    Pos2::new(plot_outer.left() + 8.0, plot_outer.top() + 6.0),
-                    Pos2::new(plot_outer.right() - 8.0, plot_outer.bottom() - 6.0),
+                    Pos2::new(plot_outer.left() + 8.0, plot_outer.top() + 8.0),
+                    Pos2::new(plot_outer.right() - 8.0, plot_outer.bottom() - 5.0),
                 );
                 ruler_rect_out = ruler_rect;
                 plot_rect_out = plot;
@@ -1466,7 +1526,7 @@ fn render_cs_envelope_plot(
                     );
                 }
 
-                // Note Off dashed marker
+                // Note Off dashed marker + left-offset label (flips right near left edge)
                 let hold_x = t_to_px(cfg.note_hold_s);
                 draw_dashed_polyline(
                     &painter,
@@ -1477,6 +1537,21 @@ fn render_cs_envelope_plot(
                     Stroke::new(1.0, color_with_alpha(COLOR_SECONDARY_AMBER, 0.55)),
                     3.5,
                     3.0,
+                );
+                let (note_off_x, note_off_align) = if hold_x - plot.left() < 55.0 {
+                    (
+                        (hold_x + 5.0).min(plot.right() - 4.0),
+                        egui::Align2::LEFT_TOP,
+                    )
+                } else {
+                    (hold_x - 5.0, egui::Align2::RIGHT_TOP)
+                };
+                painter.text(
+                    Pos2::new(note_off_x, plot.top() + 1.0),
+                    note_off_align,
+                    "Note Off",
+                    egui::FontId::monospace(8.0),
+                    color_with_alpha(COLOR_SECONDARY_AMBER, 0.85),
                 );
 
                 // Build AEG & FEG polylines from key breakpoints

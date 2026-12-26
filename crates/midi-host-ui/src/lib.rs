@@ -702,12 +702,19 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
                 *active = !*active;
                 changed = true;
             }
+            if is_dirty {
+                ui.painter().circle_filled(
+                    Pos2::new(resp.rect.right() - 4.5, resp.rect.top() + 4.5),
+                    2.2,
+                    Color32::from_rgb(245, 195, 70),
+                );
+            }
             paint_hw_touch_ring(ui, resp.rect, hw_glow, false);
             attach_learn_chrome(
                 ui,
                 &resp,
                 badge,
-                is_dirty,
+                false,
                 has_explicit,
                 &mut learn_clicked,
                 &mut clear_clicked,
@@ -1584,15 +1591,10 @@ impl HostToolbarState {
     }
 }
 
-/// Renders the shared host toolbar:
-/// - Caller-supplied `port_controls` closure slot (e.g. standalone MIDI I/O ports)
-/// - `Reset` button (calls [`SynthDevice::reset_messages`])
-/// - Split Sync controls: `Sync Full`, `Sync Part`, `Sync EFX` (via [`SynthDevice::sync_scope`])
-/// - `Auto-Sync on Load` checkbox
-/// - `Save Patch` / `Load Patch` / `Export .syx` / one-click `Export Setup .mid` (with BPM & PPQN)
-/// - Context Bank toggle (`"Launchkey CC 21-28 Bank"`)
-/// - SysEx cooldown control (`ms`)
-/// - Active MIDI Learn banner (`"MIDI Learn: turn a knob or press Esc to cancel"`) when armed
+/// Renders the shared host toolbar (at most 2 compact rows at desktop width):
+/// - Row 1: Device title, host `port_controls` (including single BPM), and DIN MIDI telemetry
+/// - Row 2: `File` menu, `Settings` menu, Undo/Redo/A-B/Scenes/Modulators,
+///   Audition/Follow Part (multitimbral only)/Panic, Hardware Pull/Live Sync, and capability-gated Sync buttons
 pub fn render_host_toolbar<D: SynthDevice>(
     ui: &mut egui::Ui,
     device: &D,
@@ -1601,6 +1603,8 @@ pub fn render_host_toolbar<D: SynthDevice>(
     toolbar: &mut HostToolbarState,
     port_controls: impl FnOnce(&mut egui::Ui),
 ) {
+    let desc = device.descriptor();
+
     // Keyboard shortcuts for Undo / Redo when no text input owns keyboard focus
     let mut shortcut_undo = false;
     let mut shortcut_redo = false;
@@ -1619,7 +1623,7 @@ pub fn render_host_toolbar<D: SynthDevice>(
         });
     }
 
-    // Row 1: Device brand + Host MIDI I/O routing + Compact DIN MIDI Telemetry Strip
+    // Row 1: Device brand + Host MIDI I/O routing + Single BPM + Compact DIN MIDI Telemetry Strip
     ui.spacing_mut().item_spacing = Vec2::new(5.0, 3.0);
     ui.spacing_mut().button_padding = Vec2::new(5.0, 2.5);
     ui.horizontal_wrapped(|ui| {
@@ -1645,9 +1649,138 @@ pub fn render_host_toolbar<D: SynthDevice>(
     let mut do_redo = shortcut_redo;
     let mut do_toggle_ab = false;
     let mut do_copy_a_to_b = false;
+    let mut trigger_export_mid = false;
 
-    // Row 2: Hardware sync actions, Undo/Redo, A/B, Scenes, Patch/SysEx/SMF I/O, Context Bank, SysEx Pace
+    // Row 2: File, Settings, Edit/Session, Live Performance/Panic, Hardware Sync
     ui.horizontal_wrapped(|ui| {
+        ui.menu_button("File", |ui| {
+            if ui.button("Save Patch...").clicked() {
+                toolbar.modal = Some(FileModalMode::SavePatch);
+                ui.close();
+            }
+            if ui.button("Load Patch...").clicked() {
+                toolbar.refresh_discovered_patches();
+                toolbar.modal = Some(FileModalMode::LoadPatch);
+                ui.close();
+            }
+            ui.separator();
+            if device.supports_hardware_pull()
+                && ui
+                    .button("Import .syx...")
+                    .on_hover_text("Import a raw .syx bulk dump file into the editor")
+                    .clicked()
+            {
+                toolbar.refresh_discovered_patches();
+                toolbar.modal = Some(FileModalMode::ImportSyx);
+                ui.close();
+            }
+            if ui.button("Export .syx...").clicked() {
+                toolbar.modal = Some(FileModalMode::ExportSyx);
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .button("Import .mid Setup...")
+                .on_hover_text(
+                    "Import setup SysEx/CC/PC header events from a .mid file into live state or a scene slot",
+                )
+                .clicked()
+            {
+                toolbar.refresh_discovered_patches();
+                toolbar.modal = Some(FileModalMode::ImportMid);
+                ui.close();
+            }
+            if ui
+                .button("Export Setup .mid")
+                .on_hover_text(format!(
+                    "One-click export paced Standard MIDI File setup bar ({:.1} BPM, {} PPQN) to {}",
+                    active_export_bpm(ctx, toolbar),
+                    toolbar.smf_ppqn,
+                    toolbar.mid_path
+                ))
+                .clicked()
+            {
+                trigger_export_mid = true;
+                ui.close();
+            }
+            if ui.button("Export Setup .mid As...").clicked() {
+                toolbar.modal = Some(FileModalMode::ExportMid);
+                ui.close();
+            }
+        });
+
+        ui.menu_button("Settings", |ui| {
+            let mut auto_sync = ctx.persisted.auto_sync_on_load;
+            if ui
+                .checkbox(&mut auto_sync, "Auto-Sync on Load")
+                .on_hover_text(
+                    "Automatically send hardware sync when loading a DAW project or patch",
+                )
+                .changed()
+            {
+                ctx.persisted.auto_sync_on_load = auto_sync;
+                ctx.push_action(HostUiAction::SetAutoSyncOnLoad(auto_sync));
+                ctx.set_status(if auto_sync {
+                    "Enabled Auto-Sync on Load"
+                } else {
+                    "Disabled Auto-Sync on Load"
+                });
+            }
+
+            let mut bank_enabled = ctx.learn.table.context_bank_enabled;
+            if ui
+                .checkbox(&mut bank_enabled, "CC 21-28 Bank")
+                .on_hover_text(
+                    "Dynamically map Launchkey CCs 21..=28 to the active tab's 8-knob Context Bank",
+                )
+                .changed()
+            {
+                ctx.learn.table.context_bank_enabled = bank_enabled;
+                ctx.persisted.midi_learn.context_bank_enabled = bank_enabled;
+                ctx.unlatch_context_bank();
+                ctx.set_status(if bank_enabled {
+                    "Enabled Launchkey CC 21-28 Context Bank"
+                } else {
+                    "Disabled Launchkey CC 21-28 Context Bank"
+                });
+            }
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("SysEx Pace:");
+                let mut cooldown = ctx.persisted.sysex_cooldown_ms;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut cooldown)
+                            .range(0..=200)
+                            .suffix(" ms"),
+                    )
+                    .on_hover_text("Minimum delay between consecutive SysEx packets")
+                    .changed()
+                {
+                    ctx.persisted.sysex_cooldown_ms = cooldown;
+                    out.set_cooldown_ms(cooldown);
+                    ctx.set_status(format!("SysEx cooldown set to {cooldown} ms"));
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(".mid Export PPQN:");
+                ui.add(
+                    egui::DragValue::new(&mut toolbar.smf_ppqn)
+                        .range(24..=1920)
+                        .speed(1.0)
+                        .suffix(" PPQN"),
+                )
+                .on_hover_text("Ticks per quarter note (PPQN) for Export Setup .mid");
+            });
+            ui.checkbox(
+                &mut toolbar.include_reset_in_mid,
+                "Prepend reset SysEx in .mid",
+            );
+        });
+
+        ui.separator();
+
         if ui
             .button("Reset")
             .on_hover_text("Send device reset SysEx (e.g. GS Reset) and reset editor state to defaults")
@@ -1731,23 +1864,24 @@ pub fn render_host_toolbar<D: SynthDevice>(
 
         ui.separator();
 
-        if ui
-            .add(egui::Button::new("Follow Part").selected(toolbar.follow_active_part))
-            .on_hover_text(
-                "Route incoming controller notes & performance CCs to the active part's MIDI channel (stuck-note safe)",
-            )
-            .clicked()
-        {
-            toolbar.follow_active_part = !toolbar.follow_active_part;
-            ctx.push_action(HostUiAction::SetFollowActivePart(
-                toolbar.follow_active_part,
-            ));
-            ctx.set_status(if toolbar.follow_active_part {
-                "Follow Active Part enabled"
-            } else {
-                "Follow Active Part disabled"
-            });
-        }
+        if desc.is_multitimbral
+            && ui
+                .add(egui::Button::new("Follow Part").selected(toolbar.follow_active_part))
+                .on_hover_text(
+                    "Route incoming controller notes & performance CCs to the active part's MIDI channel (stuck-note safe)",
+                )
+                .clicked()
+            {
+                toolbar.follow_active_part = !toolbar.follow_active_part;
+                ctx.push_action(HostUiAction::SetFollowActivePart(
+                    toolbar.follow_active_part,
+                ));
+                ctx.set_status(if toolbar.follow_active_part {
+                    "Follow Active Part enabled"
+                } else {
+                    "Follow Active Part disabled"
+                });
+            }
 
         let aud_label = match toolbar.audition_mode {
             AuditionMode::Note => "Audition",
@@ -1873,9 +2007,17 @@ pub fn render_host_toolbar<D: SynthDevice>(
             led_resp.on_hover_text("Hardware Sync activity LED");
         }
 
+        let show_sync_part = desc.is_multitimbral;
+        let show_sync_efx = desc.has_independent_efx_sync;
+        let sync_full_label = if show_sync_part || show_sync_efx {
+            "Sync Full"
+        } else {
+            "Sync"
+        };
+
         if ui
-            .button("Sync Full")
-            .on_hover_text("Transmit all non-default global, EFX, and per-part parameters to hardware")
+            .button(sync_full_label)
+            .on_hover_text("Transmit all non-default device parameters to hardware")
             .clicked()
         {
             out.clear();
@@ -1890,10 +2032,11 @@ pub fn render_host_toolbar<D: SynthDevice>(
             }
         }
 
-        if ui
-            .button("Sync Part")
-            .on_hover_text("Transmit only the active part's tone, non-default parameters, and EFX toggle")
-            .clicked()
+        if show_sync_part
+            && ui
+                .button("Sync Part")
+                .on_hover_text("Transmit only the active part's tone, non-default parameters, and EFX toggle")
+                .clicked()
         {
             let before = out.sysex_len() + out.channel_len();
             device.sync_scope(&ctx.persisted.device_state, SyncScope::ActivePart, out);
@@ -1902,10 +2045,11 @@ pub fn render_host_toolbar<D: SynthDevice>(
             ctx.set_status(format!("Queued active part sync ({added} packet(s))"));
         }
 
-        if ui
-            .button("Sync EFX")
-            .on_hover_text("Transmit active Insertion Effect type, parameters, routing toggles, and modulation")
-            .clicked()
+        if show_sync_efx
+            && ui
+                .button("Sync EFX")
+                .on_hover_text("Transmit active Insertion Effect type, parameters, routing toggles, and modulation")
+                .clicked()
         {
             let before = out.sysex_len() + out.channel_len();
             device.sync_scope(&ctx.persisted.device_state, SyncScope::EfxOnly, out);
@@ -1913,122 +2057,11 @@ pub fn render_host_toolbar<D: SynthDevice>(
             let added = (out.sysex_len() + out.channel_len()).saturating_sub(before);
             ctx.set_status(format!("Queued EFX sync ({added} packet(s))"));
         }
-
-        let mut auto_sync = ctx.persisted.auto_sync_on_load;
-        if ui
-            .checkbox(&mut auto_sync, "Auto-Sync on Load")
-            .on_hover_text("Automatically send hardware sync when loading a DAW project or patch")
-            .changed()
-        {
-            ctx.persisted.auto_sync_on_load = auto_sync;
-            ctx.push_action(HostUiAction::SetAutoSyncOnLoad(auto_sync));
-            ctx.set_status(if auto_sync {
-                "Enabled Auto-Sync on Load"
-            } else {
-                "Disabled Auto-Sync on Load"
-            });
-        }
-
-        ui.separator();
-
-        if ui.button("Save Patch").clicked() {
-            toolbar.modal = Some(FileModalMode::SavePatch);
-        }
-        if ui.button("Load Patch").clicked() {
-            toolbar.refresh_discovered_patches();
-            toolbar.modal = Some(FileModalMode::LoadPatch);
-        }
-        if device.supports_hardware_pull()
-            && ui
-                .button("Import .syx")
-                .on_hover_text("Import a raw .syx bulk dump file into the editor")
-                .clicked()
-        {
-            toolbar.refresh_discovered_patches();
-            toolbar.modal = Some(FileModalMode::ImportSyx);
-        }
-        if ui.button("Export .syx").clicked() {
-            toolbar.modal = Some(FileModalMode::ExportSyx);
-        }
-        if ui
-            .button("Import .mid Setup")
-            .on_hover_text("Import setup SysEx/CC/PC header events from a .mid file into live state or a scene slot")
-            .clicked()
-        {
-            toolbar.refresh_discovered_patches();
-            toolbar.modal = Some(FileModalMode::ImportMid);
-        }
-
-        let mid_btn = ui
-            .button("Export Setup .mid")
-            .on_hover_text(format!(
-                "One-click export paced Standard MIDI File setup bar to {} (right-click or '...' to change path)",
-                toolbar.mid_path
-            ));
-        if mid_btn.clicked() {
-            export_setup_mid_now(device, ctx, toolbar);
-        }
-        if mid_btn.secondary_clicked() {
-            toolbar.modal = Some(FileModalMode::ExportMid);
-        }
-        if ui
-            .small_button("...")
-            .on_hover_text("Configure Export Setup .mid output path and reset option")
-            .clicked()
-        {
-            toolbar.modal = Some(FileModalMode::ExportMid);
-        }
-        ui.add(
-            egui::DragValue::new(&mut toolbar.smf_bpm)
-                .range(20.0..=300.0)
-                .speed(0.5)
-                .max_decimals(1)
-                .suffix(" BPM"),
-        )
-        .on_hover_text("Tempo (BPM) for Export Setup .mid pacing");
-        ui.add(
-            egui::DragValue::new(&mut toolbar.smf_ppqn)
-                .range(24..=1920)
-                .speed(1.0)
-                .suffix(" PPQN"),
-        )
-        .on_hover_text("Ticks per quarter note (PPQN) for Export Setup .mid");
-
-        ui.separator();
-
-        let mut bank_enabled = ctx.learn.table.context_bank_enabled;
-        if ui
-            .checkbox(&mut bank_enabled, "CC 21-28 Bank")
-            .on_hover_text("Dynamically map Launchkey CCs 21..=28 to the active tab's 8-knob Context Bank")
-            .changed()
-        {
-            ctx.learn.table.context_bank_enabled = bank_enabled;
-            ctx.persisted.midi_learn.context_bank_enabled = bank_enabled;
-            ctx.unlatch_context_bank();
-            ctx.set_status(if bank_enabled {
-                "Enabled Launchkey CC 21-28 Context Bank"
-            } else {
-                "Disabled Launchkey CC 21-28 Context Bank"
-            });
-        }
-
-        ui.separator();
-        ui.label("SysEx Pace:");
-        let mut cooldown = ctx.persisted.sysex_cooldown_ms;
-        if ui
-            .add(
-                egui::DragValue::new(&mut cooldown)
-                    .range(0..=200)
-                    .suffix(" ms"),
-            )
-            .on_hover_text("Minimum delay between consecutive SysEx packets")
-            .changed()
-        {
-            ctx.persisted.sysex_cooldown_ms = cooldown;
-            out.set_cooldown_ms(cooldown);
-            ctx.set_status(format!("SysEx cooldown set to {cooldown} ms"));
-        }
     });
+
+    if trigger_export_mid {
+        export_setup_mid_now(device, ctx, toolbar);
+    }
 
     if do_undo {
         ctx.push_action(HostUiAction::Undo);
@@ -2562,21 +2595,33 @@ fn render_scene_modals<D: SynthDevice>(
     }
 }
 
+fn active_export_bpm<D: SynthDevice>(
+    ctx: &HostUiContext<'_, D>,
+    toolbar: &HostToolbarState,
+) -> f64 {
+    if ctx.host_bpm.is_finite() && ctx.host_bpm > 0.0 {
+        ctx.host_bpm
+    } else {
+        toolbar.smf_bpm
+    }
+}
+
 fn export_setup_mid_now<D: SynthDevice>(
     device: &D,
     ctx: &mut HostUiContext<'_, D>,
     toolbar: &HostToolbarState,
 ) -> bool {
+    let bpm = active_export_bpm(ctx, toolbar);
     let bytes = export_device_setup_smf(
         device,
         &ctx.persisted.device_state,
         toolbar.include_reset_in_mid,
-        toolbar.smf_bpm,
+        bpm,
         toolbar.smf_ppqn,
         ctx.persisted.sysex_cooldown_ms,
     );
     ctx.push_action(HostUiAction::ExportSetupMid {
-        bpm: toolbar.smf_bpm,
+        bpm,
         ppqn: toolbar.smf_ppqn,
     });
     match write_bytes_creating_parents(Path::new(&toolbar.mid_path), &bytes) {
@@ -2584,7 +2629,7 @@ fn export_setup_mid_now<D: SynthDevice>(
             ctx.set_status(format!(
                 "Exported setup .mid ({} bytes, {:.1} BPM / {} PPQN) to {}",
                 bytes.len(),
-                toolbar.smf_bpm,
+                bpm,
                 toolbar.smf_ppqn,
                 toolbar.mid_path
             ));
@@ -2960,14 +3005,10 @@ fn render_file_modal<D: SynthDevice>(
             FileModalMode::ExportMid => {
                 ui.label("Standard MIDI File (.mid) output path:");
                 ui.text_edit_singleline(&mut toolbar.mid_path);
+                let active_bpm = active_export_bpm(ctx, toolbar);
                 ui.horizontal(|ui| {
-                    ui.label("BPM:");
-                    ui.add(
-                        egui::DragValue::new(&mut toolbar.smf_bpm)
-                            .range(20.0..=300.0)
-                            .speed(0.5)
-                            .max_decimals(1),
-                    );
+                    ui.label(format!("Tempo: {active_bpm:.1} BPM"));
+                    ui.separator();
                     ui.label("PPQN:");
                     ui.add(
                         egui::DragValue::new(&mut toolbar.smf_ppqn)

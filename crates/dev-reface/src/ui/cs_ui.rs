@@ -12,12 +12,13 @@ use midi_host_core::{
 use midi_host_ui::{default_patches_dir, HostUiContext, SynthUi};
 
 use crate::cs::{RefaceCs, RefaceCsCmd, RefaceCsParamId, RefaceCsState, CS_TG_LEN};
-use crate::cs_viz::CsSynthSnapshot;
+use crate::cs_viz::{cs_delay_ms_to_rate, format_eg_balance, CsSynthSnapshot};
 use crate::data::cs_catalog;
 use crate::ui::browser_util::{
-    detect_soundmondo_dir, filter_entries, format_count, friendly_dir_label, next_random_index,
-    paint_list_row_bg, sanitize_filename, scan_patch_directory, star_toggle_button,
-    AsyncPathPicker, BrowserPrefs, FolderPickerModal, LibraryEntry,
+    detect_soundmondo_dir, filter_entries_with_options, format_count, friendly_dir_label,
+    next_random_index, paint_list_row_bg, render_patch_library_row, sanitize_filename,
+    scan_patch_directory, star_toggle_button, AsyncPathPicker, BrowserPrefs, FolderPickerModal,
+    LibraryEntry,
 };
 use crate::ui::cs_viz_ui::{
     render_cs_effect_mini_plot, render_cs_lfo_preview, render_cs_patch_micro_glyph_snapshot,
@@ -34,12 +35,12 @@ pub struct RefaceCsUi {
     bank_filtered: Vec<usize>,
     bank_search: String,
     favorites_only: bool,
+    hide_unnamed: bool,
     bank_selected_path: Option<PathBuf>,
     scroll_to_filtered_pos: Option<usize>,
     bank_initialized: bool,
     rng_state: u64,
     save_as_syx: bool,
-    receive_ch_choice: u8,
     pending_pull_save_seq: Option<u64>,
     show_bank_sidebar: bool,
     prefs_path: PathBuf,
@@ -106,12 +107,12 @@ impl Default for RefaceCsUi {
             bank_filtered: Vec::new(),
             bank_search: String::new(),
             favorites_only: false,
+            hide_unnamed: true,
             bank_selected_path: None,
             scroll_to_filtered_pos: None,
             bank_initialized: false,
             rng_state: 0x5EED_C500_8765_4321,
             save_as_syx: false,
-            receive_ch_choice: 0,
             pending_pull_save_seq: None,
             show_bank_sidebar: true,
             prefs_path,
@@ -161,10 +162,11 @@ impl RefaceCsUi {
     }
 
     fn rebuild_filter(&mut self) {
-        self.bank_filtered = filter_entries(
+        self.bank_filtered = filter_entries_with_options(
             &self.bank_entries,
             &self.bank_search,
             self.favorites_only,
+            self.hide_unnamed,
             &self.prefs.favorites,
         );
     }
@@ -269,7 +271,7 @@ impl RefaceCsUi {
     fn render_header(&mut self, ui: &mut egui::Ui, ctx: &mut HostUiContext<'_, RefaceCs>) {
         let mut patch_name = ctx.device_state().patch_name.clone();
         let mut device_id = ctx.device_state().device_id;
-        let mut midi_ch = ctx.device_state().midi_channel + 1;
+        let midi_ch0 = ctx.device_state().midi_channel & 0x0F;
 
         section_frame(Color32::from_rgb(24, 28, 36), Color32::from_rgb(56, 70, 92)).show(
             ui,
@@ -295,43 +297,27 @@ impl RefaceCsUi {
                         ctx.push_cmd(RefaceCsCmd::SetDeviceId(device_id));
                     }
 
-                    ui.label("MIDI Ch:");
-                    if ui
-                        .add(egui::DragValue::new(&mut midi_ch).range(1..=16))
-                        .on_hover_text("Active MIDI channel for audition and Follow Part")
-                        .changed()
-                    {
-                        let ch0 = midi_ch.saturating_sub(1);
-                        self.receive_ch_choice = ch0;
-                        ctx.push_cmd(RefaceCsCmd::SetMidiChannel(ch0));
-                    }
-
                     ui.separator();
-                    let rx_lbl = if self.receive_ch_choice >= 16 {
-                        "All".to_string()
-                    } else {
-                        format!("Ch {}", self.receive_ch_choice + 1)
-                    };
-                    egui::ComboBox::from_id_salt("cs_rx_ch_combo")
-                        .selected_text(&rx_lbl)
+                    ui.label("MIDI Ch:");
+                    let mut chosen_ch = midi_ch0;
+                    egui::ComboBox::from_id_salt("cs_midi_ch_combo")
+                        .selected_text(format!("Ch {}", chosen_ch + 1))
                         .width(66.0)
                         .show_ui(ui, |ui| {
                             for ch in 0u8..16u8 {
-                                ui.selectable_value(
-                                    &mut self.receive_ch_choice,
-                                    ch,
-                                    format!("Ch {}", ch + 1),
-                                );
+                                ui.selectable_value(&mut chosen_ch, ch, format!("Ch {}", ch + 1));
                             }
-                            ui.selectable_value(&mut self.receive_ch_choice, 16, "All (Omni)");
                         });
+                    if chosen_ch != midi_ch0 {
+                        ctx.push_cmd(RefaceCsCmd::SetMidiChannel(chosen_ch));
+                    }
                     if ui
-                        .button("Set Receive Ch")
+                        .button("Set Rx Ch")
                         .on_hover_text("Send System Parameter Change (00 00 01) to set Reface CS Receive Channel")
                         .clicked()
                     {
-                        ctx.push_cmd(RefaceCsCmd::SetReceiveChannel(self.receive_ch_choice));
-                        ctx.set_status(format!("Sent Reface CS Receive Channel = {rx_lbl}"));
+                        ctx.push_cmd(RefaceCsCmd::SetReceiveChannel(chosen_ch));
+                        ctx.set_status(format!("Sent Reface CS Receive Channel = Ch {}", chosen_ch + 1));
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -601,7 +587,7 @@ impl RefaceCsUi {
                             format_count(self.bank_entries.len())
                         } else {
                             format!(
-                                "{}/{}",
+                                "{} / {}",
                                 format_count(self.bank_filtered.len()),
                                 format_count(self.bank_entries.len())
                             )
@@ -612,6 +598,16 @@ impl RefaceCsUi {
                                 .color(Color32::from_gray(165)),
                         );
                     });
+                });
+
+                ui.horizontal(|ui| {
+                    if ui
+                        .checkbox(&mut self.hide_unnamed, "Hide unnamed")
+                        .on_hover_text("Filter out patches without alphanumeric names")
+                        .changed()
+                    {
+                        self.rebuild_filter();
+                    }
                 });
 
                 // ---- VIRTUALIZED SPACIOUS PATCH LIST (24px rows) ----
@@ -708,24 +704,19 @@ impl RefaceCsUi {
                                         toggle_fav_key = Some(entry.path_key.clone());
                                     }
 
-                                    let lbl = if entry.is_syx {
-                                        entry.display_name.clone()
-                                    } else {
-                                        format!("{} [json]", entry.display_name)
-                                    };
-                                    let col = if selected {
-                                        Color32::WHITE
-                                    } else {
-                                        Color32::from_gray(225)
-                                    };
-                                    let name_btn = ui
-                                        .add_sized(
-                                            Vec2::new(name_w, row_h - 2.0),
-                                            egui::Button::new(RichText::new(lbl).size(11.5).color(col))
-                                                .frame(false)
-                                                .truncate(),
-                                        )
-                                        .on_hover_text(entry.path.display().to_string());
+                                    let hover_tip = format!(
+                                        "{}\n{}",
+                                        entry.display_name,
+                                        entry.path.display()
+                                    );
+                                    let name_btn = render_patch_library_row(
+                                        ui,
+                                        &entry,
+                                        selected,
+                                        name_w,
+                                        row_h,
+                                        &hover_tip,
+                                    );
                                     if name_btn.clicked() {
                                         clicked_filtered = Some(filtered_pos);
                                     }
@@ -1208,13 +1199,7 @@ impl RefaceCsUi {
                         }
 
                         let mut bal = st.param(RefaceCsParamId::EgBalance);
-                        let bal_txt = if bal < 20 {
-                            format!("AEG {bal}")
-                        } else if bal > 107 {
-                            format!("FEG {bal}")
-                        } else {
-                            format!("Mix {bal}")
-                        };
+                        let bal_txt = format_eg_balance(bal);
                         if ctx.learnable_knob(
                             ui,
                             device,
@@ -1352,20 +1337,49 @@ impl RefaceCsUi {
                         }
 
                         ui.vertical(|ui| {
-                            ui.add_space(12.0);
+                            ui.add_space(6.0);
                             render_cs_effect_mini_plot(ui, &snap, ctx.host_bpm, 114.0);
                             if fx_type == 3 {
                                 let q_ms = subdivision_ms(ctx.host_bpm, NoteSubdivision::Quarter);
                                 let e_ms = subdivision_ms(ctx.host_bpm, NoteSubdivision::Eighth);
                                 ui.label(
                                     RichText::new(format!(
-                                        "@{:.0}BPM 1/4:{:.0} 1/8:{:.0}ms",
+                                        "@{:.0}BPM  1/4: {:.0}ms  1/8: {:.0}ms",
                                         ctx.host_bpm, q_ms, e_ms
                                     ))
                                     .monospace()
                                     .size(8.5)
                                     .color(Color32::from_rgb(245, 200, 150)),
                                 );
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                    for (lbl, sub) in [
+                                        ("1/16", NoteSubdivision::Sixteenth),
+                                        ("1/8", NoteSubdivision::Eighth),
+                                        ("1/8D", NoteSubdivision::DottedEighth),
+                                        ("1/4", NoteSubdivision::Quarter),
+                                    ] {
+                                        let snap_ms = subdivision_ms(ctx.host_bpm, sub) as f32;
+                                        let snap_rate = cs_delay_ms_to_rate(snap_ms);
+                                        if ui
+                                            .small_button(RichText::new(lbl).size(8.5))
+                                            .on_hover_text(format!(
+                                                "Snap Delay Rate to {lbl} ({snap_ms:.0} ms @ {:.0} BPM -> val {snap_rate})",
+                                                ctx.host_bpm
+                                            ))
+                                            .clicked()
+                                        {
+                                            ctx.push_cmd(RefaceCsCmd::SetParam {
+                                                param: RefaceCsParamId::EffectRate,
+                                                value: snap_rate,
+                                            });
+                                            ctx.unlatch_param(device, &RefaceCsParamId::EffectRate);
+                                            ctx.set_status(format!(
+                                                "Snapped Delay Rate to {lbl} ({snap_ms:.0} ms)"
+                                            ));
+                                        }
+                                    }
+                                });
                             }
                         });
                     });
@@ -1977,5 +1991,66 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn cs_bottom_row_unclipped_at_1280x800() {
+        let dev = RefaceCs::new();
+        let mut st = RefaceCsState::default();
+        st.set_param(RefaceCsParamId::EffectType, 3); // Delay
+        let mut persisted = HostPersistedState::for_device(&dev, st);
+        let mut learn = MidiLearnEngine::default();
+        let mut status = String::new();
+        let mut ui_state = RefaceCsUi {
+            bank_initialized: true,
+            prefs_path: PathBuf::new(),
+            ..Default::default()
+        };
+        let mut toolbar = midi_host_ui::HostToolbarState::for_device_slug("reface_cs");
+        let mut queue = midi_host_core::OutboundQueue::default();
+
+        let egui_ctx = egui::Context::default();
+        let vp = Vec2::new(1280.0, 800.0);
+        for i in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                time: Some(i as f64 * 0.016),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::Panel::top("cs_tb").show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    midi_host_ui::render_host_toolbar(
+                        ui,
+                        &dev,
+                        &mut hctx,
+                        &mut queue,
+                        &mut toolbar,
+                        |ui| {
+                            ui.label("120.0 BPM");
+                        },
+                    );
+                });
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                });
+            });
+            out.textures_delta.clear();
+        }
+
+        let r = ui_state.last_layout_rects;
+        assert!(
+            r.filter_eg.bottom() <= vp.y,
+            "FILTER & EG row clipped vertically at 1280x800: bottom={} > {}",
+            r.filter_eg.bottom(),
+            vp.y
+        );
+        assert!(
+            r.effect.bottom() <= vp.y,
+            "EFFECT row clipped vertically at 1280x800: bottom={} > {}",
+            r.effect.bottom(),
+            vp.y
+        );
     }
 }

@@ -367,6 +367,8 @@ impl SynthDevice for Sc88Pro {
     fn descriptor(&self) -> DeviceDescriptor {
         DeviceDescriptor {
             midi_output_ports: &["Port A (Parts 1-16)", "Port B (Parts 17-32)"],
+            is_multitimbral: true,
+            has_independent_efx_sync: true,
         }
     }
 
@@ -1244,8 +1246,9 @@ impl SynthDevice for Sc88Pro {
                 if let Some(algo) =
                     catalog().find_efx_by_type(state.efx.type_msb, state.efx.type_lsb)
                 {
-                    for (slot, param) in slots.iter_mut().zip(algo.parameters.iter()) {
-                        *slot = Some(EfxParam(param.param_index));
+                    let ordered = crate::sc88pro_viz::visual_efx_param_order(algo);
+                    for (slot, param_idx) in slots.iter_mut().zip(ordered) {
+                        *slot = Some(EfxParam(param_idx));
                     }
                 }
                 slots

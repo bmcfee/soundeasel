@@ -18,9 +18,10 @@ use crate::dx::{
 };
 use crate::dx_viz::{format_op_freq_compact, format_time_short, rate_to_segment_seconds};
 use crate::ui::browser_util::{
-    detect_soundmondo_dir, filter_entries, format_count, friendly_dir_label, next_random_index,
-    paint_list_row_bg, sanitize_filename, scan_patch_directory, star_toggle_button,
-    AsyncPathPicker, BrowserPrefs, FolderPickerModal, LibraryEntry,
+    detect_soundmondo_dir, filter_entries_with_options, format_count, friendly_dir_label,
+    next_random_index, paint_list_row_bg, render_patch_library_row, sanitize_filename,
+    scan_patch_directory, star_toggle_button, AsyncPathPicker, BrowserPrefs, FolderPickerModal,
+    LibraryEntry,
 };
 use crate::ui::dx_algo_graph::{render_annotated_algorithm_graph, COLOR_CARRIER, COLOR_MODULATOR};
 use crate::ui::dx_env_plot::{render_overlaid_envelope_plot, DxEnvPlotConfig};
@@ -40,7 +41,6 @@ struct DxStagedBankFile {
 /// - Tab 1: Full Operator Editor (Op 1..4 tabs, Copy Op -> Op, Freq/Detune/Feedback, Output/Vel/KSC/AMS, 4-stage Rate/Level EG + vector plot)
 pub struct RefaceDxUi {
     active_tab: u8,
-    receive_ch_choice: u8,
     copy_dst_op: u8,
     name_draft: String,
     last_synced_name: String,
@@ -53,6 +53,7 @@ pub struct RefaceDxUi {
     lib_filtered: Vec<usize>,
     lib_search: String,
     favorites_only: bool,
+    hide_unnamed: bool,
     lib_selected_path: Option<PathBuf>,
     scroll_to_filtered_pos: Option<usize>,
     lib_initialized: bool,
@@ -90,7 +91,6 @@ struct DxLayoutRects {
     sidebar: Option<Rect>,
     main_area: Rect,
     first_lib_row: Rect,
-    quick_pad_0: Rect,
     stager_put_slot0: Rect,
     stager_load_slot0: Rect,
     stager_hw_slot0: Rect,
@@ -120,7 +120,6 @@ impl Default for DxLayoutRects {
             sidebar: None,
             main_area: Rect::NOTHING,
             first_lib_row: Rect::NOTHING,
-            quick_pad_0: Rect::NOTHING,
             stager_put_slot0: Rect::NOTHING,
             stager_load_slot0: Rect::NOTHING,
             stager_hw_slot0: Rect::NOTHING,
@@ -153,7 +152,6 @@ impl Default for RefaceDxUi {
         let stager_bank_path = default_patches_dir().join("reface_dx_staged_banks.json");
         Self {
             active_tab: 0,
-            receive_ch_choice: 0,
             copy_dst_op: 1,
             name_draft: "Init Voice".to_string(),
             last_synced_name: "Init Voice".to_string(),
@@ -164,6 +162,7 @@ impl Default for RefaceDxUi {
             lib_filtered: Vec::new(),
             lib_search: String::new(),
             favorites_only: false,
+            hide_unnamed: true,
             lib_selected_path: None,
             scroll_to_filtered_pos: None,
             lib_initialized: false,
@@ -222,10 +221,11 @@ impl RefaceDxUi {
     }
 
     fn rebuild_filter(&mut self) {
-        self.lib_filtered = filter_entries(
+        self.lib_filtered = filter_entries_with_options(
             &self.lib_entries,
             &self.lib_search,
             self.favorites_only,
+            self.hide_unnamed,
             &self.prefs.favorites,
         );
     }
@@ -769,7 +769,7 @@ impl RefaceDxUi {
                     format!("{} patches", format_count(self.lib_entries.len()))
                 } else {
                     format!(
-                        "{} of {}",
+                        "{} / {}",
                         format_count(self.lib_filtered.len()),
                         format_count(self.lib_entries.len())
                     )
@@ -782,9 +782,19 @@ impl RefaceDxUi {
             });
         });
 
+        ui.horizontal(|ui| {
+            if ui
+                .checkbox(&mut self.hide_unnamed, "Hide unnamed")
+                .on_hover_text("Filter out patches without alphanumeric names")
+                .changed()
+            {
+                self.rebuild_filter();
+            }
+        });
+
         // ---- VIRTUALIZED SPACIOUS PATCH LIST (24px rows) ----
         let row_h = 24.0f32;
-        let list_h = (body_height - 258.0).clamp(145.0, 440.0);
+        let list_h = (body_height - 175.0).clamp(160.0, 560.0);
         let mut clicked_filtered: Option<usize> = None;
         let mut toggle_fav_key: Option<String> = None;
         let mut stage_single_entry: Option<LibraryEntry> = None;
@@ -854,29 +864,19 @@ impl RefaceDxUi {
                                 toggle_fav_key = Some(entry.path_key.clone());
                             }
 
-                            let label_text = if entry.is_syx {
-                                entry.display_name.clone()
-                            } else {
-                                format!("{} [json]", entry.display_name)
-                            };
-                            let name_color = if selected {
-                                Color32::WHITE
-                            } else {
-                                Color32::from_gray(225)
-                            };
-                            let name_btn = ui
-                                .add_sized(
-                                    Vec2::new(name_w, row_h - 2.0),
-                                    egui::Button::new(
-                                        RichText::new(label_text).size(12.0).color(name_color),
-                                    )
-                                    .frame(false)
-                                    .truncate(),
-                                )
-                                .on_hover_text(format!(
-                                    "{}\nClick to audition | Right-click for bank options",
-                                    entry.path.display()
-                                ));
+                            let hover_tip = format!(
+                                "{}\n{}\nClick to audition | Right-click for bank options",
+                                entry.display_name,
+                                entry.path.display()
+                            );
+                            let name_btn = render_patch_library_row(
+                                ui,
+                                entry,
+                                selected,
+                                name_w,
+                                row_h,
+                                &hover_tip,
+                            );
                             #[cfg(test)]
                             if filtered_pos == 0 {
                                 self.last_layout_rects.first_lib_row = name_btn.rect;
@@ -975,166 +975,6 @@ impl RefaceDxUi {
         }
         if let Some((entry, all_banks)) = fill_bank_entry {
             self.import_syx_file_into_banks(&entry.path, Some(all_banks), ctx);
-        }
-
-        // ---- PINNED QUICK BANK PAD STRIP (4x2 pads for active bank) ----
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("Bank:")
-                    .strong()
-                    .size(10.5)
-                    .color(Color32::from_rgb(115, 225, 175)),
-            );
-            for b in 0u8..4u8 {
-                let lbl = format!("{}", b + 1);
-                if ui
-                    .selectable_label(self.active_stager_bank == b, lbl)
-                    .on_hover_text(format!("Switch quick pads to Bank {}", b + 1))
-                    .clicked()
-                {
-                    self.active_stager_bank = b;
-                }
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button("Manage ->")
-                    .on_hover_text("Open full 4x8 Bank Manager (HW A/B, Import/Export)")
-                    .clicked()
-                {
-                    self.sidebar_tab = 1;
-                }
-                if ui
-                    .small_button("+Cur")
-                    .on_hover_text("Stage current Edit Buffer into next open slot")
-                    .clicked()
-                {
-                    let slot = self.target_stage_slot_in_active_bank();
-                    let patch = DxVoicePatch::from_state(ctx.device_state());
-                    let name = patch.name.clone();
-                    self.stage_patch_at(slot, patch);
-                    ctx.set_status(format!(
-                        "Staged \"{name}\" -> Bank {}-{}",
-                        (slot / 8) + 1,
-                        (slot % 8) + 1
-                    ));
-                }
-            });
-        });
-
-        let bank_idx = usize::from(self.active_stager_bank.min(3));
-        let pad_w = ((inner_w - 12.0) * 0.25).max(52.0);
-        let pad_h = 24.0f32;
-        for row in 0..2usize {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                for col in 0..4usize {
-                    let slot_in_bank = row * 4 + col;
-                    let global_idx = bank_idx * 8 + slot_in_bank;
-                    let bank_num = bank_idx + 1;
-                    let slot_num = slot_in_bank + 1;
-                    let staged = self.staged_banks[global_idx].clone();
-                    let is_active = self.active_stager_slot == Some(global_idx);
-
-                    let (pad_text, fill, stroke_col) = match &staged {
-                        Some(p) => (
-                            format!("{slot_num} {}", p.name),
-                            if is_active {
-                                Color32::from_rgb(38, 86, 70)
-                            } else {
-                                Color32::from_rgb(28, 42, 46)
-                            },
-                            if is_active {
-                                Color32::from_rgb(110, 235, 185)
-                            } else {
-                                Color32::from_rgb(72, 145, 125)
-                            },
-                        ),
-                        None => (
-                            format!("{slot_num} -"),
-                            Color32::from_rgb(22, 25, 31),
-                            Color32::from_rgb(48, 55, 68),
-                        ),
-                    };
-
-                    let pad_resp = ui
-                        .add_sized(
-                            Vec2::new(pad_w, pad_h),
-                            egui::Button::new(RichText::new(pad_text).size(10.0))
-                                .fill(fill)
-                                .stroke(Stroke::new(1.0, stroke_col))
-                                .truncate(),
-                        )
-                        .on_hover_text(match &staged {
-                            Some(p) => format!(
-                                "Bank {bank_num}-{slot_num}: {} (Algo {})\nClick to audition | Right-click for Store / HW / Clear",
-                                p.name,
-                                p.algorithm_1based()
-                            ),
-                            None => format!(
-                                "Bank {bank_num}-{slot_num} (Empty)\nClick to stage current voice here"
-                            ),
-                        });
-                    #[cfg(test)]
-                    if slot_in_bank == 0 {
-                        self.last_layout_rects.quick_pad_0 = pad_resp.rect;
-                    }
-                    if pad_resp.clicked() {
-                        if let Some(patch) = &staged {
-                            Self::apply_voice_to_edit_buffer(patch, ctx);
-                            self.active_stager_slot = Some(global_idx);
-                            ctx.set_status(format!(
-                                "Auditioning Bank {bank_num}-{slot_num}: \"{}\" ([STORE] on DX saves)",
-                                patch.name
-                            ));
-                        } else {
-                            let patch = DxVoicePatch::from_state(ctx.device_state());
-                            let name = patch.name.clone();
-                            self.stage_patch_at(global_idx, patch);
-                            ctx.set_status(format!(
-                                "Staged \"{name}\" -> Bank {bank_num}-{slot_num}"
-                            ));
-                        }
-                    }
-                    pad_resp.context_menu(|ui| {
-                        if let Some(patch) = &staged {
-                            if ui.button("Audition in Edit Buffer").clicked() {
-                                Self::apply_voice_to_edit_buffer(patch, ctx);
-                                self.active_stager_slot = Some(global_idx);
-                                ui.close();
-                            }
-                        }
-                        if ui.button("Store Current Voice Here").clicked() {
-                            let patch = DxVoicePatch::from_state(ctx.device_state());
-                            let name = patch.name.clone();
-                            self.stage_patch_at(global_idx, patch);
-                            ctx.set_status(format!(
-                                "Staged \"{name}\" -> Bank {bank_num}-{slot_num}"
-                            ));
-                            ui.close();
-                        }
-                        if ui
-                            .button(format!("A/B Hardware Bank {bank_num}-{slot_num} (PC)"))
-                            .clicked()
-                        {
-                            ctx.push_cmd(RefaceDxCmd::LoadPresetSlot(global_idx as u8));
-                            ctx.set_status(format!(
-                                "Recalled hardware Bank {bank_num}-{slot_num} (PC #{})",
-                                global_idx + 1
-                            ));
-                            ui.close();
-                        }
-                        if staged.is_some() && ui.button("Clear Slot").clicked() {
-                            self.staged_banks[global_idx] = None;
-                            if self.active_stager_slot == Some(global_idx) {
-                                self.active_stager_slot = None;
-                            }
-                            self.persist_stager_silently();
-                            ui.close();
-                        }
-                    });
-                }
-            });
         }
     }
 
@@ -1413,7 +1253,7 @@ impl RefaceDxUi {
             self.last_synced_name = cur_name;
         }
         let mut device_id = ctx.device_state().device_id;
-        let mut midi_ch = ctx.device_state().midi_channel + 1;
+        let midi_ch = ctx.device_state().midi_channel + 1;
         let preset_slot = ctx.device_state().preset_slot;
 
         section_frame(
@@ -1481,41 +1321,29 @@ impl RefaceDxUi {
                     ctx.push_cmd(RefaceDxCmd::SetDeviceId(device_id));
                 }
 
-                ui.label("Ch:");
-                if ui
-                    .add(egui::DragValue::new(&mut midi_ch).range(1..=16))
-                    .changed()
-                {
-                    let ch0 = midi_ch.saturating_sub(1);
-                    self.receive_ch_choice = ch0;
-                    ctx.push_cmd(RefaceDxCmd::SetMidiChannel(ch0));
-                }
-
-                let rx_lbl = if self.receive_ch_choice >= 16 {
-                    "All".to_string()
-                } else {
-                    format!("Ch {}", self.receive_ch_choice + 1)
-                };
-                egui::ComboBox::from_id_salt("dx_rx_ch_combo")
-                    .selected_text(&rx_lbl)
-                    .width(62.0)
+                ui.label("MIDI Ch:");
+                let mut chosen_ch = midi_ch.saturating_sub(1) & 0x0F;
+                egui::ComboBox::from_id_salt("dx_midi_ch_combo")
+                    .selected_text(format!("Ch {}", chosen_ch + 1))
+                    .width(66.0)
                     .show_ui(ui, |ui| {
                         for ch in 0u8..16u8 {
-                            ui.selectable_value(
-                                &mut self.receive_ch_choice,
-                                ch,
-                                format!("Ch {}", ch + 1),
-                            );
+                            ui.selectable_value(&mut chosen_ch, ch, format!("Ch {}", ch + 1));
                         }
-                        ui.selectable_value(&mut self.receive_ch_choice, 16, "All");
                     });
+                if chosen_ch != (midi_ch.saturating_sub(1) & 0x0F) {
+                    ctx.push_cmd(RefaceDxCmd::SetMidiChannel(chosen_ch));
+                }
                 if ui
                     .button("Set Rx Ch")
                     .on_hover_text("Send System Parameter Change (00 00 01) to Reface DX")
                     .clicked()
                 {
-                    ctx.push_cmd(RefaceDxCmd::SetReceiveChannel(self.receive_ch_choice));
-                    ctx.set_status(format!("Sent Reface DX Receive Channel = {rx_lbl}"));
+                    ctx.push_cmd(RefaceDxCmd::SetReceiveChannel(chosen_ch));
+                    ctx.set_status(format!(
+                        "Sent Reface DX Receive Channel = Ch {}",
+                        chosen_ch + 1
+                    ));
                 }
 
                 ui.separator();
@@ -3232,24 +3060,7 @@ mod tests {
         persisted.device_state.common_bytes = sample_st.common_bytes;
         persisted.device_state.op_bytes = sample_st.op_bytes;
 
-        // 4. Click empty Quick Bank Pad 1 in Library view -> stages GlassEP into slot 0
-        let _ = click_point(
-            &egui_ctx,
-            vp,
-            r_click.quick_pad_0.center(),
-            &mut ui_state,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut status,
-            0,
-        );
-        assert_eq!(
-            ui_state.staged_banks[0].as_ref().map(|p| p.name.as_str()),
-            Some("GlassEP")
-        );
-
-        // 5. Switch to Banks (4x8) tab and verify bounded layout + Store / Audition / HW
+        // 4. Switch to Banks (4x8) tab and verify bounded layout + Store / Audition / HW
         ui_state.sidebar_tab = 1;
         ui_state.staged_banks[0] = None;
         for _ in 0..2 {
@@ -3884,5 +3695,83 @@ mod tests {
             )),
             "Shift+dragging OP 3 pin must continuously adjust OpFreqFine(2), got {shift_cmds:?}"
         );
+    }
+
+    #[test]
+    fn dx_overview_common_visible_and_coincident_pins_non_overlapping_at_1280x800() {
+        let dev = RefaceDx::new();
+        let mut st = RefaceDxState::default();
+        // Set all 4 operators to Ratio x1.00
+        for op in 0..4u8 {
+            st.set_param(RefaceDxParamId::OpFreqMode(op), 0);
+            st.set_param(RefaceDxParamId::OpFreqCoarse(op), 1);
+            st.set_param(RefaceDxParamId::OpFreqFine(op), 0);
+        }
+        let mut persisted = HostPersistedState::for_device(&dev, st);
+        let mut learn = MidiLearnEngine::default();
+        let mut status = String::new();
+        let mut ui_state = RefaceDxUi {
+            lib_initialized: true,
+            stager_initialized: true,
+            prefs_path: PathBuf::new(),
+            stager_bank_path: PathBuf::new(),
+            ..Default::default()
+        };
+        let mut toolbar = midi_host_ui::HostToolbarState::for_device_slug("reface_dx");
+        let mut queue = midi_host_core::OutboundQueue::default();
+
+        let egui_ctx = egui::Context::default();
+        let vp = Vec2::new(1280.0, 800.0);
+        for i in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                time: Some(i as f64 * 0.016),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::Panel::top("dx_tb").show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    midi_host_ui::render_host_toolbar(
+                        ui,
+                        &dev,
+                        &mut hctx,
+                        &mut queue,
+                        &mut toolbar,
+                        |ui| {
+                            ui.label("120.0 BPM");
+                        },
+                    );
+                });
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                });
+            });
+            out.textures_delta.clear();
+        }
+
+        let r = ui_state.last_layout_rects;
+        assert!(
+            r.op_strip.top() < vp.y - 60.0,
+            "Overview & Common (4-Operator Mix strip) must render visibly above fold at 1280x800, got top={}",
+            r.op_strip.top()
+        );
+        for i in 0..4 {
+            assert!(r.ruler_pins[i].is_positive());
+            assert!(
+                r.ruler_canvas.expand(2.0).contains_rect(r.ruler_pins[i]),
+                "pin {i} rect {:?} must stay inside ruler canvas {:?}",
+                r.ruler_pins[i],
+                r.ruler_canvas
+            );
+            for j in (i + 1)..4 {
+                assert!(
+                    !r.ruler_pins[i].intersects(r.ruler_pins[j]),
+                    "coincident x1.00 pins {i} and {j} overlapped: {:?} vs {:?}",
+                    r.ruler_pins[i],
+                    r.ruler_pins[j]
+                );
+            }
+        }
     }
 }

@@ -4,6 +4,7 @@
 //! headlessly and reused cleanly across UI and CLI crates.
 
 pub mod delay;
+pub mod efx_layout;
 
 use crate::data::{catalog, EfxAlgorithm};
 use crate::state::Sc88ProState;
@@ -12,6 +13,20 @@ pub use delay::{
     compute_efx_delay_taps, compute_global_delay_taps, global_delay_center_ms,
     global_delay_ratio_multiplier, nearest_global_delay_center_byte, DelayTap,
 };
+pub use efx_layout::{
+    detect_efx_module_prefix, efx_stage_descriptors, group_efx_params_by_module,
+    is_efx_post_eq_or_output, visual_efx_param_order, EfxStageDescriptor,
+};
+
+/// Formats a Chorus/Delay cross-send routing label without dangling arrows.
+pub fn format_send_routing_label(prefix: &str, to_reverb: u8, to_delay: u8) -> String {
+    match (to_reverb > 0, to_delay > 0) {
+        (false, false) => prefix.to_string(),
+        (true, false) => format!("{prefix} ->R"),
+        (false, true) => format!("{prefix} ->D"),
+        (true, true) => format!("{prefix} ->R,D"),
+    }
+}
 
 /// Type alias matching the SC-88Pro EFX algorithm definition in [`crate::data`].
 pub type EfxDef = EfxAlgorithm;
@@ -526,5 +541,10 @@ mod tests {
         assert!(evaluate_efx_bode_db(three_tap, &tt_vals, 1000.0).is_none());
         let tt_taps = compute_efx_delay_taps(three_tap, &tt_vals).unwrap();
         assert!(tt_taps.len() >= 3);
+
+        assert_eq!(format_send_routing_label("CHO", 0, 0), "CHO");
+        assert_eq!(format_send_routing_label("CHO", 40, 0), "CHO ->R");
+        assert_eq!(format_send_routing_label("CHO", 0, 25), "CHO ->D");
+        assert_eq!(format_send_routing_label("CHO", 40, 25), "CHO ->R,D");
     }
 }

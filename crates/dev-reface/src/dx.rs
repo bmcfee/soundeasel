@@ -799,6 +799,10 @@ impl SynthDevice for RefaceDx {
         "SoundEasel"
     }
 
+    fn descriptor(&self) -> midi_host_core::DeviceDescriptor {
+        midi_host_core::DeviceDescriptor::default()
+    }
+
     fn default_sysex_cooldown_ms(&self) -> u32 {
         20
     }
@@ -1884,5 +1888,9 @@ mod tests {
         assert_eq!(voices.len(), 2);
         assert_eq!(voices[0].name, "Headerless");
         assert_eq!(voices[1].algorithm_1based(), 9);
+
+        let desc = dev.descriptor();
+        assert!(!desc.is_multitimbral);
+        assert!(!desc.has_independent_efx_sync);
     }
 }

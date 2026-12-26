@@ -145,7 +145,7 @@ pub fn render_annotated_algorithm_graph(
                 ui.add_space(4.0);
 
                 // ---- Main Interactive Graph Canvas ----
-                let canvas_h = 248.0f32;
+                let canvas_h = 206.0f32;
                 let (canvas_rect, _) =
                     ui.allocate_exact_size(Vec2::new(inner_w, canvas_h), Sense::hover());
 
@@ -613,8 +613,24 @@ pub fn render_annotated_algorithm_graph(
                     let mid_y = rect.center().y + 0.5;
                     let wave_h = (rect.height() * 0.28).clamp(9.0, 13.0);
                     let wave_left = rect.left() + pad_x;
-                    let fb_reserve = if fb_lvl > 0 { 23.0 } else { 0.0 };
-                    let wave_right = (rect.right() - pad_x - fb_reserve).max(wave_left + 16.0);
+                    let fb_info = if fb_lvl > 0 {
+                        let (sign_txt, pill_col) = if fb_sq {
+                            (format!("-{fb_lvl} SQ"), Color32::from_rgb(131, 45, 182))
+                        } else {
+                            (format!("+{fb_lvl} SAW"), Color32::from_rgb(189, 31, 1))
+                        };
+                        let fb_galley = painter.layout_no_wrap(
+                            sign_txt,
+                            egui::FontId::monospace(7.5),
+                            Color32::WHITE,
+                        );
+                        let fb_w = (fb_galley.size().x + 5.0).max(24.0);
+                        Some((pill_col, fb_galley, fb_w))
+                    } else {
+                        None
+                    };
+                    let fb_reserve = fb_info.as_ref().map_or(0.0, |(_, _, w)| *w + 3.0);
+                    let wave_right = (rect.right() - pad_x - fb_reserve).max(wave_left + 12.0);
                     let samples = sample_feedback_cycle(fb_sq, fb_lvl, 32);
                     let wave_pts: Vec<Pos2> = samples
                         .iter()
@@ -629,32 +645,32 @@ pub fn render_annotated_algorithm_graph(
                     let wave_col = if is_dimmed {
                         color_with_alpha(COLOR_MUTED, 0.50)
                     } else if fb_lvl > 0 {
-                        Color32::from_rgb(0xFF, 0x7A, 0x59)
+                        if fb_sq {
+                            Color32::from_rgb(0xB5, 0x67, 0xE6)
+                        } else {
+                            Color32::from_rgb(0xFF, 0x7A, 0x59)
+                        }
                     } else {
                         role_col
                     };
                     painter.add(Shape::line(wave_pts, Stroke::new(1.3, wave_col)));
 
-                    if fb_lvl > 0 {
-                        let sign_txt = if fb_sq {
-                            format!("-{fb_lvl}")
-                        } else {
-                            format!("+{fb_lvl}")
-                        };
+                    if let Some((pill_col, fb_galley, fb_w)) = fb_info {
                         let fb_pill = Rect::from_min_max(
-                            Pos2::new(wave_right + 2.0, mid_y - 6.0),
+                            Pos2::new(rect.right() - pad_x - fb_w, mid_y - 6.0),
                             Pos2::new(rect.right() - pad_x + 1.0, mid_y + 6.0),
                         );
                         painter.rect_filled(
                             fb_pill,
                             CornerRadius::same(2),
-                            color_with_alpha(COLOR_FEEDBACK, if enabled { 0.90 } else { 0.35 }),
+                            color_with_alpha(pill_col, if enabled { 0.94 } else { 0.35 }),
                         );
-                        painter.text(
-                            fb_pill.center(),
-                            egui::Align2::CENTER_CENTER,
-                            sign_txt,
-                            egui::FontId::monospace(7.5),
+                        painter.galley(
+                            Pos2::new(
+                                fb_pill.center().x - fb_galley.size().x * 0.5,
+                                fb_pill.center().y - fb_galley.size().y * 0.5,
+                            ),
+                            fb_galley,
                             Color32::WHITE,
                         );
                     }
