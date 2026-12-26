@@ -5,17 +5,18 @@ use midi_host_ui::HostUiContext;
 
 use crate::data::{EfxAlgorithm, EfxControlKind, EfxParameter};
 use crate::driver::Sc88Pro;
+use crate::sc88pro_viz::{
+    compute_efx_delay_taps, evaluate_efx_bode_db, group_efx_params_by_module,
+    is_efx_post_eq_or_output,
+};
 use crate::state::Sc88ProState;
 
-use super::board::{render_draggable_rack, BoardPanel, PanelBody};
+use super::board::{render_hardware_rack, BoardPanel, EmbeddedStagePlot, PanelBody, RackChainMode};
 use super::controls::{
-    group_params_by_module_prefix, render_efx_control_compact, render_efx_control_compact_named,
-    render_efx_knob_param, strip_module_prefix,
+    render_efx_control_compact, render_efx_control_compact_named, render_efx_knob_param,
+    strip_module_prefix,
 };
-use super::format::{
-    boss_theme_out, is_post_eq_or_output, module_boss_theme, short_efx_group,
-    single_effect_boss_theme,
-};
+use super::format::{boss_theme_out, module_boss_theme, short_efx_group, single_effect_boss_theme};
 use super::{AlgoBoardState, BossTheme};
 
 pub(super) fn render_series_pedalboard(
@@ -27,7 +28,7 @@ pub(super) fn render_series_pedalboard(
     board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
-    let mut modules = group_params_by_module_prefix(&algo.parameters);
+    let mut modules = group_efx_params_by_module(&algo.parameters);
 
     let single_master_level: Option<&EfxParameter> = modules
         .last()
@@ -39,6 +40,8 @@ pub(super) fn render_series_pedalboard(
 
     let chain_pills: Vec<(&'static str, BossTheme)> =
         modules.iter().map(|(k, _)| module_boss_theme(k)).collect();
+    let has_bode = evaluate_efx_bode_db(algo, &state.efx.params, 1000.0).is_some();
+    let has_delay = compute_efx_delay_taps(algo, &state.efx.params).is_some();
 
     let mut panels: Vec<BoardPanel<'_>> = modules
         .into_iter()
@@ -53,6 +56,13 @@ pub(super) fn render_series_pedalboard(
                 .copied()
                 .filter(|p| sw_param.is_none_or(|sw| sw.param_index != p.param_index))
                 .collect();
+            let embedded = if key == "EQ" && has_bode {
+                EmbeddedStagePlot::Bode
+            } else if key == "Dly" && has_delay {
+                EmbeddedStagePlot::Delay
+            } else {
+                EmbeddedStagePlot::None
+            };
 
             if key == "RT" {
                 let w = 368.0f32.min(rack_w);
@@ -60,7 +70,7 @@ pub(super) fn render_series_pedalboard(
                     title: mod_title.to_string(),
                     theme,
                     header_switch: sw_param,
-                    static_led: sw_param.is_none().then_some(true),
+                    embedded_plot: EmbeddedStagePlot::None,
                     max_width: w,
                     est_size: Vec2::new(w, 250.0),
                     body: PanelBody::RotaryModule {
@@ -72,7 +82,7 @@ pub(super) fn render_series_pedalboard(
                     mod_title,
                     theme,
                     sw_param,
-                    sw_param.is_none().then_some(true),
+                    embedded,
                     body_params,
                     key,
                     rack_w,
@@ -86,7 +96,7 @@ pub(super) fn render_series_pedalboard(
             title: "OUT".to_string(),
             theme: boss_theme_out(),
             header_switch: None,
-            static_led: None,
+            embedded_plot: EmbeddedStagePlot::None,
             max_width: 112.0,
             est_size: Vec2::new(106.0, 140.0),
             body: PanelBody::SingleKnob {
@@ -103,7 +113,7 @@ pub(super) fn render_series_pedalboard(
         chain_pills.len()
     );
 
-    render_draggable_rack(
+    render_hardware_rack(
         ui,
         device,
         state,
@@ -111,7 +121,7 @@ pub(super) fn render_series_pedalboard(
         &title,
         Color32::from_rgb(240, 180, 75),
         rack_w,
-        true,
+        RackChainMode::Serial,
         board,
         panels,
         |ui| {
@@ -152,7 +162,7 @@ pub(super) fn render_parallel_dual_rack(
     board: &mut AlgoBoardState,
     ctx: &mut HostUiContext<'_, Sc88Pro>,
 ) {
-    let modules = group_params_by_module_prefix(&algo.parameters);
+    let modules = group_efx_params_by_module(&algo.parameters);
     let mut path_modules: Vec<(&'static str, Vec<&EfxParameter>)> = Vec::new();
     let mut master_out: Vec<&EfxParameter> = Vec::new();
     for (key, params) in modules {
@@ -162,6 +172,8 @@ pub(super) fn render_parallel_dual_rack(
             path_modules.push((key, params));
         }
     }
+    let has_bode = evaluate_efx_bode_db(algo, &state.efx.params, 1000.0).is_some();
+    let has_delay = compute_efx_delay_taps(algo, &state.efx.params).is_some();
 
     let mut panels: Vec<BoardPanel<'_>> = path_modules
         .into_iter()
@@ -172,19 +184,26 @@ pub(super) fn render_parallel_dual_rack(
                 "PATH {} — {mod_title}",
                 if lane_idx == 0 { "A" } else { "B" }
             );
+            let embedded = if key == "EQ" && has_bode {
+                EmbeddedStagePlot::Bode
+            } else if key == "Dly" && has_delay {
+                EmbeddedStagePlot::Delay
+            } else {
+                EmbeddedStagePlot::None
+            };
             if key == "RT" {
                 let w = 380.0f32.min(rack_w);
                 BoardPanel {
                     title: lane_lbl,
                     theme,
                     header_switch: None,
-                    static_led: Some(true),
+                    embedded_plot: EmbeddedStagePlot::None,
                     max_width: w,
                     est_size: Vec2::new(w, 260.0),
                     body: PanelBody::RotaryModule { params },
                 }
             } else {
-                make_param_panel(&lane_lbl, theme, None, Some(true), params, key, rack_w)
+                make_param_panel(&lane_lbl, theme, None, embedded, params, key, rack_w)
             }
         })
         .collect();
@@ -194,7 +213,7 @@ pub(super) fn render_parallel_dual_rack(
             title: "MASTER OUT".to_string(),
             theme: boss_theme_out(),
             header_switch: None,
-            static_led: None,
+            embedded_plot: EmbeddedStagePlot::None,
             max_width: 118.0,
             est_size: Vec2::new(112.0, 140.0),
             body: PanelBody::SingleKnob {
@@ -207,7 +226,7 @@ pub(super) fn render_parallel_dual_rack(
             "MASTER OUT",
             boss_theme_out(),
             None,
-            None,
+            EmbeddedStagePlot::None,
             master_out,
             "",
             rack_w,
@@ -219,7 +238,7 @@ pub(super) fn render_parallel_dual_rack(
         algo.index,
         algo.name.to_uppercase()
     );
-    render_draggable_rack(
+    render_hardware_rack(
         ui,
         device,
         state,
@@ -227,7 +246,7 @@ pub(super) fn render_parallel_dual_rack(
         &title,
         Color32::from_rgb(95, 185, 250),
         rack_w,
-        false,
+        RackChainMode::Parallel,
         board,
         panels,
         |_| {},
@@ -255,13 +274,20 @@ pub(super) fn render_single_stompbox_rack(
     let main_params: Vec<&EfxParameter> = algo
         .parameters
         .iter()
-        .filter(|p| !is_post_eq_or_output(&p.name))
+        .filter(|p| !is_efx_post_eq_or_output(&p.name))
         .collect();
     let out_params: Vec<&EfxParameter> = algo
         .parameters
         .iter()
-        .filter(|p| is_post_eq_or_output(&p.name))
+        .filter(|p| is_efx_post_eq_or_output(&p.name))
         .collect();
+    let main_plot = if evaluate_efx_bode_db(algo, &state.efx.params, 1000.0).is_some() {
+        EmbeddedStagePlot::Bode
+    } else if compute_efx_delay_taps(algo, &state.efx.params).is_some() {
+        EmbeddedStagePlot::Delay
+    } else {
+        EmbeddedStagePlot::None
+    };
 
     let panels = if algo.parameters.len() <= 8 {
         let all_params: Vec<&EfxParameter> = main_params
@@ -269,14 +295,19 @@ pub(super) fn render_single_stompbox_rack(
             .copied()
             .chain(out_params.iter().copied())
             .collect();
-        let est_w = estimate_unified_pedal_width(&all_params).min(rack_w);
+        let mut est_w = estimate_unified_pedal_width(&all_params).min(rack_w);
+        let mut est_h = 165.0;
+        if main_plot != EmbeddedStagePlot::None {
+            est_w = est_w.max(260.0).min(rack_w);
+            est_h += 68.0;
+        }
         vec![BoardPanel {
             title: algo.name.to_uppercase(),
             theme,
             header_switch: None,
-            static_led: Some(true),
+            embedded_plot: main_plot,
             max_width: est_w,
-            est_size: Vec2::new(est_w, 165.0),
+            est_size: Vec2::new(est_w, est_h),
             body: PanelBody::UnifiedStompbox {
                 main: main_params,
                 out: out_params,
@@ -289,7 +320,7 @@ pub(super) fn render_single_stompbox_rack(
                 &algo.name.to_uppercase(),
                 theme,
                 None,
-                Some(true),
+                main_plot,
                 main_params,
                 "",
                 rack_w,
@@ -300,7 +331,7 @@ pub(super) fn render_single_stompbox_rack(
                 "TONE & OUTPUT",
                 boss_theme_out(),
                 None,
-                None,
+                EmbeddedStagePlot::None,
                 out_params,
                 "",
                 rack_w,
@@ -309,7 +340,7 @@ pub(super) fn render_single_stompbox_rack(
         list
     };
 
-    render_draggable_rack(
+    render_hardware_rack(
         ui,
         device,
         state,
@@ -317,7 +348,7 @@ pub(super) fn render_single_stompbox_rack(
         &title,
         theme.accent,
         rack_w,
-        false,
+        RackChainMode::None,
         board,
         panels,
         |_| {},
@@ -329,12 +360,12 @@ pub(super) fn make_param_panel<'a>(
     title: &str,
     theme: BossTheme,
     header_switch: Option<&'a EfxParameter>,
-    static_led: Option<bool>,
+    embedded_plot: EmbeddedStagePlot,
     params: Vec<&'a EfxParameter>,
     strip_prefix: &'static str,
     rack_w: f32,
 ) -> BoardPanel<'a> {
-    let est_w = estimate_param_group_width(&params).min(rack_w);
+    let mut est_w = estimate_param_group_width(&params).min(rack_w);
     let has_discrete = params
         .iter()
         .any(|p| !matches!(p.control_kind, EfxControlKind::Range));
@@ -347,13 +378,17 @@ pub(super) fn make_param_panel<'a>(
     } else {
         knob_count.div_ceil(4)
     };
-    let est_h = 46.0 + if has_discrete { 34.0 } else { 0.0 } + (knob_rows as f32) * 98.0;
+    let mut est_h = 46.0 + if has_discrete { 34.0 } else { 0.0 } + (knob_rows as f32) * 98.0;
+    if embedded_plot != EmbeddedStagePlot::None {
+        est_w = est_w.max(260.0).min(rack_w);
+        est_h += 68.0;
+    }
 
     BoardPanel {
         title: title.to_string(),
         theme,
         header_switch,
-        static_led,
+        embedded_plot,
         max_width: est_w,
         est_size: Vec2::new(est_w, est_h.max(120.0)),
         body: PanelBody::ParamGroup {

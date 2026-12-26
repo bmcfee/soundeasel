@@ -702,6 +702,31 @@ pub fn cs_delay_time_ms(rate: u8) -> f32 {
     15.0 * (800.0f32 / 15.0).powf(norm)
 }
 
+/// Inverse of [`cs_delay_time_ms`], mapping delay time in milliseconds (`15..=800 ms`)
+/// back to the closest Reface CS `EffectRate` byte (`0..=127`).
+#[inline]
+pub fn cs_delay_ms_to_rate(ms: f32) -> u8 {
+    if !ms.is_finite() {
+        return 64;
+    }
+    let clamped = ms.clamp(15.0, 800.0);
+    let norm = (clamped / 15.0).ln() / (800.0f32 / 15.0).ln();
+    (norm * 127.0).round().clamp(0.0, 127.0) as u8
+}
+
+/// Formats Reface CS `AEG/FEG` balance (`0..=127`) as an unambiguous percentage balance.
+pub fn format_eg_balance(val: u8) -> String {
+    match val {
+        0 => "100% AEG".to_string(),
+        127 => "100% FEG".to_string(),
+        v => {
+            let feg_pct = ((f32::from(v) / 127.0) * 100.0).round().clamp(0.0, 100.0) as u8;
+            let aeg_pct = 100u8.saturating_sub(feg_pct);
+            format!("{aeg_pct}A / {feg_pct}F")
+        }
+    }
+}
+
 /// Polymorphic plot payload produced by [`sample_effect_plot`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum CsEffectPlot {
@@ -1016,6 +1041,20 @@ mod tests {
                 (4, CsEffectPlot::Off) => {}
                 other => panic!("unexpected plot variant: {other:?}"),
             }
+        }
+
+        assert_eq!(format_eg_balance(0), "100% AEG");
+        assert_eq!(format_eg_balance(64), "50A / 50F");
+        assert_eq!(format_eg_balance(88), "31A / 69F");
+        assert_eq!(format_eg_balance(127), "100% FEG");
+
+        for rate in 0u8..=127u8 {
+            let ms = cs_delay_time_ms(rate);
+            let back = cs_delay_ms_to_rate(ms);
+            assert!(
+                (i16::from(back) - i16::from(rate)).abs() <= 1,
+                "delay rate round-trip failed for {rate}: ms={ms}, back={back}"
+            );
         }
     }
 }

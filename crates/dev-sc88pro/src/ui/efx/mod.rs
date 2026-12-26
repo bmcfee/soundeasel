@@ -29,19 +29,17 @@ pub(super) const EFX_FAMILIES: &[&str] = &[
     "Parallel",
 ];
 
-/// Persistent per-algorithm draggable panel positions & measured sizes.
+/// Persistent per-algorithm pedalboard panel layout state.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EfxPanelBoard {
     pub(crate) layouts: HashMap<(u8, u8), AlgoBoardState>,
 }
 
-/// Layout state for one EFX algorithm's pedalboard canvas.
+/// Deterministic auto-layout state for one EFX algorithm's fixed-order hardware pedalboard.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AlgoBoardState {
     pub(crate) positions: Vec<Pos2>,
     pub(crate) measured_sizes: Vec<Vec2>,
-    pub(crate) z_order: Vec<usize>,
-    pub(crate) user_arranged: bool,
     pub(crate) last_auto_width: f32,
 }
 
@@ -55,10 +53,8 @@ impl AlgoBoardState {
     ) {
         if self.positions.len() != count || self.measured_sizes.len() != count {
             self.measured_sizes = initial_sizes.to_vec();
-            self.z_order = (0..count).collect();
-            self.user_arranged = false;
             self.recompute_auto_layout(max_w, gap_x, 10.0);
-        } else if !self.user_arranged && (self.last_auto_width - max_w).abs() > 2.0 {
+        } else if (self.last_auto_width - max_w).abs() > 2.0 {
             self.recompute_auto_layout(max_w, gap_x, 10.0);
         }
     }
@@ -82,13 +78,6 @@ impl AlgoBoardState {
             row_h = row_h.max(sz.y);
         }
         self.last_auto_width = max_w;
-    }
-
-    pub(super) fn bring_to_front(&mut self, idx: usize) {
-        if let Some(pos) = self.z_order.iter().position(|&k| k == idx) {
-            self.z_order.remove(pos);
-            self.z_order.push(idx);
-        }
     }
 }
 

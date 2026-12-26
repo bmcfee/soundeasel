@@ -6,10 +6,10 @@ use midi_host_ui::HostUiContext;
 use crate::data::dx_algorithms;
 use crate::dx::{RefaceDx, RefaceDxCmd, RefaceDxParamId};
 use crate::dx_viz::{
-    classify_harmonicity, compute_sidebands, evaluate_dx_envelopes_at, fixed_hz_to_coarse_fine,
-    format_midi_note, format_op_freq_compact, midi_note_to_hz, operator_freq_hz,
-    operator_ratio_relative_to_f0, ratio_to_coarse_fine, HarmonicityClass, OpParams,
-    SidebandComponent, SidebandMode, DEFAULT_REF_F0_HZ,
+    classify_harmonicity, compute_ruler_pin_lanes, compute_sidebands, evaluate_dx_envelopes_at,
+    fixed_hz_to_coarse_fine, format_midi_note, format_op_freq_compact, midi_note_to_hz,
+    operator_freq_hz, operator_ratio_relative_to_f0, ratio_to_coarse_fine, HarmonicityClass,
+    OpParams, RulerPinLayout, SidebandComponent, SidebandMode, DEFAULT_REF_F0_HZ,
 };
 use crate::ui::dx_algo_graph::{
     color_with_alpha, COLOR_CARRIER, COLOR_FEEDBACK, COLOR_MODULATOR, COLOR_MUTED,
@@ -377,7 +377,7 @@ pub fn render_sideband_ruler(
                 ui.add_space(4.0);
 
                 // ---- Ruler Canvas ----
-                let canvas_h = 128.0f32;
+                let canvas_h = 120.0f32;
                 let (canvas_rect, _) =
                     ui.allocate_exact_size(Vec2::new(inner_w, canvas_h), Sense::hover());
                 out.canvas_rect = canvas_rect;
@@ -386,16 +386,16 @@ pub fn render_sideband_ruler(
                 let plot_right = canvas_rect.right() - 14.0;
                 let plot_w = (plot_right - plot_left).max(40.0);
 
-                // Upper ~35% for operator frequency pins, lower ~65% for sideband stems + axis ticks
+                // Dedicated top pin zone supporting up to 4 stacked lanes (13.5 px step, 12.5 px pill)
                 let pin_band = Rect::from_min_max(
-                    Pos2::new(plot_left, canvas_rect.top() + 3.0),
-                    Pos2::new(plot_right, canvas_rect.top() + 45.0),
+                    Pos2::new(plot_left, canvas_rect.top() + 2.0),
+                    Pos2::new(plot_right, canvas_rect.top() + 57.0),
                 );
                 let stem_band = Rect::from_min_max(
                     Pos2::new(plot_left, pin_band.bottom() + 2.0),
-                    Pos2::new(plot_right, canvas_rect.bottom() - 17.0),
+                    Pos2::new(plot_right, canvas_rect.bottom() - 16.0),
                 );
-                let axis_y = canvas_rect.bottom() - 8.5;
+                let axis_y = canvas_rect.bottom() - 8.0;
 
                 let ratio_to_x = |ratio: f32| -> f32 {
                     let r = ratio.clamp(r_min, r_max);
@@ -407,52 +407,66 @@ pub fn render_sideband_ruler(
                     (ln_min + u * ln_span).exp()
                 };
 
-                // Compute true operator pin positions and collision-avoided label X positions
+                // Compute true operator pin X coordinates, formatted labels, and deterministic vertical lanes
+                let painter = ui.painter_at(canvas_rect);
                 let op_ratios = std::array::from_fn::<f32, 4, _>(|i| {
                     operator_ratio_relative_to_f0(&op_params[i], ref_f0_hz)
                 });
                 let pin_xs = std::array::from_fn::<f32, 4, _>(|i| ratio_to_x(op_ratios[i]));
-                let pin_marker_y = pin_band.bottom() - 9.0;
-                let label_y = pin_band.top() + 10.0;
-
-                // Horizontal collision avoidance for the 4 pin labels
-                let mut order: [usize; 4] = [0, 1, 2, 3];
-                order.sort_by(|&a, &b| pin_xs[a].total_cmp(&pin_xs[b]));
-                let min_label_sep = (plot_w * 0.14).clamp(58.0, 82.0);
-                let mut label_xs = pin_xs;
-                let half_lbl = min_label_sep * 0.48;
-                for pass in 0..3 {
-                    let _ = pass;
-                    for k in 0..3 {
-                        let a = order[k];
-                        let b = order[k + 1];
-                        let overlap = min_label_sep - (label_xs[b] - label_xs[a]);
-                        if overlap > 0.0 {
-                            label_xs[a] -= overlap * 0.5;
-                            label_xs[b] += overlap * 0.5;
-                        }
-                    }
-                    for &idx in &order {
-                        label_xs[idx] = label_xs[idx].clamp(plot_left + half_lbl, plot_right - half_lbl);
-                    }
+                let mut label_texts: [String; 4] = Default::default();
+                let mut pin_specs: Vec<(usize, f32, f32)> = Vec::with_capacity(4);
+                for i in 0..4usize {
+                    let op_p = op_params[i];
+                    let dt = op_p.signed_detune();
+                    let dt_mark = if dt != 0 {
+                        format!("~{dt:+}")
+                    } else {
+                        String::new()
+                    };
+                    let lbl_txt = if op_p.fixed_mode {
+                        format!(
+                            "OP{} {}[F]{dt_mark}",
+                            i + 1,
+                            format_hz_short(operator_freq_hz(&op_p, ref_f0_hz)).replace(' ', "")
+                        )
+                    } else {
+                        format!(
+                            "OP{} {}{dt_mark}",
+                            i + 1,
+                            format_op_freq_compact(0, op_p.coarse, op_p.fine)
+                        )
+                    };
+                    let galley = painter.layout_no_wrap(
+                        lbl_txt.clone(),
+                        egui::FontId::monospace(8.5),
+                        Color32::WHITE,
+                    );
+                    let pill_w = galley.size().x + 8.0;
+                    label_texts[i] = lbl_txt;
+                    pin_specs.push((i, pin_xs[i], pill_w));
                 }
 
-                // ---- Per-Pin Direct Manipulation ----
+                let pin_layouts = compute_ruler_pin_lanes(
+                    &pin_specs,
+                    pin_band.top() + 1.0,
+                    13.5,
+                    12.5,
+                    plot_left,
+                    plot_right,
+                );
+
+                // ---- Per-Pin Direct Manipulation (each stacked pill has independent hit-test rect) ----
                 let mut local_hovered_op: Option<u8> = None;
                 let mut any_pin_dragged = false;
 
-                for op in 0u8..4u8 {
-                    let i = usize::from(op);
-                    let marker_rect = Rect::from_center_size(
-                        Pos2::new(pin_xs[i], pin_marker_y),
-                        Vec2::new(18.0, 18.0),
+                for layout in &pin_layouts {
+                    let i = layout.op_idx;
+                    let op = i as u8;
+                    let hit_rect = Rect::from_min_max(
+                        Pos2::new(layout.min_x, layout.min_y),
+                        Pos2::new(layout.max_x, layout.max_y),
                     );
-                    let label_rect = Rect::from_center_size(
-                        Pos2::new(label_xs[i], label_y),
-                        Vec2::new(min_label_sep.min(76.0), 16.0),
-                    );
-                    let hit_rect = marker_rect.union(label_rect);
-                    out.pin_rects[i] = marker_rect;
+                    out.pin_rects[i] = hit_rect;
 
                     let pin_id = ui.scope_id().with(("dx_ruler_pin", op));
                     let resp = ui.interact(hit_rect, pin_id, Sense::click_and_drag());
@@ -593,7 +607,6 @@ pub fn render_sideband_ruler(
                 let focus_hover = local_hovered_op.or(external_hovered_op);
 
                 // ---- Paint Background & Reference Harmonic Grid ----
-                let painter = ui.painter_at(canvas_rect);
                 painter.rect_filled(canvas_rect, CornerRadius::same(5), Color32::from_rgb(13, 16, 21));
                 painter.rect_filled(
                     Rect::from_min_max(
@@ -760,83 +773,83 @@ pub fn render_sideband_ruler(
                     painter.galley(bg.min + Vec2::new(5.0, 2.5), galley, Color32::WHITE);
                 }
 
-                // ---- Paint Operator Frequency Pins (non-active first, active on top) ----
-                let mut pin_draw_order: Vec<usize> =
-                    (0..4usize).filter(|&i| i != usize::from(active_op)).collect();
-                pin_draw_order.push(usize::from(active_op));
+                // ---- Paint Operator Frequency Pins & Vertical Leader Lines (non-active first, active on top) ----
+                let mut layout_draw_order: Vec<&RulerPinLayout> = pin_layouts
+                    .iter()
+                    .filter(|l| l.op_idx != usize::from(active_op))
+                    .collect();
+                if let Some(active_layout) = pin_layouts
+                    .iter()
+                    .find(|l| l.op_idx == usize::from(active_op))
+                {
+                    layout_draw_order.push(active_layout);
+                }
 
-                for i in pin_draw_order {
+                // Draw vertical leader lines first so stacked pills sit cleanly above them
+                for layout in &layout_draw_order {
+                    let i = layout.op_idx;
                     let op = i as u8;
                     let is_car = active_algo.is_carrier(op + 1);
-                    let enabled = op_on[i];
-                    let lvl = op_levels[i];
-                    let is_dim = !enabled || lvl == 0;
+                    let is_dim = !op_on[i] || op_levels[i] == 0;
                     let is_active = op == active_op;
                     let is_hovered = focus_hover == Some(op);
-                    let op_p = op_params[i];
-
                     let role_col = if is_car {
                         COLOR_CARRIER
                     } else {
                         COLOR_MODULATOR
                     };
                     let base_col = if is_dim { COLOR_MUTED } else { role_col };
-                    let px = pin_xs[i];
-                    let lx = label_xs[i];
-
-                    // Vertical guideline down from pin into stem band
                     let guide_alpha = if is_active || is_hovered {
-                        0.55
+                        0.72
                     } else if is_dim {
-                        0.15
+                        0.18
                     } else {
-                        0.28
+                        0.38
                     };
+                    let ax = layout.anchor_x;
                     painter.line_segment(
-                        [Pos2::new(px, pin_marker_y + 5.0), Pos2::new(px, stem_band.bottom())],
-                        Stroke::new(if is_active { 1.1 } else { 0.8 }, color_with_alpha(base_col, guide_alpha)),
+                        [Pos2::new(ax, layout.max_y), Pos2::new(ax, stem_band.bottom())],
+                        Stroke::new(
+                            if is_active { 1.15 } else { 0.85 },
+                            color_with_alpha(base_col, guide_alpha),
+                        ),
                     );
+                    painter.circle_filled(
+                        Pos2::new(ax, stem_band.bottom()),
+                        if is_active { 2.8 } else { 2.1 },
+                        color_with_alpha(base_col, if is_dim { 0.45 } else { 0.90 }),
+                    );
+                }
 
-                    // Leader line connecting label to true pin X when collision-shifted
-                    if (lx - px).abs() > 2.0 {
-                        painter.line_segment(
-                            [Pos2::new(lx, label_y + 7.0), Pos2::new(px, pin_marker_y - 5.0)],
-                            Stroke::new(0.8, color_with_alpha(base_col, 0.55)),
-                        );
-                    }
+                for layout in layout_draw_order {
+                    let i = layout.op_idx;
+                    let op = i as u8;
+                    let is_car = active_algo.is_carrier(op + 1);
+                    let is_dim = !op_on[i] || op_levels[i] == 0;
+                    let is_active = op == active_op;
+                    let is_hovered = focus_hover == Some(op);
+                    let role_col = if is_car {
+                        COLOR_CARRIER
+                    } else {
+                        COLOR_MODULATOR
+                    };
+                    let base_col = if is_dim { COLOR_MUTED } else { role_col };
 
-                    // Pin label pill
-                    let dt = op_p.signed_detune();
-                    let dt_mark = if dt != 0 {
-                        format!("~{dt:+}")
-                    } else {
-                        String::new()
-                    };
-                    let lbl_txt = if op_p.fixed_mode {
-                        format!(
-                            "OP{} {}[F]{dt_mark}",
-                            op + 1,
-                            format_hz_short(operator_freq_hz(&op_p, ref_f0_hz)).replace(' ', "")
-                        )
-                    } else {
-                        format!(
-                            "OP{} {}{dt_mark}",
-                            op + 1,
-                            format_op_freq_compact(0, op_p.coarse, op_p.fine)
-                        )
-                    };
                     let txt_col = if is_dim {
                         color_with_alpha(COLOR_MUTED, 0.78)
                     } else if is_active || is_hovered {
                         Color32::WHITE
                     } else {
-                        Color32::from_gray(220)
+                        Color32::from_gray(225)
                     };
-                    let galley =
-                        painter.layout_no_wrap(lbl_txt, egui::FontId::monospace(8.5), txt_col);
-                    let pill = Rect::from_center_size(
-                        Pos2::new(lx, label_y),
-                        galley.size() + Vec2::new(6.0, 3.0),
+                    let galley = painter.layout_no_wrap(
+                        label_texts[i].clone(),
+                        egui::FontId::monospace(8.5),
+                        txt_col,
+                    );
+                    let pill = Rect::from_min_max(
+                        Pos2::new(layout.min_x, layout.min_y),
+                        Pos2::new(layout.max_x, layout.max_y),
                     );
                     painter.rect_filled(
                         pill,
@@ -846,45 +859,26 @@ pub fn render_sideband_ruler(
                     painter.rect_filled(
                         pill,
                         CornerRadius::same(3),
-                        color_with_alpha(base_col, if is_active { 0.28 } else { 0.14 }),
+                        color_with_alpha(base_col, if is_active { 0.30 } else { 0.15 }),
                     );
                     painter.rect_stroke(
                         pill,
                         CornerRadius::same(3),
                         Stroke::new(
-                            if is_active { 1.3 } else { 0.8 },
+                            if is_active { 1.3 } else { 0.85 },
                             if is_active {
                                 Color32::WHITE
                             } else {
-                                color_with_alpha(base_col, if is_dim { 0.40 } else { 0.75 })
+                                color_with_alpha(base_col, if is_dim { 0.40 } else { 0.78 })
                             },
                         ),
                         egui::StrokeKind::Inside,
                     );
-                    painter.galley(pill.min + Vec2::new(3.0, 1.5), galley, txt_col);
-
-                    // Pin marker shape: rounded square for carrier, pill/circle for modulator
-                    let pin_center = Pos2::new(px, pin_marker_y);
-                    let fill_col = color_with_alpha(base_col, if is_dim { 0.40 } else { 0.92 });
-                    let ring_stroke = if is_active {
-                        Stroke::new(2.0, Color32::WHITE)
-                    } else if is_hovered {
-                        Stroke::new(1.5, Color32::from_gray(230))
-                    } else {
-                        Stroke::new(1.0, Color32::from_rgb(13, 16, 21))
-                    };
-                    if is_car {
-                        let sq = Rect::from_center_size(pin_center, Vec2::splat(10.5));
-                        painter.rect_filled(sq, CornerRadius::same(2), fill_col);
-                        painter.rect_stroke(
-                            sq,
-                            CornerRadius::same(2),
-                            ring_stroke,
-                            egui::StrokeKind::Outside,
-                        );
-                    } else {
-                        painter.circle(pin_center, 5.5, fill_col, ring_stroke);
-                    }
+                    let text_pos = Pos2::new(
+                        pill.center().x - galley.size().x * 0.5,
+                        pill.center().y - galley.size().y * 0.5,
+                    );
+                    painter.galley(text_pos, galley, txt_col);
                 }
             });
         });

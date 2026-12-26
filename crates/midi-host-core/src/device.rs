@@ -64,12 +64,18 @@ impl<P> IngestOutcome<P> {
 pub struct DeviceDescriptor {
     /// Human-readable labels for each logical MIDI output port (`port = 0, 1, ...`).
     pub midi_output_ports: &'static [&'static str],
+    /// True for multitimbral workstations/sound modules (exposes `Follow Part` and `Sync Part`).
+    pub is_multitimbral: bool,
+    /// True when the device has an independent insertion EFX sync action (`Sync EFX`).
+    pub has_independent_efx_sync: bool,
 }
 
 impl Default for DeviceDescriptor {
     fn default() -> Self {
         Self {
             midi_output_ports: &["MIDI Out"],
+            is_multitimbral: false,
+            has_independent_efx_sync: false,
         }
     }
 }

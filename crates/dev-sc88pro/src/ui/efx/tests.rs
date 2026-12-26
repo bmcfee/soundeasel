@@ -1,14 +1,16 @@
-//! Unit tests for the EFX pedalboard & formatters.
+//! Unit tests for the fixed-order EFX pedalboard, formatters, and context bank ordering.
 
-use egui::{CursorIcon, Pos2, Rect, Vec2};
-use midi_host_core::{HostPersistedState, MidiLearnEngine};
-use midi_host_ui::{HostUiContext, SynthUi};
+use egui::{Pos2, Rect, Vec2};
+use midi_host_core::{HostPersistedState, MidiLearnEngine, OutboundQueue, SynthDevice};
+use midi_host_ui::{render_host_toolbar, HostToolbarState, HostUiContext, SynthUi};
 
 use crate::data::catalog;
 use crate::driver::{Sc88Pro, Sc88ProParamId};
+use crate::sc88pro_viz::{
+    efx_stage_descriptors, group_efx_params_by_module, visual_efx_param_order,
+};
 use crate::state::Sc88ProState;
 
-use super::controls::group_params_by_module_prefix;
 use super::format::{format_efx_value, short_efx_group};
 use super::{AlgoBoardState, EFX_FAMILIES};
 use crate::ui::Sc88ProUi;
@@ -36,7 +38,7 @@ fn every_efx_algorithm_belongs_to_ui_family_and_preserves_all_params() {
             algo.index,
             algo.name
         );
-        let grouped = group_params_by_module_prefix(&algo.parameters);
+        let grouped = group_efx_params_by_module(&algo.parameters);
         let grouped_count: usize = grouped.iter().map(|(_, ps)| ps.len()).sum();
         assert_eq!(
             grouped_count,
@@ -74,123 +76,136 @@ fn algo_board_auto_layout_produces_strictly_non_overlapping_rects() {
     }
 }
 
-struct EfxDragHarness {
-    egui_ctx: egui::Context,
-    vp: Vec2,
-    device: Sc88Pro,
-    dev_ui: Sc88ProUi,
-    persisted: HostPersistedState<Sc88Pro>,
-    learn: MidiLearnEngine<Sc88ProParamId>,
-    status: String,
-}
+#[test]
+fn efx_context_bank_and_bypass_led_semantics_follow_visual_order() {
+    let device = Sc88Pro::new();
+    let desc = device.descriptor();
+    assert!(desc.is_multitimbral);
+    assert!(desc.has_independent_efx_sync);
 
-impl EfxDragHarness {
-    fn step(&mut self, events: Vec<egui::Event>, time: f64) -> egui::FullOutput {
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.vp)),
-            events,
-            time: Some(time),
-            ..Default::default()
-        };
-        let mut out = self.egui_ctx.run_ui(input, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let mut hctx =
-                    HostUiContext::new(&mut self.persisted, &mut self.learn, 3, &mut self.status);
-                self.dev_ui.ui(ui, &self.device, &mut hctx);
-            });
-        });
-        out.textures_delta.clear();
-        out
+    let cat = catalog();
+    // Verify 47: Rotary Multi (0x02, 0x0C) stage bypass semantics & monotonic B1..B8 visual order
+    let rotary_multi = cat.find_efx_by_type(0x02, 0x0C).unwrap();
+    let stages = efx_stage_descriptors(rotary_multi);
+    assert_eq!(stages.len(), 4);
+    assert_eq!(stages[0].title, "OVERDRIVE");
+    assert!(stages[0].has_bypass, "OVERDRIVE has hardware OD Sw bypass");
+    assert_eq!(stages[1].title, "EQUALIZER");
+    assert!(
+        !stages[1].has_bypass,
+        "EQUALIZER has no hardware bypass switch"
+    );
+    assert_eq!(stages[2].title, "ROTARY");
+    assert!(
+        !stages[2].has_bypass,
+        "ROTARY has no hardware bypass switch"
+    );
+    assert_eq!(stages[3].title, "OUT");
+    assert!(!stages[3].has_bypass, "OUT has no hardware bypass switch");
+
+    let mut st = Sc88ProState::default();
+    st.efx.type_msb = 0x02;
+    st.efx.type_lsb = 0x0C;
+    let bank = device.context_bank(&st, 3);
+    // B1=OD Sw (2), B2=OD Drive (1), B3=EQ M Q (5), B4=EQ L Gain (3),
+    // B5=EQ M Fq (4), B6=EQ M Gain (6), B7=EQ H Gain (7), B8=RT Speed (17)
+    let expected = [2u8, 1, 5, 3, 4, 6, 7, 17];
+    for (slot, exp_idx) in bank.iter().zip(expected) {
+        assert_eq!(*slot, Some(Sc88ProParamId::EfxParam(exp_idx)));
+    }
+
+    // Verify all 64 algorithms preserve all parameters monotonically in visual_efx_param_order
+    for algo in &cat.efx.algorithms {
+        let visual = visual_efx_param_order(algo);
+        assert_eq!(
+            visual.len(),
+            algo.parameters.len(),
+            "EFX {} ({}) visual order length mismatch",
+            algo.index,
+            algo.name
+        );
+        let stages = efx_stage_descriptors(algo);
+        let is_series = matches!(algo.type_msb, 0x02 | 0x04 | 0x05);
+        for stage in &stages {
+            let has_hw_sw = is_series
+                && stage.param_indices.iter().any(|&idx| {
+                    algo.parameters
+                        .iter()
+                        .find(|p| p.param_index == idx)
+                        .is_some_and(|p| p.name.ends_with(" Sw") && !p.name.contains("Amp Sw"))
+                });
+            assert_eq!(
+                stage.has_bypass, has_hw_sw,
+                "EFX {} stage {} has_bypass mismatch",
+                algo.index, stage.title
+            );
+        }
     }
 }
 
 #[test]
-fn dragging_efx_panel_header_moves_panel_and_snaps() {
+fn efx_rotary_multi_renders_unclipped_at_1280x800() {
     let device = Sc88Pro::new();
     let mut persisted = HostPersistedState::for_device(&device, Sc88ProState::default());
-    persisted.device_state.efx.type_msb = 0x01;
-    persisted.device_state.efx.type_lsb = 0x00;
+    persisted.device_state.efx.type_msb = 0x02;
+    persisted.device_state.efx.type_lsb = 0x0C; // 47: Rotary Multi
 
-    let mut h = EfxDragHarness {
-        egui_ctx: egui::Context::default(),
-        vp: Vec2::new(1100.0, 760.0),
-        device,
-        dev_ui: Sc88ProUi {
-            active_tab: crate::ui::Sc88ProTab::Efx,
-            ..Default::default()
-        },
-        persisted,
-        learn: MidiLearnEngine::default(),
-        status: String::new(),
+    let mut dev_ui = Sc88ProUi {
+        active_tab: crate::ui::Sc88ProTab::Efx,
+        ..Default::default()
     };
+    assert!(
+        !dev_ui.efx_show_signal_flow,
+        "Flow diagram must default to collapsed on EFX tab"
+    );
 
+    let egui_ctx = egui::Context::default();
+    let mut learn = MidiLearnEngine::default();
+    let mut status = String::new();
+    let mut toolbar = HostToolbarState::for_device_slug("sc88pro");
+    let mut queue = OutboundQueue::default();
+    let vp = Vec2::new(1280.0, 800.0);
+
+    let mut central_bottom = 0.0f32;
+    let mut toolbar_bottom = 0.0f32;
     for i in 0..3 {
-        let _ = h.step(vec![], i as f64 * 0.016);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+            time: Some(i as f64 * 0.016),
+            ..Default::default()
+        };
+        let mut out = egui_ctx.run_ui(input, |ui| {
+            let tb = egui::Panel::top("test_tb").show(ui, |ui| {
+                let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 3, &mut status);
+                render_host_toolbar(ui, &device, &mut hctx, &mut queue, &mut toolbar, |ui| {
+                    ui.label("120.0 BPM");
+                });
+            });
+            toolbar_bottom = tb.response.rect.bottom();
+
+            let cp = egui::CentralPanel::default().show(ui, |ui| {
+                let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 3, &mut status);
+                dev_ui.ui(ui, &device, &mut hctx);
+                ui.min_rect().bottom()
+            });
+            central_bottom = cp.inner;
+        });
+        out.textures_delta.clear();
     }
 
-    let key = (0x01, 0x00);
-    let initial_pos = h.dev_ui.efx_board.layouts[&key].positions[0];
-
-    let mut found_grab = None;
-    for y in (150..500).step_by(6) {
-        for x in (10..200).step_by(6) {
-            let p = Pos2::new(x as f32, y as f32);
-            let out = h.step(vec![egui::Event::PointerMoved(p)], 0.1);
-            if out.platform_output.cursor_icon == CursorIcon::Grab {
-                found_grab = Some(p);
-                break;
-            }
-        }
-        if found_grab.is_some() {
-            break;
-        }
-    }
-    let start = found_grab.expect("should find Grab cursor on panel 0 header");
-
-    let _ = h.step(
-        vec![
-            egui::Event::PointerMoved(start),
-            egui::Event::PointerButton {
-                pos: start,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-        0.20,
-    );
-    for step_i in 1..=4 {
-        let p = start + Vec2::new(15.0 * step_i as f32, 20.0 * step_i as f32);
-        let _ = h.step(
-            vec![egui::Event::PointerMoved(p)],
-            0.20 + step_i as f64 * 0.016,
-        );
-    }
-    let end = start + Vec2::new(60.0, 80.0);
-    let _ = h.step(
-        vec![egui::Event::PointerButton {
-            pos: end,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        }],
-        0.30,
-    );
-
-    let board = &h.dev_ui.efx_board.layouts[&key];
-    let final_pos = board.positions[0];
     assert!(
-        board.user_arranged,
-        "dragging should mark board user_arranged"
-    );
-    assert_eq!(
-        board.z_order.last(),
-        Some(&0),
-        "dragged panel should remain brought to front"
+        toolbar_bottom <= 68.0,
+        "2-row host toolbar should stay compact at 1280x800, got bottom={toolbar_bottom}"
     );
     assert!(
-        (final_pos.x - (initial_pos.x + 60.0)).abs() <= 8.5
-            && (final_pos.y - (initial_pos.y + 80.0)).abs() <= 8.5,
-        "panel 0 failed to move from {initial_pos:?} by (60,80); ended at {final_pos:?}"
+        central_bottom <= vp.y,
+        "47: Rotary Multi EFX tab clipped vertically at 1280x800: bottom={central_bottom} > {}",
+        vp.y
+    );
+    assert!(
+        dev_ui.last_content_width <= vp.x,
+        "47: Rotary Multi EFX tab overflowed horizontally: {} > {}",
+        dev_ui.last_content_width,
+        vp.x
     );
 }

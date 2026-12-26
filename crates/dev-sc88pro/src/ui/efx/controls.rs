@@ -375,63 +375,6 @@ pub(super) fn render_efx_control_slot(
     }
 }
 
-pub(super) fn group_params_by_module_prefix<'a>(
-    params: &'a [EfxParameter],
-) -> Vec<(&'static str, Vec<&'a EfxParameter>)> {
-    let mut groups: Vec<(&'static str, Vec<&'a EfxParameter>)> = Vec::new();
-    for p in params {
-        let key = detect_module_prefix(&p.name);
-        if let Some(existing) = groups.iter_mut().find(|(k, _)| *k == key) {
-            existing.1.push(p);
-        } else {
-            groups.push((key, vec![p]));
-        }
-    }
-    groups
-}
-
-fn detect_module_prefix(name: &str) -> &'static str {
-    if name.starts_with("OD1 ") {
-        "OD1"
-    } else if name.starts_with("OD2 ") {
-        "OD2"
-    } else if name.starts_with("Cmp ") {
-        "Cmp"
-    } else if name.starts_with("Wah ") {
-        "Wah"
-    } else if name.starts_with("AW ") {
-        "AW"
-    } else if name.starts_with("OD ") {
-        "OD"
-    } else if name.starts_with("DS ") {
-        "DS"
-    } else if name.starts_with("EH ") {
-        "EH"
-    } else if name.starts_with("RM ") {
-        "RM"
-    } else if name.starts_with("EQ ") {
-        "EQ"
-    } else if name.starts_with("PS ") {
-        "PS"
-    } else if name.starts_with("PH ") {
-        "PH"
-    } else if name.starts_with("CF ") {
-        "CF"
-    } else if name.starts_with("Cho ") {
-        "Cho"
-    } else if name.starts_with("FL ") {
-        "FL"
-    } else if name.starts_with("RT ") {
-        "RT"
-    } else if name.starts_with("TP ") {
-        "TP"
-    } else if name.starts_with("Dly ") {
-        "Dly"
-    } else {
-        "OUT"
-    }
-}
-
 pub(super) fn strip_module_prefix(name: &str, prefix: &str) -> String {
     if !prefix.is_empty() && prefix != "OUT" {
         let with_space = format!("{prefix} ");

@@ -192,13 +192,6 @@ pub(super) fn short_efx_group(algo: &EfxAlgorithm) -> &'static str {
     }
 }
 
-pub(super) fn is_post_eq_or_output(name: &str) -> bool {
-    matches!(
-        name,
-        "Low Gain" | "Hi Gain" | "Balance" | "Pan" | "EFX Pan" | "Level"
-    )
-}
-
 pub(super) fn is_efx_param_bipolar(param: &EfxParameter) -> bool {
     matches!(
         param.display_formula.as_deref(),

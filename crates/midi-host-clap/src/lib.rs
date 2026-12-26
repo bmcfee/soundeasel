@@ -2653,6 +2653,14 @@ where
                 &mut self.toolbar,
                 |ui| {
                     ui.label(
+                        RichText::new(format!("{host_bpm:.1} BPM"))
+                            .size(11.0)
+                            .monospace()
+                            .color(egui::Color32::from_rgb(155, 200, 245)),
+                    )
+                    .on_hover_text("Current DAW host tempo (read-only in CLAP)");
+                    ui.separator();
+                    ui.label(
                         RichText::new("CLAP MIDI Out -> Track Hardware Output")
                             .size(11.0)
                             .weak(),
