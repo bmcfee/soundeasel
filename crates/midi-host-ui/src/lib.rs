@@ -3473,4 +3473,37 @@ mod tests {
             out.textures_delta.clear();
         }
     }
+
+    #[test]
+    fn host_ui_context_ab_live_note_forced_undo_and_gestures() {
+        let device = DummyDevice;
+        let mut persisted = HostPersistedState::for_device(&device, DummyState);
+        let mut learn = MidiLearnEngine::default();
+        let mut session: HostSessionState<DummyState> = HostSessionState::new();
+        let mut status = String::new();
+
+        session.ab.slot_b = Some(DummyState);
+        let live = LiveNoteTelemetry {
+            note: 60,
+            velocity: 100,
+            channel: 0,
+            gate_open: true,
+            note_on_seq: 1,
+            note_on_instant: std::time::Instant::now(),
+            note_off_instant: None,
+        };
+
+        let mut ctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status)
+            .with_session(&mut session)
+            .with_live_note_event(Some(live));
+        assert!(ctx.ab_other_state().is_some());
+        assert_eq!(ctx.last_note_event.unwrap().note, 60);
+
+        ctx.begin_undo_gesture();
+        ctx.push_cmd_forced_undo(());
+        assert!(ctx.force_undo_checkpoint);
+        assert_eq!(ctx.pending_cmds.len(), 1);
+        ctx.end_undo_gesture();
+        assert!(session.history.can_undo());
+    }
 }

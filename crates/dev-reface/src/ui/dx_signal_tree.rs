@@ -10,15 +10,14 @@ use midi_host_ui::HostUiContext;
 use crate::data::{dx_algorithms, DxAlgorithm};
 use crate::dx::{RefaceDx, RefaceDxCmd, RefaceDxParamId, RefaceDxState};
 use crate::dx_viz::{
-    amp_to_mod_index, apply_bipolar_feedback_delta, classify_harmonicity,
+    amp_to_mod_index, apply_bipolar_feedback_delta, classify_signal_tree_harmonicity,
     compute_role_safe_algo_switch, compute_signal_tree_layout, compute_signal_tree_stems,
     decompose_ratio_to_coarse_fine, effective_op_level, evaluate_dx_envelopes_scaled,
     fixed_hz_to_coarse_fine, format_op_freq_compact, midi_note_to_hz,
     operator_ratio_relative_to_f0, ratio_to_tree_x_norm, sample_feedback_cycle, snap_ratio,
     solve_modulator_ratio_for_sideband, tree_x_norm_to_ratio, upstream_subtree_ops,
-    HarmonicityClass, OpParams, SidebandComponent, SidebandMode, SignalTreeStem, SnapMode,
-    StemKind, DX_OP_RGB, ROLE_SAFE_CARRIER_CAP, SIGNAL_TREE_MAX_RATIO, SIGNAL_TREE_MIN_RATIO,
-    SPECTRUM_DB_FLOOR,
+    HarmonicityClass, OpParams, SidebandMode, SignalTreeStem, SnapMode, StemKind, DX_OP_RGB,
+    ROLE_SAFE_CARRIER_CAP, SIGNAL_TREE_MAX_RATIO, SIGNAL_TREE_MIN_RATIO, SPECTRUM_DB_FLOOR,
 };
 pub use crate::viz_common::color_with_alpha;
 use crate::viz_common::{
@@ -1341,33 +1340,7 @@ pub fn render_pitch_aligned_signal_tree(
                 }
 
                 // Subtle harmonicity pill on top-right of tree pane
-                let h_class = classify_harmonicity(
-                    &visible_stems
-                        .iter()
-                        .map(|s| SidebandComponent {
-                            freq_hz: s.freq_hz,
-                            ratio_to_f0: s.freq_ratio,
-                            amplitude: s.amplitude_linear,
-                            folded: s.is_foldover,
-                            carrier_op: s.carrier_op,
-                            source_mod_op: if s.kind == StemKind::Carrier {
-                                None
-                            } else {
-                                Some(s.owner_op)
-                            },
-                            order: s.sideband_order,
-                            nearest_harmonic: s.freq_ratio.round().max(1.0) as u32,
-                            cents_from_harmonic: {
-                                let k = s.freq_ratio.round().max(1.0);
-                                if s.freq_ratio > 1e-4 {
-                                    1200.0 * (s.freq_ratio / k).log2()
-                                } else {
-                                    0.0
-                                }
-                            },
-                        })
-                        .collect::<Vec<_>>(),
-                );
+                let h_class = classify_signal_tree_harmonicity(&visible_stems);
                 let (h_lbl, h_col) = match h_class {
                     HarmonicityClass::Harmonic => ("Harmonic", Color32::from_rgb(95, 205, 165)),
                     HarmonicityClass::DetunedChorus => ("Detuned", Color32::from_rgb(245, 195, 85)),

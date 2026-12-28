@@ -996,6 +996,34 @@ pub fn classify_harmonicity(sidebands: &[SidebandComponent]) -> HarmonicityClass
     }
 }
 
+/// Classifies overall spectral harmonicity directly from [`SignalTreeStem`] entries
+/// with zero heap allocation (`<= 5c` Harmonic, `5..=30c` DetunedChorus, `> 30c` Inharmonic).
+pub fn classify_signal_tree_harmonicity(stems: &[SignalTreeStem]) -> HarmonicityClass {
+    let mut sum_w = 0.0f32;
+    let mut sum_wc = 0.0f32;
+    for s in stems {
+        if s.amplitude_linear > 0.0 && s.freq_ratio.is_finite() && s.freq_ratio > 1e-4 {
+            let k = s.freq_ratio.round().max(1.0);
+            let cents = (1200.0 * (s.freq_ratio / k).log2()).abs();
+            if cents.is_finite() {
+                sum_w += s.amplitude_linear;
+                sum_wc += s.amplitude_linear * cents;
+            }
+        }
+    }
+    if sum_w <= 1e-6 {
+        return HarmonicityClass::Harmonic;
+    }
+    let avg_cents = sum_wc / sum_w;
+    if avg_cents <= 5.0 {
+        HarmonicityClass::Harmonic
+    } else if avg_cents <= 30.0 {
+        HarmonicityClass::DetunedChorus
+    } else {
+        HarmonicityClass::Inharmonic
+    }
+}
+
 /// Maps a frequency ratio `0.5x..=32.0x` logarithmically onto `[0.0, 1.0]`.
 #[inline]
 pub fn ratio_to_tree_x_norm(ratio: f32) -> f32 {
@@ -2617,5 +2645,119 @@ mod tests {
         for i in 0..4 {
             assert!(faster[i] >= 80.min(slower[i]) && slower[i] <= faster[i]);
         }
+    }
+
+    #[test]
+    fn fixed_hz_snap_ksc_curves_all_role_switches_and_tree_harmonicity_work() {
+        // fixed_hz_to_coarse_fine round-trips and clamps safely
+        for hz in [1.0f32, 440.0, 2510.0, 9772.0] {
+            let (c, f) = fixed_hz_to_coarse_fine(hz);
+            let rec = operator_freq_hz(
+                &OpParams {
+                    fixed_mode: true,
+                    coarse: c,
+                    fine: f,
+                    detune: 64,
+                },
+                220.0,
+            );
+            assert!((rec - hz).abs() / hz < 0.03, "hz={hz}, rec={rec}");
+        }
+        assert_eq!(fixed_hz_to_coarse_fine(f32::NAN), (2, 64));
+        assert_eq!(fixed_hz_to_coarse_fine(0.05), (0, 0));
+
+        // SnapMode cycling, labels, and snapping rules
+        assert_eq!(SnapMode::Int.label(), "Int");
+        assert_eq!(SnapMode::Int.next().label(), "Harm");
+        assert_eq!(SnapMode::Harm.next().label(), "Free");
+        assert_eq!(SnapMode::Free.next(), SnapMode::Int);
+        assert_eq!(snap_ratio(0.62, SnapMode::Int), 0.50);
+        assert_eq!(snap_ratio(2.49, SnapMode::Int), 2.0);
+        assert_eq!(snap_ratio(1.49, SnapMode::Harm), 1.50);
+        assert!((snap_ratio(4.71, SnapMode::Free) - 4.71).abs() < 1e-4);
+        assert_eq!(snap_ratio(f32::NAN, SnapMode::Free), 1.0);
+
+        // Key Level Scaling curves (-LIN, -EXP, +EXP, +LIN) below/above C4 + disabled op
+        let mut st = RefaceDxState::default();
+        st.set_param(RefaceDxParamId::OpLevel(0), 64);
+        st.set_param(RefaceDxParamId::OpKscLeftDepth(0), 100);
+        st.set_param(RefaceDxParamId::OpKscRightDepth(0), 100);
+        for curve in 0u8..=3u8 {
+            st.set_param(RefaceDxParamId::OpKscLeftCurve(0), curve);
+            st.set_param(RefaceDxParamId::OpKscRightCurve(0), curve);
+            let low = effective_op_level(&st, 0, 36, 127);
+            let mid = effective_op_level(&st, 0, 60, 127);
+            let high = effective_op_level(&st, 0, 84, 127);
+            if curve <= 1 {
+                assert!(low < mid && high < mid, "curve={curve}");
+            } else {
+                assert!(low > mid && high > mid, "curve={curve}");
+            }
+        }
+        st.set_param(RefaceDxParamId::OpEnabled(0), 0);
+        assert_eq!(effective_op_level(&st, 0, 60, 127), 0.0);
+
+        // evaluate_dx_envelopes_scaled couples velocity to weighted output
+        st.set_param(RefaceDxParamId::OpEnabled(0), 1);
+        st.set_param(RefaceDxParamId::OpVelSens(0), 127);
+        let ev_hi = evaluate_dx_envelopes_scaled(&st, 1.5, 0.2, 60, 127);
+        let ev_lo = evaluate_dx_envelopes_scaled(&st, 1.5, 0.2, 60, 20);
+        assert!(ev_hi[0].weighted_amp > ev_lo[0].weighted_amp);
+
+        // All 12x12 compute_role_safe_algo_switch transitions produce valid permutations
+        let algos = crate::data::dx_algorithms();
+        for src_a in 0u8..12u8 {
+            st.set_param(RefaceDxParamId::Algorithm, src_a);
+            let src_cars = algos.algorithms[usize::from(src_a)].carriers.len();
+            for dst_a in 0u8..12u8 {
+                let (perm, promoted) = compute_role_safe_algo_switch(&st, dst_a);
+                let mut sorted = perm;
+                sorted.sort();
+                assert_eq!(sorted, [0, 1, 2, 3]);
+                let dst_cars = algos.algorithms[usize::from(dst_a)].carriers.len();
+                assert_eq!(promoted.len(), dst_cars.saturating_sub(src_cars));
+            }
+        }
+
+        // Tree X axis log transform round-trips and clamps safely
+        for r in [0.50f32, 1.0, 2.0, 4.0, 16.0, 32.0] {
+            let xn = ratio_to_tree_x_norm(r);
+            assert!((tree_x_norm_to_ratio(xn) - r).abs() < 1e-3);
+        }
+        assert!((ratio_to_tree_x_norm(f32::NAN) - ratio_to_tree_x_norm(1.0)).abs() < 1e-6);
+
+        // classify_signal_tree_harmonicity matches expected harmonic regimes
+        let make_stem = |ratio: f32| SignalTreeStem {
+            freq_ratio: ratio,
+            freq_hz: ratio * 220.0,
+            amplitude_linear: 0.8,
+            amplitude_db: -2.0,
+            kind: StemKind::DirectSideband,
+            is_foldover: false,
+            owner_op: 1,
+            secondary_op: None,
+            carrier_op: 0,
+            carrier_freq_ratio: 1.0,
+            sideband_order: 1,
+            sideband_sign: 1,
+            causal_ops: 0b0011,
+            formula: String::new(),
+        };
+        assert_eq!(
+            classify_signal_tree_harmonicity(&[]),
+            HarmonicityClass::Harmonic
+        );
+        assert_eq!(
+            classify_signal_tree_harmonicity(&[make_stem(2.0)]),
+            HarmonicityClass::Harmonic
+        );
+        assert_eq!(
+            classify_signal_tree_harmonicity(&[make_stem(1.01)]),
+            HarmonicityClass::DetunedChorus
+        );
+        assert_eq!(
+            classify_signal_tree_harmonicity(&[make_stem(1.41)]),
+            HarmonicityClass::Inharmonic
+        );
     }
 }

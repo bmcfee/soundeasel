@@ -563,5 +563,31 @@ mod tests {
         let ev2 = tracker.update_at(&snap2, Some(2), t1).unwrap();
         assert!(!ev2.gate_open);
         assert_eq!(ev2.note_off_instant, Some(t1));
+
+        // Uninitialized sentinel unpacks cleanly
+        assert_eq!(unpack_note_telemetry_u64(0xFF), (None, 0, 0, false, 0, 0));
+
+        // Note On vel=0 closes gate; CC 123 (All Notes Off) closes gate; None matches omni
+        let t2 = t1 + std::time::Duration::from_millis(50);
+        v.observe_midi(&[0x92, 67, 80]);
+        let snap3 = wt.snapshot(0, &v);
+        let ev3 = tracker.update_at(&snap3, None, t2).unwrap();
+        assert!(ev3.gate_open);
+        assert_eq!(ev3.note, 67);
+
+        let t3 = t2 + std::time::Duration::from_millis(40);
+        v.observe_midi(&[0x92, 67, 0]);
+        let snap4 = wt.snapshot(0, &v);
+        let ev4 = tracker.update_at(&snap4, None, t3).unwrap();
+        assert!(!ev4.gate_open);
+        assert_eq!(ev4.note_off_instant, Some(t3));
+
+        v.observe_midi(&[0x95, 72, 120]);
+        let snap5 = wt.snapshot(0, &v);
+        assert!(tracker.update_at(&snap5, None, t3).unwrap().gate_open);
+        v.observe_midi(&[0xB5, 123, 0]);
+        let snap6 = wt.snapshot(0, &v);
+        let t4 = t3 + std::time::Duration::from_millis(20);
+        assert!(!tracker.update_at(&snap6, None, t4).unwrap().gate_open);
     }
 }

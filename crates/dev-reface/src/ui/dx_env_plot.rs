@@ -487,8 +487,9 @@ pub fn render_overlaid_envelope_plot(
                     active_handle_states[idx] = (pt, h_resp.hovered(), h_resp.dragged());
                 }
 
-                if !any_handle_dragged {
+                if cfg.drag_t_total_lock.is_some() && !any_handle_dragged {
                     cfg.drag_t_total_lock = None;
+                    ctx.end_undo_gesture();
                 }
 
                 // Update Time Scrubber when dragging/clicking top ruler or empty canvas space
