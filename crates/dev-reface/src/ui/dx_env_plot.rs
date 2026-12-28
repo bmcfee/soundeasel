@@ -13,7 +13,7 @@ use crate::dx_viz::{
     axis_x_to_time, eg_archetype_params, evaluate_dx_envelopes_scaled, format_time_short,
     rate_to_segment_seconds, segment_seconds_to_rate, time_to_axis_x, EgArchetype, OpEnvTrajectory,
 };
-use crate::ui::dx_signal_tree::{color_with_alpha, COLOR_MUTED, OP_COLORS};
+use crate::ui::dx_signal_tree::{color_with_alpha, draw_op_shape_icon, COLOR_MUTED, OP_COLORS};
 use crate::viz_common::{draw_dashed_polyline, draw_scrubber_cursor};
 
 /// Persistent UI configuration for the Overlaid 4-Op Envelope Plot.
@@ -111,7 +111,7 @@ pub fn render_overlaid_envelope_plot(
             ui.set_min_width(inner_w);
             ui.set_max_width(inner_w);
             ui.vertical(|ui| {
-                // ---- Row 1: Title, Axis, Scaling, Hold, Archetype, Copy EG ----
+                // ---- Row 1: Title, Axis, Scaling, Hold ----
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.spacing_mut().item_spacing.y = 2.0;
@@ -164,11 +164,84 @@ pub fn render_overlaid_envelope_plot(
                             .fixed_decimals(2)
                             .suffix("s"),
                     );
+                });
+
+                ui.add_space(2.0);
+
+                // ---- Row 2: 4 Clickable Operator Legend Chips + Archetype + Copy EG ----
+                let mut legend_hovered_op: Option<u8> = None;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for op in 0u8..4u8 {
+                        let i = usize::from(op);
+                        let tr = trajectories[i];
+                        let is_car = active_algo.is_carrier(op + 1);
+                        let is_active = op == active_op;
+                        let is_dim = !tr.enabled || tr.output_level == 0;
+                        let op_col = OP_COLORS[i];
+                        let chip_col = if is_dim { COLOR_MUTED } else { op_col };
+                        let suffix = if !tr.enabled {
+                            " OFF"
+                        } else if tr.output_level == 0 {
+                            " 0"
+                        } else {
+                            ""
+                        };
+                        let lbl = format!("   OP{}{suffix}", op + 1);
+                        let fill = if is_active {
+                            color_with_alpha(chip_col, 0.30)
+                        } else {
+                            color_with_alpha(chip_col, if is_dim { 0.08 } else { 0.14 })
+                        };
+                        let stroke = if is_active {
+                            Stroke::new(1.5, Color32::WHITE)
+                        } else {
+                            Stroke::new(
+                                1.0,
+                                color_with_alpha(chip_col, if is_dim { 0.35 } else { 0.72 }),
+                            )
+                        };
+                        let txt_col = if is_dim {
+                            color_with_alpha(COLOR_MUTED, 0.75)
+                        } else {
+                            Color32::from_gray(238)
+                        };
+
+                        let resp = ui
+                            .add(
+                                egui::Button::new(RichText::new(lbl).size(9.5).color(txt_col))
+                                    .fill(fill)
+                                    .stroke(stroke)
+                                    .min_size(Vec2::new(48.0, 18.0)),
+                            )
+                            .on_hover_text(format!(
+                                "Click to select OP {} [{}] for envelope editing (Eff Lv {}, {})",
+                                op + 1,
+                                if is_car { "Carrier" } else { "Modulator" },
+                                tr.output_level,
+                                if tr.enabled { "ON" } else { "OFF" }
+                            ));
+                        draw_op_shape_icon(
+                            ui.painter(),
+                            Pos2::new(resp.rect.left() + 8.5, resp.rect.center().y),
+                            6.0,
+                            is_car,
+                            chip_col,
+                        );
+                        if resp.hovered() {
+                            legend_hovered_op = Some(op);
+                        }
+                        if resp.clicked() && !is_active {
+                            ctx.push_cmd(RefaceDxCmd::SelectActiveOp(op));
+                            ctx.unlatch_context_bank();
+                        }
+                    }
 
                     // Archetype quick-preset dropdown
                     egui::ComboBox::from_id_salt("dx_eg_archetype_combo")
                         .selected_text(RichText::new("Archetype").size(9.5))
-                        .width(74.0)
+                        .width(70.0)
                         .show_ui(ui, |ui| {
                             for arch in EgArchetype::ALL {
                                 if ui.button(arch.label()).clicked() {
@@ -203,7 +276,7 @@ pub fn render_overlaid_envelope_plot(
                     // Copy EG -> target operators dropdown
                     egui::ComboBox::from_id_salt("dx_copy_eg_combo")
                         .selected_text(RichText::new("Copy EG ->").size(9.5))
-                        .width(76.0)
+                        .width(72.0)
                         .show_ui(ui, |ui| {
                             for dst in 0u8..4u8 {
                                 if dst != active_op
@@ -257,72 +330,6 @@ pub fn render_overlaid_envelope_plot(
                         });
                 });
 
-                ui.add_space(2.0);
-
-                // ---- Row 2: 4 Clickable Operator Legend Chips ----
-                let mut legend_hovered_op: Option<u8> = None;
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    for op in 0u8..4u8 {
-                        let i = usize::from(op);
-                        let tr = trajectories[i];
-                        let is_car = active_algo.is_carrier(op + 1);
-                        let is_active = op == active_op;
-                        let is_dim = !tr.enabled || tr.output_level == 0;
-                        let op_col = OP_COLORS[i];
-                        let chip_col = if is_dim { COLOR_MUTED } else { op_col };
-                        let shape_tag = if is_car { "■" } else { "●" };
-                        let suffix = if !tr.enabled {
-                            " OFF"
-                        } else if tr.output_level == 0 {
-                            " 0"
-                        } else {
-                            ""
-                        };
-                        let lbl = format!("{shape_tag} OP{}{suffix}", op + 1);
-                        let fill = if is_active {
-                            color_with_alpha(chip_col, 0.30)
-                        } else {
-                            color_with_alpha(chip_col, if is_dim { 0.08 } else { 0.14 })
-                        };
-                        let stroke = if is_active {
-                            Stroke::new(1.5, Color32::WHITE)
-                        } else {
-                            Stroke::new(
-                                1.0,
-                                color_with_alpha(chip_col, if is_dim { 0.35 } else { 0.72 }),
-                            )
-                        };
-                        let txt_col = if is_dim {
-                            color_with_alpha(COLOR_MUTED, 0.75)
-                        } else {
-                            Color32::from_gray(238)
-                        };
-
-                        let resp = ui
-                            .add(
-                                egui::Button::new(RichText::new(lbl).size(9.5).color(txt_col))
-                                    .fill(fill)
-                                    .stroke(stroke)
-                                    .min_size(Vec2::new(54.0, 18.0)),
-                            )
-                            .on_hover_text(format!(
-                                "Click to select OP {} [{}] for envelope editing (Eff Lv {}, {})",
-                                op + 1,
-                                if is_car { "Carrier" } else { "Modulator" },
-                                tr.output_level,
-                                if tr.enabled { "ON" } else { "OFF" }
-                            ));
-                        if resp.hovered() {
-                            legend_hovered_op = Some(op);
-                        }
-                        if resp.clicked() && !is_active {
-                            ctx.push_cmd(RefaceDxCmd::SelectActiveOp(op));
-                            ctx.unlatch_context_bank();
-                        }
-                    }
-                });
-
                 out.hovered_op = legend_hovered_op;
                 let focus_hover = legend_hovered_op.or(external_hovered_op);
 
@@ -330,7 +337,7 @@ pub fn render_overlaid_envelope_plot(
 
                 // ---- Top Ruler Bar + Multi-Op Plot Canvas ----
                 let ruler_h = 15.0f32;
-                let plot_h = plot_height.clamp(120.0, 240.0);
+                let plot_h = plot_height.clamp(120.0, 290.0);
                 let (full_rect, _) =
                     ui.allocate_exact_size(Vec2::new(inner_w, ruler_h + plot_h), Sense::hover());
 

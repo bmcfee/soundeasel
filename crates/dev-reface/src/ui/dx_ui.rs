@@ -30,7 +30,9 @@ use crate::ui::browser_util::{
     LibraryEntry,
 };
 use crate::ui::dx_env_plot::{render_overlaid_envelope_plot, DxEnvPlotConfig};
-use crate::ui::dx_signal_tree::{render_pitch_aligned_signal_tree, DxSignalTreeConfig, OP_COLORS};
+use crate::ui::dx_signal_tree::{
+    draw_op_shape_icon, render_pitch_aligned_signal_tree, DxSignalTreeConfig, OP_COLORS,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct DxStagedBankFile {
@@ -1568,7 +1570,7 @@ impl RefaceDxUi {
 
                     // Relative Macro 1: Mod Scale (spring-return)
                     ui.label(RichText::new("Mod Scale:").size(10.0).color(OP_COLORS[1]));
-                    ui.spacing_mut().slider_width = 76.0;
+                    ui.spacing_mut().slider_width = 70.0;
                     let mod_resp = ui
                         .add(
                             egui::Slider::new(&mut self.macro_mod_scale, -1.0..=1.0)
@@ -1665,9 +1667,9 @@ impl RefaceDxUi {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            RichText::new("1-4 Op  Shift+1-4 Iso  M Mute  D Diff  Space Play")
+                            RichText::new("1-4 Op | Shift:Iso | M:Mute | D:Diff | Space:Play")
                                 .size(9.0)
-                                .color(Color32::from_gray(135)),
+                                .color(Color32::from_gray(145)),
                         );
                     });
                 });
@@ -1698,7 +1700,7 @@ impl RefaceDxUi {
             ui.set_min_width(inner_w);
             ui.set_max_width(inner_w);
             ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
 
                 // Header + OP Enable + Freq Mode + FB Wave
                 let mut op_on = st.param(RefaceDxParamId::OpEnabled(op)) != 0;
@@ -1708,10 +1710,11 @@ impl RefaceDxUi {
                 let fine = st.param(RefaceDxParamId::OpFreqFine(op));
 
                 ui.horizontal_wrapped(|ui| {
-                    let glyph = if is_car { "■" } else { "●" };
                     let role = if is_car { "CAR" } else { "MOD" };
+                    let (icon_r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                    draw_op_shape_icon(ui.painter(), icon_r.center(), 7.0, is_car, op_col);
                     ui.label(
-                        RichText::new(format!("{glyph} OP {} [{role}]", op + 1))
+                        RichText::new(format!("OP {} [{role}]", op + 1))
                             .strong()
                             .size(11.0)
                             .color(op_col),
@@ -1772,6 +1775,7 @@ impl RefaceDxUi {
 
                 // Row 1 Knobs: Level, Coarse, Fine, Detune
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
                     let mut lvl = st.param(RefaceDxParamId::OpLevel(op));
                     let lvl_txt = format!("{lvl}");
                     if ctx.learnable_knob(
@@ -1784,7 +1788,7 @@ impl RefaceDxUi {
                         RefaceDxParamId::OpLevel(op).default_value(),
                         false,
                         op_col,
-                        36.0,
+                        40.0,
                         &lvl_txt,
                         None,
                     ) {
@@ -1810,7 +1814,7 @@ impl RefaceDxUi {
                         1,
                         false,
                         op_col,
-                        36.0,
+                        40.0,
                         &c_txt,
                         None,
                     ) {
@@ -1832,7 +1836,7 @@ impl RefaceDxUi {
                         0,
                         false,
                         op_col,
-                        36.0,
+                        40.0,
                         &f_txt,
                         None,
                     ) {
@@ -1855,7 +1859,7 @@ impl RefaceDxUi {
                         0x40,
                         true,
                         op_col,
-                        36.0,
+                        40.0,
                         &dt_txt,
                         None,
                     ) {
@@ -1868,6 +1872,7 @@ impl RefaceDxUi {
 
                 // Row 2 Knobs: Feedback, Vel Sens, KSC-R, LFO AMD
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
                     let mut fb = st.param(RefaceDxParamId::OpFeedbackLevel(op));
                     let fb_txt = format!("{fb}");
                     if ctx.learnable_knob(
@@ -1880,7 +1885,7 @@ impl RefaceDxUi {
                         0,
                         false,
                         Color32::from_rgb(245, 165, 75),
-                        36.0,
+                        40.0,
                         &fb_txt,
                         None,
                     ) {
@@ -1902,7 +1907,7 @@ impl RefaceDxUi {
                         0,
                         false,
                         Color32::from_rgb(120, 210, 180),
-                        36.0,
+                        40.0,
                         &vel_txt,
                         None,
                     ) {
@@ -1924,7 +1929,7 @@ impl RefaceDxUi {
                         0,
                         false,
                         Color32::from_rgb(130, 195, 235),
-                        36.0,
+                        40.0,
                         &kscr_txt,
                         None,
                     ) {
@@ -1946,7 +1951,7 @@ impl RefaceDxUi {
                         0,
                         false,
                         Color32::from_rgb(185, 145, 255),
-                        36.0,
+                        40.0,
                         &amd_txt,
                         None,
                     ) {
@@ -2094,8 +2099,8 @@ impl RefaceDxUi {
             let gap = 6.0f32;
             let left_w = ((avail_w - gap) * 0.56).round().clamp(400.0, 620.0);
             let right_w = (avail_w - gap - left_w).max(320.0);
-            let tree_canvas_h = (avail_h - 145.0).clamp(320.0, 460.0);
-            let env_plot_h = ((avail_h - 335.0).clamp(135.0, 210.0)).min(185.0);
+            let tree_canvas_h = (avail_h - 118.0).clamp(320.0, 505.0);
+            let env_plot_h = (avail_h - 335.0).clamp(135.0, 245.0);
 
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
@@ -2678,16 +2683,16 @@ impl RefaceDxUi {
                     );
                     ui.separator();
                     for idx in 0u8..4u8 {
-                        let tag = if active_algo.is_carrier(idx + 1) {
-                            "■"
-                        } else {
-                            "●"
-                        };
-                        if ui
-                            .selectable_label(op == idx, format!("{tag} OP{}", idx + 1))
-                            .clicked()
-                            && op != idx
-                        {
+                        let is_car = active_algo.is_carrier(idx + 1);
+                        let resp = ui.selectable_label(op == idx, format!("   OP{}", idx + 1));
+                        draw_op_shape_icon(
+                            ui.painter(),
+                            Pos2::new(resp.rect.left() + 8.0, resp.rect.center().y),
+                            6.0,
+                            is_car,
+                            OP_COLORS[usize::from(idx)],
+                        );
+                        if resp.clicked() && op != idx {
                             ctx.push_cmd(RefaceDxCmd::SelectActiveOp(idx));
                             ctx.unlatch_context_bank();
                         }

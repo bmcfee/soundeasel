@@ -192,7 +192,7 @@ fn encode_op_freq_cmds(
     ]
 }
 
-fn draw_op_shape_icon(
+pub(crate) fn draw_op_shape_icon(
     painter: &egui::Painter,
     center: Pos2,
     size: f32,
@@ -524,7 +524,6 @@ pub fn render_pitch_aligned_signal_tree(
                         let is_car = active_algo.is_carrier(op + 1);
                         let is_iso = cfg.isolated_op == Some(op);
                         let is_sel = active_op == op;
-                        let glyph = if is_car { "■" } else { "●" };
                         let col = OP_COLORS[usize::from(op)];
                         let fill = if is_iso {
                             color_with_alpha(col, 0.34)
@@ -542,7 +541,7 @@ pub fn render_pitch_aligned_signal_tree(
                         let resp = ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new(format!("{glyph} {}", op + 1))
+                                    RichText::new(format!("   {}", op + 1))
                                         .strong()
                                         .size(10.0)
                                         .color(col),
@@ -555,6 +554,13 @@ pub fn render_pitch_aligned_signal_tree(
                                 "OP {}: click to isolate | drag onto another OP to Swap (Alt+drag to Copy)",
                                 op + 1
                             ));
+                        draw_op_shape_icon(
+                            ui.painter(),
+                            Pos2::new(resp.rect.left() + 8.5, resp.rect.center().y),
+                            6.5,
+                            is_car,
+                            col,
+                        );
 
                         if resp.hovered() {
                             pill_hover_op = Some(op);
@@ -726,12 +732,12 @@ pub fn render_pitch_aligned_signal_tree(
                 // =========================================================================
                 // Unified Dual-Pane Canvas (Tree ~55% top + Axis Divider + Spectrum ~45%)
                 // =========================================================================
-                let total_h = canvas_height.clamp(240.0, 440.0);
+                let total_h = canvas_height.clamp(240.0, 520.0);
                 let (canvas_rect, _) =
                     ui.allocate_exact_size(Vec2::new(inner_w, total_h), Sense::hover());
 
                 let divider_h = 16.0f32;
-                let tree_h = ((total_h - divider_h) * 0.56).round();
+                let tree_h = ((total_h - divider_h) * 0.55).round();
                 let tree_rect = Rect::from_min_max(
                     canvas_rect.min,
                     Pos2::new(canvas_rect.right(), canvas_rect.top() + tree_h),
@@ -748,12 +754,12 @@ pub fn render_pitch_aligned_signal_tree(
                 out.tree_rect = tree_rect;
                 out.spectrum_rect = spec_rect;
 
-                let node_w = if inner_w >= 470.0 { 74.0 } else { 62.0 };
+                let node_w = if inner_w >= 470.0 { 82.0 } else { 68.0 };
                 let node_h = if tree_h >= 190.0 { 32.0 } else { 27.0 };
                 let left_gutter = 24.0f32;
                 let right_gutter = 10.0f32;
                 let tree_plot = Rect::from_min_max(
-                    Pos2::new(tree_rect.left() + left_gutter, tree_rect.top() + 6.0),
+                    Pos2::new(tree_rect.left() + left_gutter, tree_rect.top() + 18.0),
                     Pos2::new(tree_rect.right() - right_gutter, tree_rect.bottom() - 4.0),
                 );
                 let x_plot_left = tree_plot.left() + node_w * 0.5;
@@ -1628,13 +1634,20 @@ pub fn render_pitch_aligned_signal_tree(
                     } else {
                         Color32::from_gray(120)
                     };
-                    let glyph = if n.is_carrier { "■" } else { "●" };
+                    let op_icon_col = color_with_alpha(col, (0.5 + 0.5 * dim_mul).min(1.0));
+                    draw_op_shape_icon(
+                        &painter,
+                        Pos2::new(nr.left() + 8.5, nr.top() + 8.5),
+                        6.0,
+                        n.is_carrier,
+                        op_icon_col,
+                    );
                     painter.text(
-                        Pos2::new(nr.left() + 5.0, nr.top() + 3.0),
+                        Pos2::new(nr.left() + 14.5, nr.top() + 3.0),
                         egui::Align2::LEFT_TOP,
-                        format!("{glyph}{}", op + 1),
+                        format!("{}", op + 1),
                         egui::FontId::monospace(9.5),
-                        color_with_alpha(col, (0.5 + 0.5 * dim_mul).min(1.0)),
+                        op_icon_col,
                     );
                     if let Some(badge) = ctx.binding_badge_for(device, &RefaceDxParamId::OpLevel(op)) {
                         painter.text(
@@ -1871,7 +1884,7 @@ pub fn render_pitch_aligned_signal_tree(
                         eff_levels[usize::from(op)] * 100.0
                     )
                 } else {
-                    "Drag node: X Ratio (Ctrl Subtree, Shift Fine, Alt Detune) | Y Level | Wheel FB | Drag stems | Dbl Mute"
+                    "Drag: X Ratio (Ctrl C:M, Shift Fine, Alt Det) | Y Lvl | Wheel FB | Pull stem | Dbl Mute"
                         .to_string()
                 };
 
