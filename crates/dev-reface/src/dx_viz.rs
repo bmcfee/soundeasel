@@ -1557,7 +1557,7 @@ pub fn compute_signal_tree_stems(
                     n as u8,
                     -1,
                     cm_mask,
-                    format!("OP{} − {mul_prefix}OP{}", c + 1, m + 1),
+                    format!("OP{} - {mul_prefix}OP{}", c + 1, m + 1),
                     f0,
                 ));
             }
@@ -1601,8 +1601,8 @@ pub fn compute_signal_tree_stems(
                             let signed_f =
                                 freqs[c] + (n1 as f32) * freqs[m1] + (n2 as f32) * freqs[m2];
                             let order = (n1.unsigned_abs() + n2.unsigned_abs()) as u8;
-                            let s1 = if n1 >= 0 { '+' } else { '−' };
-                            let s2 = if n2 >= 0 { '+' } else { '−' };
+                            let s1 = if n1 >= 0 { '+' } else { '-' };
+                            let s2 = if n2 >= 0 { '+' } else { '-' };
                             raw.push(make_tree_stem(
                                 signed_f,
                                 amp,
@@ -1666,8 +1666,8 @@ pub fn compute_signal_tree_stems(
                             let signed_f =
                                 freqs[c] + (n1 as f32) * freqs[m1] + (n2 as f32) * freqs[m2];
                             let order = (n1.unsigned_abs() + n2.unsigned_abs()) as u8;
-                            let s1 = if n1 >= 0 { '+' } else { '−' };
-                            let s2 = if n2 >= 0 { '+' } else { '−' };
+                            let s1 = if n1 >= 0 { '+' } else { '-' };
+                            let s2 = if n2 >= 0 { '+' } else { '-' };
                             raw.push(make_tree_stem(
                                 signed_f,
                                 amp,

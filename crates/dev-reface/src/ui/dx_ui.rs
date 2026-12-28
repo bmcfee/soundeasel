@@ -1602,7 +1602,10 @@ impl RefaceDxUi {
                             }
                         }
                     }
-                    if mod_resp.drag_stopped() {
+                    if mod_resp.drag_stopped()
+                        || (self.macro_mod_base.is_some()
+                            && !ui.input(|i| i.pointer.primary_down()))
+                    {
                         self.macro_mod_scale = 0.0;
                         self.macro_mod_base = None;
                         ctx.end_undo_gesture();
@@ -1653,7 +1656,9 @@ impl RefaceDxUi {
                             }
                         }
                     }
-                    if eg_resp.drag_stopped() {
+                    if eg_resp.drag_stopped()
+                        || (self.macro_eg_base.is_some() && !ui.input(|i| i.pointer.primary_down()))
+                    {
                         self.macro_eg_time = 0.0;
                         self.macro_eg_base = None;
                         ctx.end_undo_gesture();

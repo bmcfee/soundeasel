@@ -1237,6 +1237,15 @@ pub fn render_pitch_aligned_signal_tree(
                     }
                 }
 
+                // Clear any focus-interrupted node or stem drag cleanly
+                if (cfg.node_drag.is_some() || cfg.stem_drag.is_some())
+                    && !ui.input(|i| i.pointer.primary_down())
+                {
+                    cfg.node_drag = None;
+                    cfg.stem_drag = None;
+                    ctx.end_undo_gesture();
+                }
+
                 // Determine active focus operator & causal highlight mask
                 let focus_op = pill_hover_op
                     .or(node_hovered_op)
