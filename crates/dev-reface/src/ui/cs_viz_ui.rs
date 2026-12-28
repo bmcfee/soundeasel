@@ -22,12 +22,11 @@ use crate::cs_viz::{
     CsSynthSnapshot, CS_CUTOFF_MAX_HZ, CS_CUTOFF_MIN_HZ,
 };
 use crate::data::cs_catalog;
-use crate::ui::dx_sideband_ruler::RefPitchPreset;
 use crate::viz_common::{
     color_with_alpha, draw_arrowhead, draw_dashed_polyline, draw_harmonic_grid,
     draw_scrubber_cursor, draw_spectral_stem, format_hz_short, format_time_short, freq_to_x,
-    time_to_x, x_to_freq, x_to_time, COLOR_ALERT_VERMILION, COLOR_MUTED_SLATE, COLOR_PRIMARY_BLUE,
-    COLOR_SECONDARY_AMBER,
+    time_to_x, x_to_freq, x_to_time, RefPitchPreset, COLOR_ALERT_VERMILION, COLOR_MUTED_SLATE,
+    COLOR_PRIMARY_BLUE, COLOR_SECONDARY_AMBER,
 };
 
 /// Persistent configuration for the Reface CS interactive graphic workspace.

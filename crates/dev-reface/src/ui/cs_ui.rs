@@ -518,11 +518,15 @@ impl RefaceCsUi {
                 ui.horizontal(|ui| {
                     let clear_w = if self.bank_search.is_empty() { 0.0 } else { 22.0 };
                     let search_w = (inner_w - 28.0 - clear_w).max(100.0);
-                    let search_resp = ui.add(
-                        egui::TextEdit::singleline(&mut self.bank_search)
-                            .desired_width(search_w)
-                            .hint_text("Search patches (e.g. pad, bass)..."),
-                    );
+                    let search_resp = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.bank_search)
+                                .desired_width(search_w)
+                                .hint_text("Search names or #id..."),
+                        )
+                        .on_hover_text(
+                            "Search by patch name; prefix with # to search by SoundMondo ID (e.g. #51)",
+                        );
                     if search_resp.changed() {
                         self.rebuild_filter();
                     }

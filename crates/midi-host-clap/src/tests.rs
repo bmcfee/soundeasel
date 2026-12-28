@@ -1384,3 +1384,70 @@ fn rt_stress_32_part_sync_modulators_launchkey_sweeps_and_chords() {
         "wire utilization exceeded bound: {max_wire_util}"
     );
 }
+
+#[derive(Default)]
+struct EditorTestUi {
+    frame: u8,
+}
+
+impl SynthUi<TestDevice> for EditorTestUi {
+    fn active_tab_id(&self) -> u8 {
+        0
+    }
+
+    fn ui(
+        &mut self,
+        _ui: &mut egui::Ui,
+        _device: &TestDevice,
+        ctx: &mut HostUiContext<'_, TestDevice>,
+    ) {
+        self.frame = self.frame.saturating_add(1);
+        if self.frame == 1 {
+            ctx.push_cmd(TestCmd::Set(0, 55));
+        } else if self.frame == 2 {
+            assert!(ctx
+                .last_note_event
+                .is_some_and(|n| n.gate_open && n.note == 64));
+            ctx.push_cmd_forced_undo(TestCmd::Set(1, 99));
+        }
+    }
+}
+
+#[test]
+fn editor_render_ui_tracks_live_note_telemetry_and_forced_undo() {
+    let mut plugin = MidiHostClap::<TestDevice, EditorTestUi>::default();
+    plugin.audio_voices.observe_midi(&[0x90, 64, 110]);
+    let snap = plugin.audio_telemetry.snapshot(0, &plugin.audio_voices);
+    plugin.persist_sync.publish_telemetry(&snap);
+
+    let mut editor = plugin
+        .initial_editor
+        .take()
+        .expect("initial_editor must exist");
+    let egui_ctx = egui::Context::default();
+    let vp = egui::Vec2::new(1100.0, 720.0);
+
+    for step in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vp)),
+            time: Some(step as f64 * 0.05),
+            ..Default::default()
+        };
+        let mut out = egui_ctx.run_ui(input, |ui| {
+            editor.render_ui(ui);
+        });
+        out.textures_delta.clear();
+    }
+
+    assert_eq!(editor.persisted.device_state.vals[0], 55);
+    assert_eq!(editor.persisted.device_state.vals[1], 99);
+    assert!(editor.session.history.can_undo());
+    // Forced undo checkpoint preserves frame 1 intermediate state before Undo
+    let (_old, prev) = editor
+        .session
+        .history
+        .undo(&editor.persisted.device_state)
+        .unwrap();
+    assert_eq!(prev.vals[0], 55);
+    assert_eq!(prev.vals[1], 0);
+}

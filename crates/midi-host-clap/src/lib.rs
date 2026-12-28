@@ -21,12 +21,12 @@ use std::time::{Duration, Instant};
 
 use egui::RichText;
 use midi_host_core::{
-    is_midi_realtime, AuditionScheduler, AuditionTrigger, HostPersistedState, IngestOutcome,
-    InputRouter, MidiAction, MidiBindingKey, MidiLearnEngine, MidiMappingTable, ModLaneConfig,
-    ModLaneSnapshot, ModulatorSnapshot, OutboundPacket, OutboundQueue, SceneSlot,
-    SceneTriggerConfig, SoftwareModulatorEngine, StemGate, SynthDevice, TelemetrySnapshot,
-    VoiceActivityTracker, WireTelemetry, DIN_MIDI_MAX_BYTES_PER_SEC, MAX_PACKET_LEN, NUM_MOD_LANES,
-    NUM_SCENE_SLOTS,
+    is_midi_realtime, pack_note_telemetry_u64, unpack_note_telemetry_u64, AuditionScheduler,
+    AuditionTrigger, HostPersistedState, IngestOutcome, InputRouter, LiveNoteTracker, MidiAction,
+    MidiBindingKey, MidiLearnEngine, MidiMappingTable, ModLaneConfig, ModLaneSnapshot,
+    ModulatorSnapshot, OutboundPacket, OutboundQueue, SceneSlot, SceneTriggerConfig,
+    SoftwareModulatorEngine, StemGate, SynthDevice, TelemetrySnapshot, VoiceActivityTracker,
+    WireTelemetry, DIN_MIDI_MAX_BYTES_PER_SEC, MAX_PACKET_LEN, NUM_MOD_LANES, NUM_SCENE_SLOTS,
 };
 use midi_host_ui::{
     render_host_toolbar, HostSessionState, HostToolbarState, HostUiAction, HostUiContext, SynthUi,
@@ -992,7 +992,7 @@ struct SharedPersistSync {
     telem_pending_sysex: AtomicU32,
     telem_held_voices: AtomicU32,
     telem_channel_led: [AtomicU8; 16],
-    telem_last_note: AtomicU8,
+    telem_note_packed: AtomicU64,
     /// Packed lock-free snapshots for the 4 software modulator lanes.
     mod_lane_packed: [AtomicU64; NUM_MOD_LANES],
 }
@@ -1014,7 +1014,7 @@ impl SharedPersistSync {
             telem_pending_sysex: AtomicU32::new(0),
             telem_held_voices: AtomicU32::new(0),
             telem_channel_led: std::array::from_fn(|_| AtomicU8::new(0)),
-            telem_last_note: AtomicU8::new(0xFF),
+            telem_note_packed: AtomicU64::new(0xFF),
             mod_lane_packed: std::array::from_fn(|_| AtomicU64::new(0)),
         }
     }
@@ -1068,10 +1068,8 @@ impl SharedPersistSync {
             let q = (led.clamp(0.0, 1.0) * 255.0).round() as u8;
             dst.store(q, Ordering::Relaxed);
         }
-        self.telem_last_note.store(
-            snap.last_note.filter(|&n| n < 128).unwrap_or(0xFF),
-            Ordering::Relaxed,
-        );
+        self.telem_note_packed
+            .store(pack_note_telemetry_u64(snap), Ordering::Relaxed);
     }
 
     #[inline]
@@ -1089,12 +1087,14 @@ impl SharedPersistSync {
         let channel_led = std::array::from_fn(|i| {
             f32::from(self.telem_channel_led[i].load(Ordering::Relaxed)) / 255.0
         });
-        let last_note_raw = self.telem_last_note.load(Ordering::Relaxed);
-        let last_note = if last_note_raw < 128 {
-            Some(last_note_raw)
-        } else {
-            None
-        };
+        let (
+            last_note,
+            last_note_velocity,
+            last_note_channel,
+            last_note_gate_open,
+            note_on_seq,
+            note_off_seq,
+        ) = unpack_note_telemetry_u64(self.telem_note_packed.load(Ordering::Relaxed));
         TelemetrySnapshot {
             bytes_per_sec,
             peak_bytes_per_sec,
@@ -1103,6 +1103,11 @@ impl SharedPersistSync {
             total_held_voices,
             channel_led,
             last_note,
+            last_note_velocity,
+            last_note_channel,
+            last_note_gate_open,
+            note_on_seq,
+            note_off_seq,
         }
     }
 
@@ -1310,6 +1315,7 @@ where
             learn: MidiLearnEngine::new(default_persisted.midi_learn),
             toolbar: HostToolbarState::for_device_slug(&slug),
             session: HostSessionState::new(),
+            live_note_tracker: LiveNoteTracker::new(),
             status_text: "CLAP Ready — route track MIDI output to hardware synth".to_string(),
             last_tab_id: 0,
             last_armed: None,
@@ -2282,6 +2288,7 @@ where
     learn: MidiLearnEngine<D::ParamId>,
     toolbar: HostToolbarState,
     session: HostSessionState<D::State>,
+    live_note_tracker: LiveNoteTracker,
     status_text: String,
     last_tab_id: u8,
     last_armed: Option<D::ParamId>,
@@ -2585,6 +2592,17 @@ where
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
+        self.render_ui(ui);
+    }
+}
+
+impl<D, U> MidiHostEditor<D, U>
+where
+    D: SynthDevice + 'static,
+    U: SynthUi<D> + Default + Send + 'static,
+{
+    /// Renders a single editor UI frame into `ui` (shared by `NiceEguiApp::ui` and headless tests).
+    pub(crate) fn render_ui(&mut self, ui: &mut egui::Ui) {
         if self.device.supports_hardware_pull() && !self.hw_ports_scanned {
             self.refresh_hw_in_ports();
         }
@@ -2622,9 +2640,14 @@ where
         let host_bpm = self.persist_sync.load_host_bpm();
         let telemetry = self.persist_sync.load_telemetry();
         let mod_snap = self.persist_sync.load_modulator_snapshot();
+        let active_ch = self
+            .device
+            .active_part_channel(&self.persisted.device_state);
+        let live_note = self.live_note_tracker.update(&telemetry, active_ch);
         if telemetry.bytes_per_sec > 0
             || telemetry.channel_led.iter().any(|&v| v > 0.01)
             || self.persisted.modulators.iter().any(|m| m.enabled)
+            || live_note.is_some_and(|n| n.gate_open)
         {
             ui.ctx().request_repaint_after(Duration::from_millis(33));
         }
@@ -2737,6 +2760,7 @@ where
         });
 
         // Main device UI
+        let mut force_undo_checkpoint = false;
         egui::CentralPanel::default().show(ui, |ui| {
             let mut host_ctx = HostUiContext::new(
                 &mut self.persisted,
@@ -2744,7 +2768,9 @@ where
                 tab_before,
                 &mut self.status_text,
             )
+            .with_session(&mut self.session)
             .with_telemetry(host_bpm, telemetry)
+            .with_live_note_event(live_note)
             .with_hw_sync_feedback(last_hw_touched, last_hw_activity);
             self.device_ui.ui(ui, &self.device, &mut host_ctx);
             pending_cmds.extend(host_ctx.pending_cmds);
@@ -2752,6 +2778,7 @@ where
             unlatched_params.extend(host_ctx.unlatched_params);
             unlatched_context_bank |= host_ctx.unlatched_context_bank;
             unlatched_all |= host_ctx.unlatched_all;
+            force_undo_checkpoint |= host_ctx.force_undo_checkpoint;
         });
 
         if hw_port_refresh_clicked {
@@ -2822,9 +2849,15 @@ where
         // (ordered_channel = true ensures UI CCs wait for preceding UI SysEx mode changes)
         let had_cmds = !pending_cmds.is_empty();
         if had_cmds {
-            self.session
-                .history
-                .push_undo_checkpoint(self.persisted.device_state.clone());
+            if force_undo_checkpoint {
+                self.session
+                    .history
+                    .push_undo_checkpoint_forced(self.persisted.device_state.clone());
+            } else {
+                self.session
+                    .history
+                    .push_undo_checkpoint(self.persisted.device_state.clone());
+            }
             self.persisted.active_scene = None;
         }
         for cmd in pending_cmds {

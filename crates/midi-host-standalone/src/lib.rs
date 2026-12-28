@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use midi_host_core::{
     is_midi_realtime, AuditionScheduler, HostPersistedState, IngestOutcome, InputRouter,
-    MidiAction, MidiLearnEngine, ModulatorSnapshot, OutboundPacket, OutboundQueue,
+    LiveNoteTracker, MidiAction, MidiLearnEngine, ModulatorSnapshot, OutboundPacket, OutboundQueue,
     SoftwareModulatorEngine, StemGate, SynthDevice, TelemetrySnapshot, VoiceActivityTracker,
     WireTelemetry, DEFAULT_SMF_BPM, MAX_PACKET_LEN,
 };
@@ -327,6 +327,7 @@ struct StandaloneApp<D: SynthDevice, U: SynthUi<D>> {
     device_ui: U,
     toolbar: HostToolbarState,
     session: HostSessionState<D::State>,
+    live_note_tracker: LiveNoteTracker,
     status_text: String,
 
     engine: Arc<Mutex<HostEngine<D>>>,
@@ -416,6 +417,7 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
             device_ui: U::default(),
             toolbar: HostToolbarState::for_device_slug(&slug),
             session: HostSessionState::new(),
+            live_note_tracker: LiveNoteTracker::new(),
             status_text: "Ready (select a hardware MIDI Out port to begin)".to_string(),
             engine,
             pacer_stop,
@@ -737,6 +739,13 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.render_app_ui(ui);
+    }
+}
+
+impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> StandaloneApp<D, U> {
+    /// Renders a single standalone UI frame into `ui` (shared by `eframe::App::ui` and headless tests).
+    fn render_app_ui(&mut self, ui: &mut egui::Ui) {
         let mut pending_cmds = Vec::new();
         let mut pending_actions = Vec::new();
         let mut port_actions_out: Option<Option<String>> = None;
@@ -1016,6 +1025,8 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
 
         // Main device UI
         let tab_before = self.device_ui.active_tab_id();
+        let mut live_note_gate_open = false;
+        let mut force_undo_checkpoint = false;
         egui::CentralPanel::default().show(ui, |ui| {
             if let Ok(mut guard) = self.engine.lock() {
                 let HostEngine {
@@ -1026,13 +1037,19 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                     last_hw_activity,
                     ..
                 } = &mut *guard;
+                let active_ch = device.active_part_channel(&persisted.device_state);
+                let live_note = self.live_note_tracker.update(&telemetry, active_ch);
+                live_note_gate_open = live_note.is_some_and(|n| n.gate_open);
                 let mut host_ctx =
                     HostUiContext::new(persisted, learn, tab_before, &mut self.status_text)
+                        .with_session(&mut self.session)
                         .with_telemetry(host_bpm, telemetry)
+                        .with_live_note_event(live_note)
                         .with_hw_sync_feedback(last_hw_touched.clone(), *last_hw_activity);
                 self.device_ui.ui(ui, device, &mut host_ctx);
                 pending_cmds.extend(host_ctx.pending_cmds);
                 pending_actions.extend(host_ctx.pending_actions);
+                force_undo_checkpoint |= host_ctx.force_undo_checkpoint;
             }
         });
 
@@ -1056,9 +1073,15 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
             modulator.set_configs(persisted.modulators);
             queue.set_cooldown_ms(persisted.sysex_cooldown_ms);
             if !pending_cmds.is_empty() {
-                self.session
-                    .history
-                    .push_undo_checkpoint(persisted.device_state.clone());
+                if force_undo_checkpoint {
+                    self.session
+                        .history
+                        .push_undo_checkpoint_forced(persisted.device_state.clone());
+                } else {
+                    self.session
+                        .history
+                        .push_undo_checkpoint(persisted.device_state.clone());
+                }
                 persisted.active_scene = None;
             }
             for cmd in pending_cmds {
@@ -1095,8 +1118,11 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
-            let anim_ms = if guard.telemetry.bytes_per_sec() > 0 || guard.voices.any_led_active() {
-                Some(50)
+            let anim_ms = if guard.telemetry.bytes_per_sec() > 0
+                || guard.voices.any_led_active()
+                || live_note_gate_open
+            {
+                Some(33)
             } else {
                 None
             };
@@ -1285,5 +1311,99 @@ mod tests {
             assert_eq!(icon.rgba.len(), 64 * 64 * 4);
             assert!(icon.rgba.iter().skip(3).step_by(4).any(|&a| a == 255));
         }
+    }
+
+    struct TestDev;
+
+    impl SynthDevice for TestDev {
+        type State = [u8; 2];
+        type ParamId = u8;
+        type EditCmd = (usize, u8);
+
+        fn name(&self) -> &'static str {
+            "Standalone Test"
+        }
+        fn clap_id(&self) -> &'static str {
+            "com.soundeasel.test"
+        }
+        fn vendor(&self) -> &'static str {
+            "SoundEasel"
+        }
+        fn apply_edit(&self, s: &mut Self::State, cmd: Self::EditCmd, _out: &mut OutboundQueue) {
+            s[cmd.0] = cmd.1;
+        }
+        fn get_param_norm(&self, _s: &Self::State, _id: &Self::ParamId) -> Option<f32> {
+            Some(0.0)
+        }
+        fn set_param_norm(
+            &self,
+            _s: &mut Self::State,
+            _id: &Self::ParamId,
+            _norm: f32,
+            _out: &mut OutboundQueue,
+        ) {
+        }
+        fn context_bank(&self, _s: &Self::State, _tab_id: u8) -> [Option<Self::ParamId>; 8] {
+            [None; 8]
+        }
+        fn reset_messages(&self, _s: &Self::State, _out: &mut OutboundQueue) {}
+        fn sync_diff(&self, _s: &Self::State, _out: &mut OutboundQueue) {}
+    }
+
+    #[derive(Default)]
+    struct TestStandaloneUi {
+        frame: u8,
+    }
+
+    impl SynthUi<TestDev> for TestStandaloneUi {
+        fn active_tab_id(&self) -> u8 {
+            0
+        }
+        fn ui(&mut self, _ui: &mut egui::Ui, _dev: &TestDev, ctx: &mut HostUiContext<'_, TestDev>) {
+            self.frame = self.frame.saturating_add(1);
+            if self.frame == 1 {
+                ctx.push_cmd((0, 42));
+            } else if self.frame == 2 {
+                assert!(ctx
+                    .last_note_event
+                    .is_some_and(|n| n.gate_open && n.note == 60));
+                ctx.push_cmd_forced_undo((1, 84));
+            }
+        }
+    }
+
+    #[test]
+    fn standalone_app_render_tracks_live_note_and_forced_undo() {
+        let mut q = OutboundQueue::new(0);
+        let mut s = [0u8; 2];
+        assert_eq!(TestDev.vendor(), "SoundEasel");
+        assert_eq!(TestDev.get_param_norm(&s, &0), Some(0.0));
+        TestDev.set_param_norm(&mut s, &0, 0.5, &mut q);
+        TestDev.reset_messages(&s, &mut q);
+        TestDev.sync_diff(&s, &mut q);
+
+        let mut app = StandaloneApp::<TestDev, TestStandaloneUi>::new(TestDev);
+        if let Ok(mut guard) = app.engine.lock() {
+            guard.voices.observe_midi(&[0x90, 60, 100]);
+        }
+
+        let egui_ctx = egui::Context::default();
+        let vp = egui::Vec2::new(1100.0, 720.0);
+        for step in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vp)),
+                time: Some(step as f64 * 0.05),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                app.render_app_ui(ui);
+            });
+            out.textures_delta.clear();
+        }
+
+        let cur = app.engine.lock().unwrap().persisted.device_state;
+        assert_eq!(cur, [42, 84]);
+        let (_old, prev) = app.session.history.undo(&cur).unwrap();
+        assert_eq!(prev, [42, 0]);
     }
 }

@@ -47,6 +47,7 @@ pub use smf::{
 };
 pub use syx::{drain_syx_bytes, export_device_sync_syx, split_syx_frames};
 pub use telemetry::{
+    pack_note_telemetry_u64, unpack_note_telemetry_u64, LiveNoteTelemetry, LiveNoteTracker,
     TelemetrySnapshot, VoiceActivityTracker, WireTelemetry, DIN_MIDI_MAX_BYTES_PER_SEC,
 };
 pub use tempo::{subdivision_ms, NoteSubdivision};

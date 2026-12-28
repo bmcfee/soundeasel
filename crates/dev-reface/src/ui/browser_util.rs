@@ -20,7 +20,7 @@ pub struct LibraryEntry {
     pub path_key: String,
     /// Human-friendly display label (e.g. `"MotionPad (#45)"` for SoundMondo files).
     pub display_name: String,
-    /// Lowercased search haystack combining display name, filename stem, and relative subfolder.
+    /// Lowercased patch name used for text search (excludes SoundMondo ID numbers and folder paths).
     pub search_key: String,
     pub is_syx: bool,
 }
@@ -143,28 +143,34 @@ pub fn format_patch_display_name(stem: &str) -> String {
             && !rest.is_empty()
         {
             let clean_rest = rest.replace('_', " ");
+            let trimmed_rest = clean_rest.trim();
             let trimmed_num = num.trim_start_matches('0');
             let id_str = if trimmed_num.is_empty() {
                 "0"
             } else {
                 trimmed_num
             };
-            return format!("{clean_rest} (#{id_str})");
+            return format!("{trimmed_rest} (#{id_str})");
         }
     }
     stem.to_string()
 }
 
 /// Recursively scans `root` (up to depth 4) for `.syx` and `.json` files, returning
-/// entries sorted case-insensitively by `display_name`.
+/// entries sorted case-insensitively by patch name.
 pub fn scan_patch_directory(root: &Path) -> Vec<LibraryEntry> {
     let mut out = Vec::new();
-    scan_dir_rec(root, root, 0, &mut out);
-    out.sort_by(|a, b| a.search_key.cmp(&b.search_key));
+    scan_dir_rec(root, 0, &mut out);
+    out.sort_by(|a, b| {
+        a.search_key
+            .cmp(&b.search_key)
+            .then_with(|| a.display_name.cmp(&b.display_name))
+            .then_with(|| a.path_key.cmp(&b.path_key))
+    });
     out
 }
 
-fn scan_dir_rec(root: &Path, dir: &Path, depth: usize, out: &mut Vec<LibraryEntry>) {
+fn scan_dir_rec(dir: &Path, depth: usize, out: &mut Vec<LibraryEntry>) {
     if depth > 4 {
         return;
     }
@@ -183,7 +189,7 @@ fn scan_dir_rec(root: &Path, dir: &Path, depth: usize, out: &mut Vec<LibraryEntr
             continue;
         };
         if ft.is_dir() {
-            scan_dir_rec(root, &path, depth + 1, out);
+            scan_dir_rec(&path, depth + 1, out);
         } else if ft.is_file() {
             let ext = path
                 .extension()
@@ -193,17 +199,8 @@ fn scan_dir_rec(root: &Path, dir: &Path, depth: usize, out: &mut Vec<LibraryEntr
                 let is_syx = ext.as_deref() == Some("syx");
                 let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("patch");
                 let display_name = format_patch_display_name(stem);
-                let rel_parent = path
-                    .parent()
-                    .and_then(|p| p.strip_prefix(root).ok())
-                    .and_then(|p| p.to_str())
-                    .unwrap_or("");
-                let search_key = format!(
-                    "{} {} {}",
-                    display_name.to_ascii_lowercase(),
-                    stem.to_ascii_lowercase(),
-                    rel_parent.to_ascii_lowercase()
-                );
+                let (title, _) = split_patch_display_name(&display_name);
+                let search_key = title.to_ascii_lowercase();
                 let path_key = path.to_string_lossy().into_owned();
                 out.push(LibraryEntry {
                     path,
@@ -237,6 +234,37 @@ pub fn split_patch_display_name(display_name: &str) -> (&str, Option<&str>) {
         }
     }
     (display_name, None)
+}
+
+/// Matches a single lowercased search token against a library entry.
+///
+/// - Plain tokens match strictly against `entry.search_key` (the patch name only).
+/// - `#`-prefixed tokens match SoundMondo `#id` tags (leading zeros stripped, prefix match)
+///   as well as literal `#...` substrings inside patch names (e.g. `"Lead #2"`).
+#[inline]
+fn entry_matches_token(entry: &LibraryEntry, token: &str) -> bool {
+    if let Some(id_part) = token.strip_prefix('#') {
+        let (_, id_tag) = split_patch_display_name(&entry.display_name);
+        if id_part.is_empty() {
+            return id_tag.is_some() || entry.search_key.contains('#');
+        }
+        let norm_digits = if id_part.bytes().all(|b| b.is_ascii_digit()) {
+            let trimmed = id_part.trim_start_matches('0');
+            if trimmed.is_empty() {
+                "0"
+            } else {
+                trimmed
+            }
+        } else {
+            id_part
+        };
+        let id_match = id_tag
+            .and_then(|tag| tag.strip_prefix('#'))
+            .is_some_and(|digits| digits.starts_with(norm_digits));
+        id_match || entry.search_key.contains(token)
+    } else {
+        entry.search_key.contains(token)
+    }
 }
 
 /// Filters `entries` using whitespace-separated case-insensitive substring tokens,
@@ -281,7 +309,7 @@ pub fn filter_entries_with_options(
             }
             tokens
                 .iter()
-                .all(|tok| e.search_key.contains(tok.as_str()))
+                .all(|tok| entry_matches_token(e, tok.as_str()))
                 .then_some(idx)
         })
         .collect()
@@ -1023,6 +1051,11 @@ mod tests {
             format_patch_display_name("CS-00000051-Wired_B_Bass"),
             "Wired B Bass (#51)"
         );
+        assert_eq!(
+            format_patch_display_name("DX-00083496-___-_808_SKOPE"),
+            "- 808 SKOPE (#83496)"
+        );
+        assert_eq!(format_patch_display_name("DX-00000000-___"), " (#0)");
         assert_eq!(format_patch_display_name("MyCustomPatch"), "MyCustomPatch");
         assert_eq!(format_count(9267), "9,267");
         assert_eq!(format_count(42), "42");
@@ -1033,14 +1066,14 @@ mod tests {
                 path: PathBuf::from("/tmp/SYX/DX-00000045-MotionPad.syx"),
                 path_key: "/tmp/SYX/DX-00000045-MotionPad.syx".to_string(),
                 display_name: "MotionPad (#45)".to_string(),
-                search_key: "motionpad (#45) dx-00000045-motionpad syx".to_string(),
+                search_key: "motionpad".to_string(),
                 is_syx: true,
             },
             LibraryEntry {
                 path: PathBuf::from("/tmp/SYX/DX-00000099-FunkBass.syx"),
                 path_key: "/tmp/SYX/DX-00000099-FunkBass.syx".to_string(),
                 display_name: "FunkBass (#99)".to_string(),
-                search_key: "funkbass (#99) dx-00000099-funkbass syx".to_string(),
+                search_key: "funkbass".to_string(),
                 is_syx: true,
             },
         ];
@@ -1048,7 +1081,14 @@ mod tests {
         favs.insert(entries[1].path_key.clone());
 
         assert_eq!(filter_entries(&entries, "", false, &favs), vec![0, 1]);
-        assert_eq!(filter_entries(&entries, "motion 45", false, &favs), vec![0]);
+        assert!(filter_entries(&entries, "45", false, &favs).is_empty());
+        assert!(filter_entries(&entries, "motion 45", false, &favs).is_empty());
+        assert_eq!(filter_entries(&entries, "#45", false, &favs), vec![0]);
+        assert_eq!(filter_entries(&entries, "#0045", false, &favs), vec![0]);
+        assert_eq!(
+            filter_entries(&entries, "motion #45", false, &favs),
+            vec![0]
+        );
         assert_eq!(filter_entries(&entries, "bass", false, &favs), vec![1]);
         assert_eq!(filter_entries(&entries, "", true, &favs), vec![1]);
         assert!(filter_entries(&entries, "piano", false, &favs).is_empty());
@@ -1059,6 +1099,70 @@ mod tests {
             assert!(idx < 10);
         }
         assert_eq!(next_random_index(&mut rng, 0), None);
+    }
+
+    #[test]
+    fn name_only_search_and_hash_id_prefix_scan_work() {
+        let dir = std::env::temp_dir().join(format!(
+            "soundeasel_name_search_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let sub = dir.join("subdir");
+        fs::create_dir_all(&sub).unwrap();
+
+        for name in [
+            "DX-00000045-MotionPad.syx",
+            "DX-00108087-Piano.syx",
+            "DX-00108088-Piano.syx",
+            "DX-00083496-___-_808_SKOPE.syx",
+            "DX-00001045-Warm_Strings.syx",
+            "DX-00000000-___.syx",
+            "Lead #2.syx",
+            "F# Minor.syx",
+            "Pad Classic.syx",
+        ] {
+            fs::write(sub.join(name), [0xF0, 0xF7]).unwrap();
+        }
+
+        let entries = scan_patch_directory(&dir);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(entries.len(), 9);
+        let favs = HashSet::new();
+        let names_for = |q: &str| -> Vec<&str> {
+            filter_entries(&entries, q, false, &favs)
+                .into_iter()
+                .map(|i| entries[i].display_name.as_str())
+                .collect()
+        };
+
+        // Bare digits must NOT match SoundMondo IDs or filename stems/folders
+        assert!(names_for("45").is_empty());
+        assert!(names_for("83496").is_empty());
+        assert!(names_for("dx").is_empty());
+        assert!(names_for("subdir").is_empty());
+        // Numbers inside the actual patch name still match; SoundMondo IDs with the same digits do not
+        assert_eq!(names_for("808"), vec!["- 808 SKOPE (#83496)"]);
+
+        // '#' prefix searches SoundMondo IDs (with leading-zero tolerance & prefix match) and named '#...'
+        assert_eq!(names_for("#45"), vec!["MotionPad (#45)"]);
+        assert_eq!(names_for("#00000045"), vec!["MotionPad (#45)"]);
+        assert_eq!(names_for("#0"), vec![" (#0)"]);
+        assert_eq!(
+            names_for("#1080"),
+            vec!["Piano (#108087)", "Piano (#108088)"]
+        );
+        assert_eq!(names_for("motion #45"), vec!["MotionPad (#45)"]);
+        assert_eq!(names_for("#2"), vec!["Lead #2"]);
+        assert_eq!(names_for("f#"), vec!["F# Minor"]);
+        assert!(names_for("#minor").is_empty());
+        assert_eq!(names_for("f# minor"), vec!["F# Minor"]);
+        assert_eq!(names_for("#").len(), 8);
+        assert_eq!(
+            filter_entries_with_options(&entries, "", false, true, &favs).len(),
+            8,
+            "hide_unnamed must filter out DX-00000000-___ (#0)"
+        );
     }
 
     #[test]
@@ -1091,14 +1195,14 @@ mod tests {
                 path: PathBuf::from("/tmp/a.syx"),
                 path_key: "a".to_string(),
                 display_name: "--- (#12)".to_string(),
-                search_key: "--- (#12)".to_string(),
+                search_key: "---".to_string(),
                 is_syx: true,
             },
             LibraryEntry {
                 path: PathBuf::from("/tmp/b.syx"),
                 path_key: "b".to_string(),
                 display_name: "808 SKOPE (#99)".to_string(),
-                search_key: "808 skope (#99)".to_string(),
+                search_key: "808 skope".to_string(),
                 is_syx: true,
             },
         ];

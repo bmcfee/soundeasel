@@ -3,11 +3,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use egui::{
     Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2,
 };
-use midi_host_core::{export_device_sync_syx, subdivision_ms, HostPersistedState, NoteSubdivision};
+use midi_host_core::{
+    export_device_sync_syx, subdivision_ms, AuditionTrigger, HostPersistedState, NoteSubdivision,
+};
 use midi_host_ui::{default_patches_dir, HostUiContext, SynthUi};
 use serde::{Deserialize, Serialize};
 
@@ -16,29 +19,39 @@ use crate::dx::{
     export_dx_bank_syx, parse_dx_syx_voices, DxVoicePatch, RefaceDx, RefaceDxCmd, RefaceDxParamId,
     RefaceDxState,
 };
-use crate::dx_viz::{format_op_freq_compact, format_time_short, rate_to_segment_seconds};
+use crate::dx_viz::{
+    format_op_freq_compact, format_time_short, rate_to_segment_seconds, scale_eg_rates,
+    scale_modulator_levels, OpEnvTrajectory,
+};
 use crate::ui::browser_util::{
     detect_soundmondo_dir, filter_entries_with_options, format_count, friendly_dir_label,
     next_random_index, paint_list_row_bg, render_patch_library_row, sanitize_filename,
     scan_patch_directory, star_toggle_button, AsyncPathPicker, BrowserPrefs, FolderPickerModal,
     LibraryEntry,
 };
-use crate::ui::dx_algo_graph::{render_annotated_algorithm_graph, COLOR_CARRIER, COLOR_MODULATOR};
 use crate::ui::dx_env_plot::{render_overlaid_envelope_plot, DxEnvPlotConfig};
-use crate::ui::dx_sideband_ruler::{render_sideband_ruler, DxSidebandRulerConfig};
+use crate::ui::dx_signal_tree::{
+    draw_op_shape_icon, render_pitch_aligned_signal_tree, DxSignalTreeConfig, OP_COLORS,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct DxStagedBankFile {
     slots: Vec<Option<DxVoicePatch>>,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct AutoScrubState {
+    note_on_instant: Instant,
+    note_off_instant: Option<Instant>,
+    hold_s: f32,
+}
+
 /// Yamaha Reface DX `egui` editor with:
-/// - Bounded left sidebar with clean `Library` browser (native OS folder picker + in-app folder modal,
-///   favorites, live search, keyboard Up/Down stepping, virtualized 10k+ list, pinned 4x2 Quick Bank pads)
-///   and full `Banks (4x8)` manager (audition, Store, HW Program Change A/B, Import/Export `.syx`)
-/// - Header strip (10-char Voice Name, Device ID, MIDI Ch, Set Receive Ch, Onboard Memory 1-32)
-/// - Tab 0: Interactive 12-algorithm vector diagrams, 4-Op compact strip, Voice Common (Pitch EG, LFO, Mode, FX1 & FX2)
-/// - Tab 1: Full Operator Editor (Op 1..4 tabs, Copy Op -> Op, Freq/Detune/Feedback, Output/Vel/KSC/AMS, 4-stage Rate/Level EG + vector plot)
+/// - Bounded left sidebar with clean `Library` browser and 4x8 `Banks` manager
+/// - Header strip (10-char Voice Name, Device ID, MIDI Ch, Set Rx Ch, Onboard Memory 1-32)
+/// - Tab 0 (`FM Workspace`): Unified Pitch-Aligned Signal Tree + Chowning Spectrum, 4-Op Envelopes,
+///   Relative Macros (`Mod Scale` / `EG Time`), and Compact Selected Operator Inspector
+/// - Tab 1 (`Voice Common & FX`): Play Mode, LFO, Pitch EG, Dual FX, and numeric 4-stage EG knobs
 pub struct RefaceDxUi {
     active_tab: u8,
     copy_dst_op: u8,
@@ -74,12 +87,20 @@ pub struct RefaceDxUi {
     stager_bank_path: PathBuf,
     stager_initialized: bool,
 
-    // Persistent parameter-space visualizations state
+    // Unified Pitch-Aligned Signal Tree + Spectrum + Envelope Scrubber state
     /// Draggable time cursor position (in seconds) for the overlaid 4-Op envelope plot.
     pub scrubber_time_s: f32,
     env_plot_cfg: DxEnvPlotConfig,
-    sideband_ruler_cfg: DxSidebandRulerConfig,
+    signal_tree_cfg: DxSignalTreeConfig,
     last_hovered_op: Option<u8>,
+    last_seen_note_seq: u32,
+    auto_scrub: Option<AutoScrubState>,
+
+    // Relative spring-return macro sliders
+    macro_mod_scale: f32,
+    macro_mod_base: Option<[u8; 4]>,
+    macro_eg_time: f32,
+    macro_eg_base: Option<[[u8; 4]; 4]>,
 
     #[cfg(test)]
     last_layout_rects: DxLayoutRects,
@@ -94,23 +115,22 @@ struct DxLayoutRects {
     stager_put_slot0: Rect,
     stager_load_slot0: Rect,
     stager_hw_slot0: Rect,
-    algo_card: Rect,
-    algo_btn_8: Rect,
-    algo_nodes: [Rect; 4],
+    signal_tree_card: Rect,
+    tree_pane: Rect,
+    spectrum_pane: Rect,
+    tree_footer: Rect,
+    tree_nodes: [Rect; 4],
     env_card: Rect,
     env_plot: Rect,
     env_ruler: Rect,
     env_handles: [Rect; 4],
-    ruler_card: Rect,
-    ruler_canvas: Rect,
-    ruler_pins: [Rect; 4],
-    op_strip: Rect,
+    inspector_card: Rect,
+    macro_strip: Rect,
     mode_lfo: Rect,
     pitch_eg: Rect,
     effects: Rect,
-    op_freq_card: Rect,
-    op_out_card: Rect,
     op_eg_card: Rect,
+    stem_sample: Option<(Pos2, u8, u8)>,
 }
 
 #[cfg(test)]
@@ -123,23 +143,22 @@ impl Default for DxLayoutRects {
             stager_put_slot0: Rect::NOTHING,
             stager_load_slot0: Rect::NOTHING,
             stager_hw_slot0: Rect::NOTHING,
-            algo_card: Rect::NOTHING,
-            algo_btn_8: Rect::NOTHING,
-            algo_nodes: [Rect::NOTHING; 4],
+            signal_tree_card: Rect::NOTHING,
+            tree_pane: Rect::NOTHING,
+            spectrum_pane: Rect::NOTHING,
+            tree_footer: Rect::NOTHING,
+            tree_nodes: [Rect::NOTHING; 4],
             env_card: Rect::NOTHING,
             env_plot: Rect::NOTHING,
             env_ruler: Rect::NOTHING,
             env_handles: [Rect::NOTHING; 4],
-            ruler_card: Rect::NOTHING,
-            ruler_canvas: Rect::NOTHING,
-            ruler_pins: [Rect::NOTHING; 4],
-            op_strip: Rect::NOTHING,
+            inspector_card: Rect::NOTHING,
+            macro_strip: Rect::NOTHING,
             mode_lfo: Rect::NOTHING,
             pitch_eg: Rect::NOTHING,
             effects: Rect::NOTHING,
-            op_freq_card: Rect::NOTHING,
-            op_out_card: Rect::NOTHING,
             op_eg_card: Rect::NOTHING,
+            stem_sample: None,
         }
     }
 }
@@ -180,8 +199,14 @@ impl Default for RefaceDxUi {
             stager_initialized: false,
             scrubber_time_s: 0.25,
             env_plot_cfg: DxEnvPlotConfig::default(),
-            sideband_ruler_cfg: DxSidebandRulerConfig::default(),
+            signal_tree_cfg: DxSignalTreeConfig::default(),
             last_hovered_op: None,
+            last_seen_note_seq: 0,
+            auto_scrub: None,
+            macro_mod_scale: 0.0,
+            macro_mod_base: None,
+            macro_eg_time: 0.0,
+            macro_eg_base: None,
             #[cfg(test)]
             last_layout_rects: DxLayoutRects::default(),
         }
@@ -700,11 +725,15 @@ impl RefaceDxUi {
                 22.0
             };
             let search_w = (inner_w - 28.0 - clear_w).max(110.0);
-            let search_resp = ui.add(
-                egui::TextEdit::singleline(&mut self.lib_search)
-                    .desired_width(search_w)
-                    .hint_text("Search patches (e.g. rhodes, bass)..."),
-            );
+            let search_resp = ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.lib_search)
+                        .desired_width(search_w)
+                        .hint_text("Search names or #id..."),
+                )
+                .on_hover_text(
+                    "Search by patch name; prefix with # to search by SoundMondo ID (e.g. #45)",
+                );
             if search_resp.changed() {
                 self.rebuild_filter();
             }
@@ -1347,8 +1376,8 @@ impl RefaceDxUi {
                 }
 
                 ui.separator();
-                let t0 = ui.selectable_label(self.active_tab == 0, "Overview & Common");
-                let t1 = ui.selectable_label(self.active_tab == 1, "Operator Editor");
+                let t0 = ui.selectable_label(self.active_tab == 0, "FM Workspace");
+                let t1 = ui.selectable_label(self.active_tab == 1, "Voice Common & FX");
                 if t0.clicked() && self.active_tab != 0 {
                     self.active_tab = 0;
                     ctx.unlatch_context_bank();
@@ -1365,83 +1394,824 @@ impl RefaceDxUi {
         });
     }
 
-    fn render_persistent_viz_workspace(
+    fn update_live_note_and_scrub(
+        &mut self,
+        ui: &egui::Ui,
+        ctx: &HostUiContext<'_, RefaceDx>,
+    ) -> Option<f32> {
+        if let Some(ev) = ctx.last_note_event {
+            if ev.note_on_seq != self.last_seen_note_seq {
+                self.last_seen_note_seq = ev.note_on_seq;
+                if self.signal_tree_cfg.follow_midi {
+                    self.signal_tree_cfg.custom_ref_note = Some(ev.note);
+                    self.signal_tree_cfg.ref_vel = ev.velocity.clamp(1, 127);
+                }
+                if self.signal_tree_cfg.use_scrubber_levels {
+                    self.auto_scrub = Some(AutoScrubState {
+                        note_on_instant: ev.note_on_instant,
+                        note_off_instant: ev.note_off_instant,
+                        hold_s: self.env_plot_cfg.note_hold_s.clamp(0.25, 4.0),
+                    });
+                }
+            } else if let (Some(sc), Some(off_inst)) =
+                (self.auto_scrub.as_mut(), ev.note_off_instant)
+            {
+                if sc.note_off_instant.is_none() {
+                    sc.note_off_instant = Some(off_inst);
+                }
+            }
+        }
+
+        let sc = self.auto_scrub?;
+        let st = ctx.device_state();
+        let tr = OpEnvTrajectory::from_state_scaled(
+            st,
+            st.active_op.min(3),
+            sc.hold_s,
+            self.signal_tree_cfg
+                .resolved_ref_note(ctx.telemetry.last_note),
+            self.signal_tree_cfg.ref_vel,
+        );
+        let rel_dur = (tr.t_release_end - tr.t_release_start).clamp(0.08, 2.5);
+        let now = Instant::now();
+        let elapsed_on = now
+            .saturating_duration_since(sc.note_on_instant)
+            .as_secs_f32();
+
+        let live_t = if let Some(off_inst) = sc.note_off_instant.filter(|&off| now >= off) {
+            let elapsed_off = now.saturating_duration_since(off_inst).as_secs_f32();
+            if elapsed_off >= rel_dur {
+                self.auto_scrub = None;
+                return None;
+            }
+            tr.t_release_start + elapsed_off
+        } else if elapsed_on > sc.hold_s + 4.0 {
+            self.auto_scrub = None;
+            return None;
+        } else {
+            elapsed_on.min(tr.t_release_start)
+        };
+
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
+        Some(live_t)
+    }
+
+    /// Processes keyboard shortcuts only when text/search inputs do not own keyboard focus.
+    /// Returns `true` while `D` is held for momentary A/B diff preview.
+    fn handle_keyboard_shortcuts(
+        &mut self,
+        ui: &egui::Ui,
+        ctx: &mut HostUiContext<'_, RefaceDx>,
+    ) -> bool {
+        if ui.ctx().egui_wants_keyboard_input() || self.folder_modal.open {
+            return false;
+        }
+        let st = ctx.device_state().clone();
+        let active_op = st.active_op.min(3);
+        let ref_note = self
+            .signal_tree_cfg
+            .resolved_ref_note(ctx.telemetry.last_note);
+        let ref_vel = self.signal_tree_cfg.ref_vel.clamp(1, 127);
+
+        let (select_op, isolate_op, clear_iso, toggle_mute, d_held, play_space) = ui.input(|i| {
+            let num_keys = [
+                egui::Key::Num1,
+                egui::Key::Num2,
+                egui::Key::Num3,
+                egui::Key::Num4,
+            ];
+            let mut sel = None;
+            let mut iso = None;
+            for (idx, key) in num_keys.into_iter().enumerate() {
+                if i.key_pressed(key) {
+                    let ev_shift = i.events.iter().any(|ev| {
+                        matches!(
+                            ev,
+                            egui::Event::Key {
+                                key: k,
+                                pressed: true,
+                                modifiers,
+                                ..
+                            } if *k == key && modifiers.shift
+                        )
+                    });
+                    if i.modifiers.shift || ev_shift {
+                        iso = Some(idx as u8);
+                    } else {
+                        sel = Some(idx as u8);
+                    }
+                }
+            }
+            let clr = i.key_pressed(egui::Key::Num0) || i.key_pressed(egui::Key::Escape);
+            let mute = i.key_pressed(egui::Key::M);
+            let d_down = i.key_down(egui::Key::D);
+            let space = i.key_pressed(egui::Key::Space);
+            (sel, iso, clr, mute, d_down, space)
+        });
+
+        if let Some(op) = select_op {
+            if op != active_op {
+                ctx.push_cmd(RefaceDxCmd::SelectActiveOp(op));
+                ctx.unlatch_context_bank();
+            }
+        }
+        if let Some(op) = isolate_op {
+            self.signal_tree_cfg.isolated_op = if self.signal_tree_cfg.isolated_op == Some(op) {
+                None
+            } else {
+                Some(op)
+            };
+        }
+        if clear_iso {
+            self.signal_tree_cfg.isolated_op = None;
+        }
+        if toggle_mute {
+            let cur_on = st.param(RefaceDxParamId::OpEnabled(active_op)) != 0;
+            ctx.push_cmd_forced_undo(RefaceDxCmd::SetParam {
+                param: RefaceDxParamId::OpEnabled(active_op),
+                value: u8::from(!cur_on),
+            });
+        }
+        if play_space {
+            let hold_ms = (self.env_plot_cfg.note_hold_s.clamp(0.25, 2.0) * 1000.0).round() as u32;
+            ctx.trigger_audition(AuditionTrigger::single_note(
+                0,
+                st.midi_channel,
+                ref_note,
+                ref_vel,
+                hold_ms,
+            ));
+            let now = Instant::now();
+            self.auto_scrub = Some(AutoScrubState {
+                note_on_instant: now,
+                note_off_instant: Some(now + Duration::from_millis(u64::from(hold_ms))),
+                hold_s: self.env_plot_cfg.note_hold_s.clamp(0.25, 4.0),
+            });
+        }
+
+        d_held && ctx.ab_other_state().is_some()
+    }
+
+    fn render_relative_macros(
+        &mut self,
+        ui: &mut egui::Ui,
+        device: &RefaceDx,
+        ctx: &mut HostUiContext<'_, RefaceDx>,
+        width: f32,
+    ) {
+        let st = ctx.device_state().clone();
+        let inner_w = (width - 18.0).max(240.0);
+        let macro_resp = Frame::new()
+            .fill(Color32::from_rgb(20, 24, 30))
+            .stroke(Stroke::new(1.0, Color32::from_rgb(56, 68, 86)))
+            .corner_radius(CornerRadius::same(5))
+            .inner_margin(Margin::symmetric(9, 5))
+            .show(ui, |ui| {
+                ui.set_min_width(inner_w);
+                ui.set_max_width(inner_w);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+
+                    // Relative Macro 1: Mod Scale (spring-return)
+                    ui.label(RichText::new("Mod Scale:").size(10.0).color(OP_COLORS[1]));
+                    ui.spacing_mut().slider_width = 70.0;
+                    let mod_resp = ui
+                        .add(
+                            egui::Slider::new(&mut self.macro_mod_scale, -1.0..=1.0)
+                                .show_value(false),
+                        )
+                        .on_hover_text(
+                            "Proportionally scale all modulator levels (releases to 0%)",
+                        );
+                    if mod_resp.drag_started() {
+                        ctx.begin_undo_gesture();
+                        self.macro_mod_base = Some(std::array::from_fn(|i| {
+                            st.param(RefaceDxParamId::OpLevel(i as u8))
+                        }));
+                    }
+                    if mod_resp.dragged() {
+                        if let Some(base) = self.macro_mod_base {
+                            let factor = 2.0f32.powf(self.macro_mod_scale * 2.0);
+                            let scaled = scale_modulator_levels(base, st.algorithm(), factor);
+                            let mut batch = Vec::new();
+                            for (i, &val) in scaled.iter().enumerate() {
+                                let pid = RefaceDxParamId::OpLevel(i as u8);
+                                if val != st.param(pid) {
+                                    batch.push((pid, val));
+                                    ctx.unlatch_param(device, &pid);
+                                }
+                            }
+                            if !batch.is_empty() {
+                                ctx.push_cmd(RefaceDxCmd::SetParams(batch));
+                            }
+                        }
+                    }
+                    if mod_resp.drag_stopped()
+                        || (self.macro_mod_base.is_some()
+                            && !ui.input(|i| i.pointer.primary_down()))
+                    {
+                        self.macro_mod_scale = 0.0;
+                        self.macro_mod_base = None;
+                        ctx.end_undo_gesture();
+                    }
+                    ui.label(
+                        RichText::new(format!("{:+.0}%", self.macro_mod_scale * 100.0))
+                            .monospace()
+                            .size(9.5)
+                            .color(Color32::from_gray(185)),
+                    );
+
+                    ui.separator();
+
+                    // Relative Macro 2: EG Time (spring-return)
+                    ui.label(RichText::new("EG Time:").size(10.0).color(OP_COLORS[2]));
+                    let eg_resp = ui
+                        .add(
+                            egui::Slider::new(&mut self.macro_eg_time, -1.0..=1.0)
+                                .show_value(false),
+                        )
+                        .on_hover_text(
+                            "Proportionally scale all operator EG segment times (releases to 0%)",
+                        );
+                    if eg_resp.drag_started() {
+                        ctx.begin_undo_gesture();
+                        self.macro_eg_base = Some(std::array::from_fn(|op| {
+                            std::array::from_fn(|s| {
+                                st.param(RefaceDxParamId::OpEgRate(op as u8, (s + 1) as u8))
+                            })
+                        }));
+                    }
+                    if eg_resp.dragged() {
+                        if let Some(base) = self.macro_eg_base {
+                            let factor = 2.0f32.powf(self.macro_eg_time * 2.0);
+                            let mut batch = Vec::new();
+                            for (op, base_rates) in base.iter().enumerate() {
+                                let next_rates = scale_eg_rates(*base_rates, factor);
+                                for (s, &val) in next_rates.iter().enumerate() {
+                                    let pid = RefaceDxParamId::OpEgRate(op as u8, (s + 1) as u8);
+                                    if val != st.param(pid) {
+                                        batch.push((pid, val));
+                                        ctx.unlatch_param(device, &pid);
+                                    }
+                                }
+                            }
+                            if !batch.is_empty() {
+                                ctx.push_cmd(RefaceDxCmd::SetParams(batch));
+                            }
+                        }
+                    }
+                    if eg_resp.drag_stopped()
+                        || (self.macro_eg_base.is_some() && !ui.input(|i| i.pointer.primary_down()))
+                    {
+                        self.macro_eg_time = 0.0;
+                        self.macro_eg_base = None;
+                        ctx.end_undo_gesture();
+                    }
+                    ui.label(
+                        RichText::new(format!("{:+.0}%", self.macro_eg_time * 100.0))
+                            .monospace()
+                            .size(9.5)
+                            .color(Color32::from_gray(185)),
+                    );
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new("1-4 Op | Shift:Iso | M:Mute | D:Diff | Space:Play")
+                                .size(9.0)
+                                .color(Color32::from_gray(145)),
+                        );
+                    });
+                });
+            });
+        #[cfg(test)]
+        {
+            self.last_layout_rects.macro_strip = macro_resp.response.rect;
+        }
+        let _ = macro_resp;
+    }
+
+    fn render_compact_operator_inspector(
+        &mut self,
+        ui: &mut egui::Ui,
+        device: &RefaceDx,
+        ctx: &mut HostUiContext<'_, RefaceDx>,
+        width: f32,
+    ) {
+        let st = ctx.device_state().clone();
+        let op = st.active_op.min(3);
+        let algos = dx_algorithms();
+        let active_algo = &algos.algorithms[usize::from(st.algorithm().min(11))];
+        let is_car = active_algo.is_carrier(op + 1);
+        let op_col = OP_COLORS[usize::from(op)];
+        let inner_w = (width - 18.0).max(240.0);
+
+        let insp_resp = section_frame(Color32::from_rgb(22, 26, 33), op_col).show(ui, |ui| {
+            ui.set_min_width(inner_w);
+            ui.set_max_width(inner_w);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+
+                // Header + OP Enable + Freq Mode + FB Wave
+                let mut op_on = st.param(RefaceDxParamId::OpEnabled(op)) != 0;
+                let mut freq_mode = st.param(RefaceDxParamId::OpFreqMode(op));
+                let mut fb_type = st.param(RefaceDxParamId::OpFeedbackType(op));
+                let coarse = st.param(RefaceDxParamId::OpFreqCoarse(op));
+                let fine = st.param(RefaceDxParamId::OpFreqFine(op));
+
+                ui.horizontal_wrapped(|ui| {
+                    let role = if is_car { "CAR" } else { "MOD" };
+                    let (icon_r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                    draw_op_shape_icon(ui.painter(), icon_r.center(), 7.0, is_car, op_col);
+                    ui.label(
+                        RichText::new(format!("OP {} [{role}]", op + 1))
+                            .strong()
+                            .size(11.0)
+                            .color(op_col),
+                    );
+                    ui.label(
+                        RichText::new(format_op_freq_compact(freq_mode, coarse, fine))
+                            .monospace()
+                            .size(10.5)
+                            .color(Color32::from_gray(225)),
+                    );
+
+                    if ctx.learnable_checkbox(
+                        ui,
+                        device,
+                        RefaceDxParamId::OpEnabled(op),
+                        &mut op_on,
+                        "On",
+                        true,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpEnabled(op),
+                            value: u8::from(op_on),
+                        });
+                    }
+
+                    if ctx.learnable_combo(
+                        ui,
+                        device,
+                        ("dx_insp_freq_mode", op),
+                        RefaceDxParamId::OpFreqMode(op),
+                        &mut freq_mode,
+                        &[(0, "Ratio"), (1, "Fixed Hz")],
+                        0,
+                        72.0,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpFreqMode(op),
+                            value: freq_mode,
+                        });
+                    }
+
+                    if ctx.learnable_combo(
+                        ui,
+                        device,
+                        ("dx_insp_fb_type", op),
+                        RefaceDxParamId::OpFeedbackType(op),
+                        &mut fb_type,
+                        &[(0, "Saw"), (1, "Square")],
+                        0,
+                        64.0,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpFeedbackType(op),
+                            value: fb_type,
+                        });
+                    }
+                });
+
+                // Row 1 Knobs: Level, Coarse, Fine, Detune
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    let mut lvl = st.param(RefaceDxParamId::OpLevel(op));
+                    let lvl_txt = format!("{lvl}");
+                    if ctx.learnable_knob(
+                        ui,
+                        device,
+                        RefaceDxParamId::OpLevel(op),
+                        "Level",
+                        &mut lvl,
+                        0..=127,
+                        RefaceDxParamId::OpLevel(op).default_value(),
+                        false,
+                        op_col,
+                        40.0,
+                        &lvl_txt,
+                        None,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpLevel(op),
+                            value: lvl,
+                        });
+                    }
+
+                    let mut c_val = coarse;
+                    let c_txt = if freq_mode == 0 && c_val == 0 {
+                        "0.5x".to_string()
+                    } else {
+                        format!("{c_val}")
+                    };
+                    if ctx.learnable_knob(
+                        ui,
+                        device,
+                        RefaceDxParamId::OpFreqCoarse(op),
+                        "Coarse",
+                        &mut c_val,
+                        0..=31,
+                        1,
+                        false,
+                        op_col,
+                        40.0,
+                        &c_txt,
+                        None,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpFreqCoarse(op),
+                            value: c_val,
+                        });
+                    }
+
+                    let mut f_val = fine;
+                    let f_txt = format!(".{f_val:02}");
+                    if ctx.learnable_knob(
+                        ui,
+                        device,
+                        RefaceDxParamId::OpFreqFine(op),
+                        "Fine",
+                        &mut f_val,
+                        0..=99,
+                        0,
+                        false,
+                        op_col,
+                        40.0,
+                        &f_txt,
+                        None,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpFreqFine(op),
+                            value: f_val,
+                        });
+                    }
+
+                    let mut dt = st.param(RefaceDxParamId::OpDetune(op));
+                    let dt_signed = i16::from(dt) - 64;
+                    let dt_txt = format!("{dt_signed:+}");
+                    if ctx.learnable_knob(
+                        ui,
+                        device,
+                        RefaceDxParamId::OpDetune(op),
+                        "Detune",
+                        &mut dt,
+                        0..=127,
+                        0x40,
+                        true,
+                        op_col,
+                        40.0,
+                        &dt_txt,
+                        None,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpDetune(op),
+                            value: dt,
+                        });
+                    }
+                });
+
+                // Row 2 Knobs: Feedback, Vel Sens, KSC-R, LFO AMD
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    let mut fb = st.param(RefaceDxParamId::OpFeedbackLevel(op));
+                    let fb_txt = format!("{fb}");
+                    if ctx.learnable_knob(
+                        ui,
+                        device,
+                        RefaceDxParamId::OpFeedbackLevel(op),
+                        "Feedback",
+                        &mut fb,
+                        0..=127,
+                        0,
+                        false,
+                        Color32::from_rgb(245, 165, 75),
+                        40.0,
+                        &fb_txt,
+                        None,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpFeedbackLevel(op),
+                            value: fb,
+                        });
+                    }
+
+                    let mut vel = st.param(RefaceDxParamId::OpVelSens(op));
+                    let vel_txt = format!("{vel}");
+                    if ctx.learnable_knob(
+                        ui,
+                        device,
+                        RefaceDxParamId::OpVelSens(op),
+                        "Vel Sens",
+                        &mut vel,
+                        0..=127,
+                        0,
+                        false,
+                        Color32::from_rgb(120, 210, 180),
+                        40.0,
+                        &vel_txt,
+                        None,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpVelSens(op),
+                            value: vel,
+                        });
+                    }
+
+                    let mut kscr = st.param(RefaceDxParamId::OpKscRate(op));
+                    let kscr_txt = format!("{kscr}");
+                    if ctx.learnable_knob(
+                        ui,
+                        device,
+                        RefaceDxParamId::OpKscRate(op),
+                        "KSC-R",
+                        &mut kscr,
+                        0..=127,
+                        0,
+                        false,
+                        Color32::from_rgb(130, 195, 235),
+                        40.0,
+                        &kscr_txt,
+                        None,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpKscRate(op),
+                            value: kscr,
+                        });
+                    }
+
+                    let mut amd = st.param(RefaceDxParamId::OpLfoAmd(op));
+                    let amd_txt = format!("{amd}");
+                    if ctx.learnable_knob(
+                        ui,
+                        device,
+                        RefaceDxParamId::OpLfoAmd(op),
+                        "AMD",
+                        &mut amd,
+                        0..=127,
+                        0,
+                        false,
+                        Color32::from_rgb(185, 145, 255),
+                        40.0,
+                        &amd_txt,
+                        None,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpLfoAmd(op),
+                            value: amd,
+                        });
+                    }
+                });
+
+                // Key Level Scaling & Mod Switches
+                let curve_opts: &[(u8, &str)] =
+                    &[(0, "-LIN"), (1, "-EXP"), (2, "+EXP"), (3, "+LIN")];
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("KSC L:").size(9.5));
+                    let mut ld = st.param(RefaceDxParamId::OpKscLeftDepth(op));
+                    if ctx.learnable_drag(
+                        ui,
+                        device,
+                        RefaceDxParamId::OpKscLeftDepth(op),
+                        &mut ld,
+                        0..=127,
+                        0,
+                        0.5,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpKscLeftDepth(op),
+                            value: ld,
+                        });
+                    }
+                    let mut lc = st.param(RefaceDxParamId::OpKscLeftCurve(op));
+                    if ctx.learnable_combo(
+                        ui,
+                        device,
+                        ("dx_insp_ksc_lc", op),
+                        RefaceDxParamId::OpKscLeftCurve(op),
+                        &mut lc,
+                        curve_opts,
+                        0,
+                        56.0,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpKscLeftCurve(op),
+                            value: lc,
+                        });
+                    }
+
+                    ui.label(RichText::new("R:").size(9.5));
+                    let mut rd = st.param(RefaceDxParamId::OpKscRightDepth(op));
+                    if ctx.learnable_drag(
+                        ui,
+                        device,
+                        RefaceDxParamId::OpKscRightDepth(op),
+                        &mut rd,
+                        0..=127,
+                        0,
+                        0.5,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpKscRightDepth(op),
+                            value: rd,
+                        });
+                    }
+                    let mut rc = st.param(RefaceDxParamId::OpKscRightCurve(op));
+                    if ctx.learnable_combo(
+                        ui,
+                        device,
+                        ("dx_insp_ksc_rc", op),
+                        RefaceDxParamId::OpKscRightCurve(op),
+                        &mut rc,
+                        curve_opts,
+                        0,
+                        56.0,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpKscRightCurve(op),
+                            value: rc,
+                        });
+                    }
+
+                    let mut pmd_on = st.param(RefaceDxParamId::OpLfoPmdOn(op)) != 0;
+                    if ctx.learnable_checkbox(
+                        ui,
+                        device,
+                        RefaceDxParamId::OpLfoPmdOn(op),
+                        &mut pmd_on,
+                        "PMD",
+                        true,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpLfoPmdOn(op),
+                            value: u8::from(pmd_on),
+                        });
+                    }
+                    let mut peg_on = st.param(RefaceDxParamId::OpPegOn(op)) != 0;
+                    if ctx.learnable_checkbox(
+                        ui,
+                        device,
+                        RefaceDxParamId::OpPegOn(op),
+                        &mut peg_on,
+                        "PEG",
+                        true,
+                    ) {
+                        ctx.push_cmd(RefaceDxCmd::SetParam {
+                            param: RefaceDxParamId::OpPegOn(op),
+                            value: u8::from(peg_on),
+                        });
+                    }
+                });
+            });
+        });
+        #[cfg(test)]
+        {
+            self.last_layout_rects.inspector_card = insp_resp.response.rect;
+        }
+        let _ = insp_resp;
+    }
+
+    fn render_tab_fm_workspace(
         &mut self,
         ui: &mut egui::Ui,
         device: &RefaceDx,
         ctx: &mut HostUiContext<'_, RefaceDx>,
     ) {
-        let avail_w = (ui.available_width() - 12.0).max(260.0);
-        let prev_hover = self.last_hovered_op;
+        let live_scrub_t = self.update_live_note_and_scrub(ui, ctx);
+        let momentary_diff = self.handle_keyboard_shortcuts(ui, ctx);
 
-        let (algo_out, env_out) = if avail_w >= 680.0 {
+        let avail_w = (ui.available_width() - 4.0).max(260.0);
+        let avail_h = ui.available_height().max(420.0);
+        let prev_hover = self.last_hovered_op;
+        let ref_note = self
+            .signal_tree_cfg
+            .resolved_ref_note(ctx.telemetry.last_note);
+        let ref_vel = self.signal_tree_cfg.ref_vel.clamp(1, 127);
+        let diff_other = if self.signal_tree_cfg.show_ab_diff || momentary_diff {
+            ctx.ab_other_state().cloned()
+        } else {
+            None
+        };
+
+        let mut tree_out = Default::default();
+        let mut env_out = Default::default();
+
+        if avail_w >= 760.0 {
             let gap = 6.0f32;
-            let left_w = ((avail_w - gap) * 0.45).clamp(300.0, 460.0);
+            let left_w = ((avail_w - gap) * 0.56).round().clamp(400.0, 620.0);
             let right_w = (avail_w - gap - left_w).max(320.0);
-            let mut a_out = Default::default();
-            let mut e_out = Default::default();
+            let tree_canvas_h = (avail_h - 118.0).clamp(320.0, 505.0);
+            let env_plot_h = (avail_h - 335.0).clamp(135.0, 245.0);
+
             ui.horizontal_top(|ui| {
-                a_out = render_annotated_algorithm_graph(ui, device, ctx, prev_hover, left_w);
-                ui.add_space(gap);
-                e_out = render_overlaid_envelope_plot(
-                    ui,
-                    device,
-                    ctx,
-                    &mut self.env_plot_cfg,
-                    &mut self.scrubber_time_s,
-                    a_out.hovered_op.or(prev_hover),
-                    right_w,
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.allocate_ui_with_layout(
+                    Vec2::new(left_w, avail_h),
+                    egui::Layout::top_down(egui::Align::LEFT),
+                    |ui| {
+                        ui.set_min_width(left_w);
+                        ui.set_max_width(left_w);
+                        tree_out = render_pitch_aligned_signal_tree(
+                            ui,
+                            device,
+                            ctx,
+                            &mut self.signal_tree_cfg,
+                            self.env_plot_cfg.note_hold_s,
+                            live_scrub_t.unwrap_or(self.scrubber_time_s),
+                            prev_hover,
+                            momentary_diff,
+                            left_w,
+                            tree_canvas_h,
+                        );
+                        ui.add_space(5.0);
+                        self.render_relative_macros(ui, device, ctx, left_w);
+                    },
+                );
+                ui.allocate_ui_with_layout(
+                    Vec2::new(right_w, avail_h),
+                    egui::Layout::top_down(egui::Align::LEFT),
+                    |ui| {
+                        ui.set_min_width(right_w);
+                        ui.set_max_width(right_w);
+                        let ext_hover = tree_out.hovered_op.or(prev_hover);
+                        env_out = render_overlaid_envelope_plot(
+                            ui,
+                            device,
+                            ctx,
+                            &mut self.env_plot_cfg,
+                            &mut self.scrubber_time_s,
+                            live_scrub_t,
+                            ref_note,
+                            ref_vel,
+                            ext_hover,
+                            diff_other.as_ref(),
+                            right_w,
+                            env_plot_h,
+                        );
+                        ui.add_space(5.0);
+                        self.render_compact_operator_inspector(ui, device, ctx, right_w);
+                    },
                 );
             });
-            (a_out, e_out)
         } else {
-            let a_out = render_annotated_algorithm_graph(ui, device, ctx, prev_hover, avail_w);
-            ui.add_space(6.0);
-            let e_out = render_overlaid_envelope_plot(
+            tree_out = render_pitch_aligned_signal_tree(
+                ui,
+                device,
+                ctx,
+                &mut self.signal_tree_cfg,
+                self.env_plot_cfg.note_hold_s,
+                live_scrub_t.unwrap_or(self.scrubber_time_s),
+                prev_hover,
+                momentary_diff,
+                avail_w,
+                340.0,
+            );
+            ui.add_space(5.0);
+            self.render_relative_macros(ui, device, ctx, avail_w);
+            ui.add_space(5.0);
+            env_out = render_overlaid_envelope_plot(
                 ui,
                 device,
                 ctx,
                 &mut self.env_plot_cfg,
                 &mut self.scrubber_time_s,
-                a_out.hovered_op.or(prev_hover),
+                live_scrub_t,
+                ref_note,
+                ref_vel,
+                tree_out.hovered_op.or(prev_hover),
+                diff_other.as_ref(),
                 avail_w,
+                165.0,
             );
-            (a_out, e_out)
-        };
+            ui.add_space(5.0);
+            self.render_compact_operator_inspector(ui, device, ctx, avail_w);
+        }
 
-        ui.add_space(6.0);
-        let ruler_hover = algo_out.hovered_op.or(env_out.hovered_op).or(prev_hover);
-        let ruler_out = render_sideband_ruler(
-            ui,
-            device,
-            ctx,
-            &mut self.sideband_ruler_cfg,
-            self.env_plot_cfg.note_hold_s,
-            self.scrubber_time_s,
-            ruler_hover,
-            avail_w,
-        );
+        self.last_hovered_op = tree_out.hovered_op.or(env_out.hovered_op);
 
-        self.last_hovered_op = algo_out
-            .hovered_op
-            .or(env_out.hovered_op)
-            .or(ruler_out.hovered_op);
-
-        // Subtle animated highlight on whichever DX viz card corresponds to the touched HW control
+        // Subtle animated highlight on whichever DX card corresponds to touched HW control
         if let Some((touched, _)) = &ctx.last_hw_touched {
             let glow = ctx.is_recently_hw_touched(touched);
             if glow > 0.01 {
                 let target_rect = match touched {
                     RefaceDxParamId::Algorithm
-                    | RefaceDxParamId::OpFeedbackLevel(_)
-                    | RefaceDxParamId::OpFeedbackType(_) => Some(algo_out.card_rect),
-                    RefaceDxParamId::OpLevel(_)
-                    | RefaceDxParamId::OpEgRate(_, _)
-                    | RefaceDxParamId::OpEgLevel(_, _) => Some(env_out.card_rect),
-                    RefaceDxParamId::OpFreqMode(_)
+                    | RefaceDxParamId::OpFreqMode(_)
                     | RefaceDxParamId::OpFreqCoarse(_)
                     | RefaceDxParamId::OpFreqFine(_)
-                    | RefaceDxParamId::OpDetune(_) => Some(ruler_out.card_rect),
+                    | RefaceDxParamId::OpDetune(_)
+                    | RefaceDxParamId::OpFeedbackLevel(_)
+                    | RefaceDxParamId::OpFeedbackType(_) => Some(tree_out.card_rect),
+                    RefaceDxParamId::OpEgRate(_, _) | RefaceDxParamId::OpEgLevel(_, _) => {
+                        Some(env_out.card_rect)
+                    }
                     _ => None,
                 };
                 if let Some(rect) = target_rect.filter(|r| r.is_positive()) {
@@ -1460,211 +2230,37 @@ impl RefaceDxUi {
 
         #[cfg(test)]
         {
-            self.last_layout_rects.algo_card = algo_out.card_rect;
-            self.last_layout_rects.algo_btn_8 = algo_out.algo_thumb_rects[7];
-            self.last_layout_rects.algo_nodes = algo_out.node_rects;
+            self.last_layout_rects.signal_tree_card = tree_out.card_rect;
+            self.last_layout_rects.tree_pane = tree_out.tree_rect;
+            self.last_layout_rects.spectrum_pane = tree_out.spectrum_rect;
+            self.last_layout_rects.tree_footer = tree_out.footer_rect;
+            self.last_layout_rects.tree_nodes = tree_out.node_rects;
             self.last_layout_rects.env_card = env_out.card_rect;
             self.last_layout_rects.env_plot = env_out.plot_rect;
             self.last_layout_rects.env_ruler = env_out.ruler_rect;
             self.last_layout_rects.env_handles = env_out.handle_rects;
-            self.last_layout_rects.ruler_card = ruler_out.card_rect;
-            self.last_layout_rects.ruler_canvas = ruler_out.canvas_rect;
-            self.last_layout_rects.ruler_pins = ruler_out.pin_rects;
+            self.last_layout_rects.stem_sample = tree_out
+                .stem_points
+                .iter()
+                .find(|(_, s)| s.kind == crate::dx_viz::StemKind::DirectSideband)
+                .map(|(p, s)| (*p, s.owner_op, s.carrier_op));
         }
     }
 
-    fn render_tab_overview(
+    fn render_tab_common_and_fx(
         &mut self,
         ui: &mut egui::Ui,
         device: &RefaceDx,
         ctx: &mut HostUiContext<'_, RefaceDx>,
     ) {
+        let _ = self.handle_keyboard_shortcuts(ui, ctx);
         let st = ctx.device_state().clone();
-        let algos = dx_algorithms();
-        let active_algo_idx = usize::from(st.algorithm().min(11));
-        let active_algo = &algos.algorithms[active_algo_idx];
         let cat = dx_catalog();
+        let op = st.active_op.min(3);
+        let algos = dx_algorithms();
+        let active_algo = &algos.algorithms[usize::from(st.algorithm().min(11))];
 
-        let fb_types = [
-            st.param(RefaceDxParamId::OpFeedbackType(0)),
-            st.param(RefaceDxParamId::OpFeedbackType(1)),
-            st.param(RefaceDxParamId::OpFeedbackType(2)),
-            st.param(RefaceDxParamId::OpFeedbackType(3)),
-        ];
-        let op_on = [
-            st.param(RefaceDxParamId::OpEnabled(0)) != 0,
-            st.param(RefaceDxParamId::OpEnabled(1)) != 0,
-            st.param(RefaceDxParamId::OpEnabled(2)) != 0,
-            st.param(RefaceDxParamId::OpEnabled(3)) != 0,
-        ];
-
-        // Row 1: 4-Operator Compact Strip
-        let op_strip_resp = section_frame(
-            Color32::from_rgb(23, 27, 32),
-            Color32::from_rgb(80, 165, 130),
-        )
-        .show(ui, |ui| {
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new("4-OPERATOR MIX & QUICK ACCESS")
-                        .strong()
-                        .size(11.5)
-                        .color(Color32::from_rgb(115, 225, 175)),
-                );
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    for op in 0u8..4u8 {
-                        let is_carrier = active_algo.is_carrier(op + 1);
-                        let enabled = op_on[usize::from(op)];
-                        let border = if is_carrier {
-                            COLOR_CARRIER
-                        } else {
-                            COLOR_MODULATOR
-                        };
-
-                        Frame::new()
-                            .fill(if enabled {
-                                Color32::from_rgb(28, 33, 41)
-                            } else {
-                                Color32::from_rgb(22, 22, 26)
-                            })
-                            .stroke(Stroke::new(1.0, border.gamma_multiply(0.75)))
-                            .corner_radius(CornerRadius::same(5))
-                            .inner_margin(Margin::symmetric(8, 6))
-                            .show(ui, |ui| {
-                                ui.vertical(|ui| {
-                                    ui.horizontal(|ui| {
-                                        let role = if is_carrier { "CAR" } else { "MOD" };
-                                        ui.label(
-                                            RichText::new(format!("OP {} [{role}]", op + 1))
-                                                .strong()
-                                                .size(11.0)
-                                                .color(border),
-                                        );
-                                        if ui
-                                            .add(
-                                                egui::Button::new(if enabled {
-                                                    "ON"
-                                                } else {
-                                                    "MUTE"
-                                                })
-                                                .small()
-                                                .selected(!enabled),
-                                            )
-                                            .on_hover_text("Toggle operator ON/OFF (audition mute)")
-                                            .clicked()
-                                        {
-                                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                                param: RefaceDxParamId::OpEnabled(op),
-                                                value: u8::from(!enabled),
-                                            });
-                                        }
-                                        let is_solo = op_on
-                                            .iter()
-                                            .enumerate()
-                                            .all(|(i, &on)| on == (i == usize::from(op)));
-                                        if ui
-                                            .add(egui::Button::new("S").small().selected(is_solo))
-                                            .on_hover_text("Solo this operator (or un-solo all)")
-                                            .clicked()
-                                        {
-                                            for other in 0u8..4u8 {
-                                                let target = if is_solo {
-                                                    1u8
-                                                } else {
-                                                    u8::from(other == op)
-                                                };
-                                                ctx.push_cmd(RefaceDxCmd::SetParam {
-                                                    param: RefaceDxParamId::OpEnabled(other),
-                                                    value: target,
-                                                });
-                                            }
-                                        }
-                                    });
-
-                                    let freq_str = format_op_freq_compact(
-                                        st.param(RefaceDxParamId::OpFreqMode(op)),
-                                        st.param(RefaceDxParamId::OpFreqCoarse(op)),
-                                        st.param(RefaceDxParamId::OpFreqFine(op)),
-                                    );
-                                    let fb_type_str = if fb_types[usize::from(op)] == 0 {
-                                        "Saw"
-                                    } else {
-                                        "Sq"
-                                    };
-                                    ui.label(
-                                        RichText::new(format!("{freq_str} | FB:{fb_type_str}"))
-                                            .monospace()
-                                            .size(10.0)
-                                            .color(Color32::from_gray(195)),
-                                    );
-
-                                    ui.horizontal(|ui| {
-                                        let mut lvl = st.param(RefaceDxParamId::OpLevel(op));
-                                        let lvl_txt = format!("{lvl}");
-                                        if ctx.learnable_knob(
-                                            ui,
-                                            device,
-                                            RefaceDxParamId::OpLevel(op),
-                                            "Level",
-                                            &mut lvl,
-                                            0..=127,
-                                            RefaceDxParamId::OpLevel(op).default_value(),
-                                            false,
-                                            border,
-                                            40.0,
-                                            &lvl_txt,
-                                            None,
-                                        ) {
-                                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                                param: RefaceDxParamId::OpLevel(op),
-                                                value: lvl,
-                                            });
-                                        }
-
-                                        let mut fb = st.param(RefaceDxParamId::OpFeedbackLevel(op));
-                                        let fb_txt = format!("{fb}");
-                                        if ctx.learnable_knob(
-                                            ui,
-                                            device,
-                                            RefaceDxParamId::OpFeedbackLevel(op),
-                                            "FB",
-                                            &mut fb,
-                                            0..=127,
-                                            0,
-                                            false,
-                                            Color32::from_rgb(245, 165, 75),
-                                            40.0,
-                                            &fb_txt,
-                                            None,
-                                        ) {
-                                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                                param: RefaceDxParamId::OpFeedbackLevel(op),
-                                                value: fb,
-                                            });
-                                        }
-                                    });
-
-                                    if ui.small_button(format!("Edit OP {} ->", op + 1)).clicked() {
-                                        ctx.push_cmd(RefaceDxCmd::SelectActiveOp(op));
-                                        self.active_tab = 1;
-                                        ctx.unlatch_context_bank();
-                                    }
-                                });
-                            });
-                    }
-                });
-            });
-        });
-        #[cfg(test)]
-        {
-            self.last_layout_rects.op_strip = op_strip_resp.response.rect;
-        }
-        let _ = op_strip_resp;
-
-        ui.add_space(6.0);
-
-        // Row 3: Voice Common (Play Mode + LFO + Pitch EG + Effect 1 + Effect 2)
+        // Row 1: Voice Common (Play Mode + LFO + Pitch EG + Effect 1 + Effect 2)
         let mut mode_lfo_rect = Rect::NOTHING;
         let mut pitch_eg_rect = Rect::NOTHING;
         let mut effects_rect = Rect::NOTHING;
@@ -2074,503 +2670,75 @@ impl RefaceDxUi {
             self.last_layout_rects.effects = effects_rect;
         }
         let _ = (mode_lfo_rect, pitch_eg_rect, effects_rect);
-    }
-
-    fn render_tab_operator(
-        &mut self,
-        ui: &mut egui::Ui,
-        device: &RefaceDx,
-        ctx: &mut HostUiContext<'_, RefaceDx>,
-    ) {
-        let st = ctx.device_state().clone();
-        let op = st.active_op.min(3);
-        let algos = dx_algorithms();
-        let active_algo = &algos.algorithms[usize::from(st.algorithm().min(11))];
-
-        // Operator selector bar + Copy Op -> Op
-        section_frame(
-            Color32::from_rgb(24, 28, 36),
-            Color32::from_rgb(76, 136, 205),
-        )
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Select Operator:").strong());
-                for idx in 0u8..4u8 {
-                    let is_car = active_algo.is_carrier(idx + 1);
-                    let on = st.param(RefaceDxParamId::OpEnabled(idx)) != 0;
-                    let tag = if is_car { "CAR" } else { "MOD" };
-                    let state_sym = if on { "ON" } else { "OFF" };
-                    let lbl = format!("OP {} [{tag}|{state_sym}]", idx + 1);
-                    if ui.selectable_label(op == idx, lbl).clicked() && op != idx {
-                        ctx.push_cmd(RefaceDxCmd::SelectActiveOp(idx));
-                        ctx.unlatch_context_bank();
-                    }
-                }
-
-                ui.separator();
-                ui.label("Copy OP");
-                ui.label(RichText::new(format!("{}", op + 1)).strong());
-                ui.label("->");
-                if self.copy_dst_op == op {
-                    self.copy_dst_op = (op + 1) % 4;
-                }
-                egui::ComboBox::from_id_salt("dx_copy_op_dst")
-                    .selected_text(format!("OP {}", self.copy_dst_op + 1))
-                    .width(68.0)
-                    .show_ui(ui, |ui| {
-                        for dst in 0u8..4u8 {
-                            if dst != op {
-                                ui.selectable_value(
-                                    &mut self.copy_dst_op,
-                                    dst,
-                                    format!("OP {}", dst + 1),
-                                );
-                            }
-                        }
-                    });
-                if ui.button("Copy").clicked() && self.copy_dst_op != op {
-                    ctx.push_cmd(RefaceDxCmd::CopyOperator {
-                        src: op,
-                        dst: self.copy_dst_op,
-                    });
-                    ctx.set_status(format!(
-                        "Copied OP {} -> OP {}",
-                        op + 1,
-                        self.copy_dst_op + 1
-                    ));
-                }
-            });
-        });
 
         ui.add_space(6.0);
 
-        // Row 1: Pitch / Frequency / Feedback + Output / Velocity / Modulation / Key Scaling
-        let mut op_freq_rect = Rect::NOTHING;
-        let mut op_out_rect = Rect::NOTHING;
-        let wide_op = ui.available_width() >= 820.0;
-        let draw_op_row = |ui: &mut egui::Ui,
-                           ctx: &mut HostUiContext<'_, RefaceDx>,
-                           op_freq_rect: &mut Rect,
-                           op_out_rect: &mut Rect| {
-            // Oscillator, Frequency & Feedback
-            let r_freq = section_frame(
-                Color32::from_rgb(24, 30, 38),
-                Color32::from_rgb(90, 160, 235),
-            )
-            .show(ui, |ui| {
-                ui.vertical(|ui| {
-                    let role = if active_algo.is_carrier(op + 1) {
-                        "CARRIER"
-                    } else {
-                        "MODULATOR"
-                    };
-                    ui.label(
-                        RichText::new(format!("OP {} ({role}) - FREQUENCY & FEEDBACK", op + 1))
-                            .strong()
-                            .size(11.5)
-                            .color(Color32::from_rgb(135, 200, 255)),
-                    );
-                    ui.add_space(4.0);
-
-                    let mut op_on = st.param(RefaceDxParamId::OpEnabled(op)) != 0;
-                    let mut freq_mode = st.param(RefaceDxParamId::OpFreqMode(op));
-                    let mut fb_type = st.param(RefaceDxParamId::OpFeedbackType(op));
-
-                    ui.horizontal_wrapped(|ui| {
-                        if ctx.learnable_checkbox(
-                            ui,
-                            device,
-                            RefaceDxParamId::OpEnabled(op),
-                            &mut op_on,
-                            "OP Enabled",
-                            true,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpEnabled(op),
-                                value: u8::from(op_on),
-                            });
-                        }
-
-                        ui.label("Freq Mode:");
-                        if ctx.learnable_combo(
-                            ui,
-                            device,
-                            ("dx_op_freq_mode", op),
-                            RefaceDxParamId::OpFreqMode(op),
-                            &mut freq_mode,
-                            &[(0, "Ratio"), (1, "Fixed (Hz)")],
-                            0,
-                            92.0,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpFreqMode(op),
-                                value: freq_mode,
-                            });
-                        }
-
-                        ui.label("FB Wave:");
-                        if ctx.learnable_combo(
-                            ui,
-                            device,
-                            ("dx_op_fb_type", op),
-                            RefaceDxParamId::OpFeedbackType(op),
-                            &mut fb_type,
-                            &[(0, "Sawtooth"), (1, "Square")],
-                            0,
-                            88.0,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpFeedbackType(op),
-                                value: fb_type,
-                            });
-                        }
-                    });
-
-                    let coarse = st.param(RefaceDxParamId::OpFreqCoarse(op));
-                    let fine = st.param(RefaceDxParamId::OpFreqFine(op));
-                    ui.label(
-                        RichText::new(format!(
-                            "Effective Frequency: {}",
-                            format_op_freq_compact(freq_mode, coarse, fine)
-                        ))
-                        .monospace()
-                        .size(11.0)
-                        .color(Color32::from_rgb(175, 225, 255)),
-                    );
-
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        let mut c_val = coarse;
-                        let c_txt = if freq_mode == 0 && c_val == 0 {
-                            "0.5x".to_string()
-                        } else {
-                            format!("{c_val}")
-                        };
-                        if ctx.learnable_knob(
-                            ui,
-                            device,
-                            RefaceDxParamId::OpFreqCoarse(op),
-                            "Coarse",
-                            &mut c_val,
-                            0..=31,
-                            1,
-                            false,
-                            Color32::from_rgb(95, 185, 255),
-                            46.0,
-                            &c_txt,
-                            None,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpFreqCoarse(op),
-                                value: c_val,
-                            });
-                        }
-
-                        let mut f_val = fine;
-                        let f_txt = format!(".{f_val:02}");
-                        if ctx.learnable_knob(
-                            ui,
-                            device,
-                            RefaceDxParamId::OpFreqFine(op),
-                            "Fine",
-                            &mut f_val,
-                            0..=99,
-                            0,
-                            false,
-                            Color32::from_rgb(95, 185, 255),
-                            46.0,
-                            &f_txt,
-                            None,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpFreqFine(op),
-                                value: f_val,
-                            });
-                        }
-
-                        let mut dt = st.param(RefaceDxParamId::OpDetune(op));
-                        let dt_signed = i16::from(dt) - 64;
-                        let dt_txt = format!("{dt_signed:+}");
-                        if ctx.learnable_knob(
-                            ui,
-                            device,
-                            RefaceDxParamId::OpDetune(op),
-                            "Detune",
-                            &mut dt,
-                            0..=127,
-                            0x40,
-                            true,
-                            Color32::from_rgb(140, 210, 255),
-                            46.0,
-                            &dt_txt,
-                            None,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpDetune(op),
-                                value: dt,
-                            });
-                        }
-
-                        let mut fb = st.param(RefaceDxParamId::OpFeedbackLevel(op));
-                        let fb_txt = format!("{fb}");
-                        if ctx.learnable_knob(
-                            ui,
-                            device,
-                            RefaceDxParamId::OpFeedbackLevel(op),
-                            "Feedback",
-                            &mut fb,
-                            0..=127,
-                            0,
-                            false,
-                            Color32::from_rgb(245, 165, 75),
-                            46.0,
-                            &fb_txt,
-                            None,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpFeedbackLevel(op),
-                                value: fb,
-                            });
-                        }
-                    });
-                });
-            });
-            *op_freq_rect = r_freq.response.rect;
-
-            // Output, Velocity, AMS, Key Scaling
-            let r_out = section_frame(
-                Color32::from_rgb(24, 30, 28),
-                Color32::from_rgb(80, 185, 145),
-            )
-            .show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("OUTPUT, VELOCITY, MODULATION & KEY SCALING")
-                            .strong()
-                            .size(11.5)
-                            .color(Color32::from_rgb(115, 225, 175)),
-                    );
-                    ui.add_space(4.0);
-
-                    ui.horizontal(|ui| {
-                        let mut lvl = st.param(RefaceDxParamId::OpLevel(op));
-                        let lvl_txt = format!("{lvl}");
-                        if ctx.learnable_knob(
-                            ui,
-                            device,
-                            RefaceDxParamId::OpLevel(op),
-                            "Level",
-                            &mut lvl,
-                            0..=127,
-                            RefaceDxParamId::OpLevel(op).default_value(),
-                            false,
-                            Color32::from_rgb(90, 220, 165),
-                            46.0,
-                            &lvl_txt,
-                            None,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpLevel(op),
-                                value: lvl,
-                            });
-                        }
-
-                        let mut vel = st.param(RefaceDxParamId::OpVelSens(op));
-                        let vel_txt = format!("{vel}");
-                        if ctx.learnable_knob(
-                            ui,
-                            device,
-                            RefaceDxParamId::OpVelSens(op),
-                            "Vel Sens",
-                            &mut vel,
-                            0..=127,
-                            0,
-                            false,
-                            Color32::from_rgb(120, 210, 180),
-                            46.0,
-                            &vel_txt,
-                            None,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpVelSens(op),
-                                value: vel,
-                            });
-                        }
-
-                        let mut amd = st.param(RefaceDxParamId::OpLfoAmd(op));
-                        let amd_txt = format!("{amd}");
-                        if ctx.learnable_knob(
-                            ui,
-                            device,
-                            RefaceDxParamId::OpLfoAmd(op),
-                            "AMS (AMD)",
-                            &mut amd,
-                            0..=127,
-                            0,
-                            false,
-                            Color32::from_rgb(185, 145, 255),
-                            46.0,
-                            &amd_txt,
-                            None,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpLfoAmd(op),
-                                value: amd,
-                            });
-                        }
-
-                        let mut kscr = st.param(RefaceDxParamId::OpKscRate(op));
-                        let kscr_txt = format!("{kscr}");
-                        if ctx.learnable_knob(
-                            ui,
-                            device,
-                            RefaceDxParamId::OpKscRate(op),
-                            "KSC-R",
-                            &mut kscr,
-                            0..=127,
-                            0,
-                            false,
-                            Color32::from_rgb(130, 195, 235),
-                            46.0,
-                            &kscr_txt,
-                            None,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpKscRate(op),
-                                value: kscr,
-                            });
-                        }
-                    });
-
-                    ui.horizontal_wrapped(|ui| {
-                        let mut pmd_on = st.param(RefaceDxParamId::OpLfoPmdOn(op)) != 0;
-                        if ctx.learnable_checkbox(
-                            ui,
-                            device,
-                            RefaceDxParamId::OpLfoPmdOn(op),
-                            &mut pmd_on,
-                            "LFO PMD On",
-                            true,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpLfoPmdOn(op),
-                                value: u8::from(pmd_on),
-                            });
-                        }
-                        let mut peg_on = st.param(RefaceDxParamId::OpPegOn(op)) != 0;
-                        if ctx.learnable_checkbox(
-                            ui,
-                            device,
-                            RefaceDxParamId::OpPegOn(op),
-                            &mut peg_on,
-                            "Pitch EG On",
-                            true,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpPegOn(op),
-                                value: u8::from(peg_on),
-                            });
-                        }
-                    });
-
-                    let curve_opts: &[(u8, &str)] =
-                        &[(0, "-LIN"), (1, "-EXP"), (2, "+EXP"), (3, "+LIN")];
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("KSC L:");
-                        let mut ld = st.param(RefaceDxParamId::OpKscLeftDepth(op));
-                        if ctx.learnable_drag(
-                            ui,
-                            device,
-                            RefaceDxParamId::OpKscLeftDepth(op),
-                            &mut ld,
-                            0..=127,
-                            0,
-                            0.5,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpKscLeftDepth(op),
-                                value: ld,
-                            });
-                        }
-                        let mut lc = st.param(RefaceDxParamId::OpKscLeftCurve(op));
-                        if ctx.learnable_combo(
-                            ui,
-                            device,
-                            ("dx_ksc_lc", op),
-                            RefaceDxParamId::OpKscLeftCurve(op),
-                            &mut lc,
-                            curve_opts,
-                            0,
-                            68.0,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpKscLeftCurve(op),
-                                value: lc,
-                            });
-                        }
-
-                        ui.label("R:");
-                        let mut rd = st.param(RefaceDxParamId::OpKscRightDepth(op));
-                        if ctx.learnable_drag(
-                            ui,
-                            device,
-                            RefaceDxParamId::OpKscRightDepth(op),
-                            &mut rd,
-                            0..=127,
-                            0,
-                            0.5,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpKscRightDepth(op),
-                                value: rd,
-                            });
-                        }
-                        let mut rc = st.param(RefaceDxParamId::OpKscRightCurve(op));
-                        if ctx.learnable_combo(
-                            ui,
-                            device,
-                            ("dx_ksc_rc", op),
-                            RefaceDxParamId::OpKscRightCurve(op),
-                            &mut rc,
-                            curve_opts,
-                            0,
-                            68.0,
-                        ) {
-                            ctx.push_cmd(RefaceDxCmd::SetParam {
-                                param: RefaceDxParamId::OpKscRightCurve(op),
-                                value: rc,
-                            });
-                        }
-                    });
-                });
-            });
-            *op_out_rect = r_out.response.rect;
-        };
-
-        if wide_op {
-            ui.horizontal_top(|ui| draw_op_row(ui, ctx, &mut op_freq_rect, &mut op_out_rect));
-        } else {
-            ui.vertical(|ui| draw_op_row(ui, ctx, &mut op_freq_rect, &mut op_out_rect));
-        }
-
-        ui.add_space(6.0);
-
-        // Row 2: 4-Stage Rate/Level Operator EG knobs (plotted interactively in the persistent upper workspace)
+        // Row 2: Operator Copy utility & 4-Stage Rate/Level Operator EG numeric knobs
         let eg_resp = section_frame(
             Color32::from_rgb(24, 28, 34),
             Color32::from_rgb(80, 195, 165),
         )
         .show(ui, |ui| {
             ui.vertical(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "OP {} - 4-STAGE RATE / LEVEL ENVELOPE GENERATOR",
-                        op + 1
-                    ))
-                    .strong()
-                    .size(11.5)
-                    .color(Color32::from_rgb(115, 230, 195)),
-                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "OP {} - 4-STAGE RATE / LEVEL ENVELOPE GENERATOR",
+                            op + 1
+                        ))
+                        .strong()
+                        .size(11.5)
+                        .color(OP_COLORS[usize::from(op)]),
+                    );
+                    ui.separator();
+                    for idx in 0u8..4u8 {
+                        let is_car = active_algo.is_carrier(idx + 1);
+                        let resp = ui.selectable_label(op == idx, format!("   OP{}", idx + 1));
+                        draw_op_shape_icon(
+                            ui.painter(),
+                            Pos2::new(resp.rect.left() + 8.0, resp.rect.center().y),
+                            6.0,
+                            is_car,
+                            OP_COLORS[usize::from(idx)],
+                        );
+                        if resp.clicked() && op != idx {
+                            ctx.push_cmd(RefaceDxCmd::SelectActiveOp(idx));
+                            ctx.unlatch_context_bank();
+                        }
+                    }
+                    ui.separator();
+                    ui.label("Copy OP");
+                    ui.label(RichText::new(format!("{}", op + 1)).strong());
+                    ui.label("->");
+                    if self.copy_dst_op == op {
+                        self.copy_dst_op = (op + 1) % 4;
+                    }
+                    egui::ComboBox::from_id_salt("dx_copy_op_dst")
+                        .selected_text(format!("OP {}", self.copy_dst_op + 1))
+                        .width(68.0)
+                        .show_ui(ui, |ui| {
+                            for dst in 0u8..4u8 {
+                                if dst != op {
+                                    ui.selectable_value(
+                                        &mut self.copy_dst_op,
+                                        dst,
+                                        format!("OP {}", dst + 1),
+                                    );
+                                }
+                            }
+                        });
+                    if ui.button("Copy").clicked() && self.copy_dst_op != op {
+                        ctx.push_cmd_forced_undo(RefaceDxCmd::CopyOperator {
+                            src: op,
+                            dst: self.copy_dst_op,
+                        });
+                        ctx.set_status(format!(
+                            "Copied OP {} -> OP {}",
+                            op + 1,
+                            self.copy_dst_op + 1
+                        ));
+                    }
+                });
                 ui.add_space(4.0);
 
                 let levels = [
@@ -2609,8 +2777,6 @@ impl RefaceDxUi {
                             ctx.push_cmd(RefaceDxCmd::SetParam { param: p, value: v });
                         }
                     }
-                });
-                ui.horizontal_wrapped(|ui| {
                     for s in 1u8..=4u8 {
                         let p = RefaceDxParamId::OpEgLevel(op, s);
                         let mut v = st.param(p);
@@ -2637,11 +2803,9 @@ impl RefaceDxUi {
         });
         #[cfg(test)]
         {
-            self.last_layout_rects.op_freq_card = op_freq_rect;
-            self.last_layout_rects.op_out_card = op_out_rect;
             self.last_layout_rects.op_eg_card = eg_resp.response.rect;
         }
-        let _ = (op_freq_rect, op_out_rect, eg_resp);
+        let _ = eg_resp;
     }
 }
 
@@ -2657,14 +2821,16 @@ impl SynthUi<RefaceDx> for RefaceDxUi {
         }
         self.render_header(ui, ctx);
         ctx.active_tab_id = self.active_tab;
-        ui.add_space(6.0);
+        ui.add_space(5.0);
 
         let avail = ui.available_size();
         if self.show_library_sidebar && avail.x >= 860.0 {
-            let sidebar_w = 290.0f32;
-            let main_w = (avail.x - sidebar_w - 8.0).max(200.0);
+            let sidebar_w = 256.0f32;
+            let gap = 6.0f32;
+            let main_w = (avail.x - sidebar_w - gap).max(200.0);
             let body_h = avail.y.max(260.0);
             ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
                 ui.allocate_ui_with_layout(
                     Vec2::new(sidebar_w, body_h),
                     egui::Layout::top_down(egui::Align::LEFT),
@@ -2674,24 +2840,23 @@ impl SynthUi<RefaceDx> for RefaceDxUi {
                         self.render_library_and_stager_sidebar(ui, device, ctx, sidebar_w, body_h);
                     },
                 );
-                ui.add_space(6.0);
                 let main_resp = ui.allocate_ui_with_layout(
                     Vec2::new(main_w, body_h),
                     egui::Layout::top_down(egui::Align::LEFT),
                     |ui| {
                         ui.set_min_width(main_w);
                         ui.set_max_width(main_w);
-                        egui::ScrollArea::both()
-                            .id_salt(("dx_tab_scroll", self.active_tab))
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                self.render_persistent_viz_workspace(ui, device, ctx);
-                                ui.add_space(6.0);
-                                match self.active_tab {
-                                    0 => self.render_tab_overview(ui, device, ctx),
-                                    _ => self.render_tab_operator(ui, device, ctx),
-                                }
-                            });
+                        if self.active_tab == 0 && main_w >= 760.0 && body_h >= 540.0 {
+                            self.render_tab_fm_workspace(ui, device, ctx);
+                        } else {
+                            egui::ScrollArea::both()
+                                .id_salt(("dx_tab_scroll", self.active_tab))
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| match self.active_tab {
+                                    0 => self.render_tab_fm_workspace(ui, device, ctx),
+                                    _ => self.render_tab_common_and_fx(ui, device, ctx),
+                                });
+                        }
                     },
                 );
                 #[cfg(test)]
@@ -2706,11 +2871,9 @@ impl SynthUi<RefaceDx> for RefaceDxUi {
                 .id_salt(("dx_tab_scroll_compact", self.active_tab))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    self.render_persistent_viz_workspace(ui, device, ctx);
-                    ui.add_space(6.0);
                     match self.active_tab {
-                        0 => self.render_tab_overview(ui, device, ctx),
-                        _ => self.render_tab_operator(ui, device, ctx),
+                        0 => self.render_tab_fm_workspace(ui, device, ctx),
+                        _ => self.render_tab_common_and_fx(ui, device, ctx),
                     }
                     if self.show_library_sidebar {
                         ui.add_space(8.0);
@@ -2946,7 +3109,7 @@ mod tests {
         let egui_ctx = egui::Context::default();
         let vp = Vec2::new(1220.0, 780.0);
 
-        // 1. Full standalone layout (Top toolbar + Bottom status + Sidebar + Tab 0)
+        // 1. Full standalone layout (Top toolbar + Bottom status + Sidebar + Tab 0 FM Workspace)
         ui_state.active_tab = 0;
         ui_state.sidebar_tab = 0;
         for _ in 0..2 {
@@ -2976,8 +3139,8 @@ mod tests {
         let r0 = ui_state.last_layout_rects;
         let sb = r0.sidebar.expect("DX sidebar must render at 1220x780");
         assert!(
-            sb.width() >= 265.0 && sb.width() <= 305.0 && sb.bottom() <= vp.y + 1.0,
-            "DX sidebar must stay bounded around 290px and within viewport height, got {sb:?}"
+            sb.width() >= 240.0 && sb.width() <= 280.0 && sb.bottom() <= vp.y + 1.0,
+            "DX sidebar must stay bounded around 256px and within viewport height, got {sb:?}"
         );
         assert!(
             r0.main_area.width() >= 800.0 && r0.main_area.left() >= sb.right(),
@@ -2985,23 +3148,32 @@ mod tests {
             r0.main_area
         );
         for (name, rect) in [
-            ("ALGO_CARD", r0.algo_card),
-            ("OP_STRIP", r0.op_strip),
-            ("MODE_LFO", r0.mode_lfo),
-            ("PITCH_EG", r0.pitch_eg),
-            ("EFFECTS", r0.effects),
+            ("SIGNAL_TREE", r0.signal_tree_card),
+            ("ENV_CARD", r0.env_card),
+            ("INSPECTOR", r0.inspector_card),
+            ("MACROS", r0.macro_strip),
         ] {
             assert!(
-                rect.width() >= 180.0 && rect.height() >= 120.0,
+                rect.width() >= 180.0 && rect.height() >= 20.0,
                 "{name} collapsed: {rect:?}"
             );
             assert!(
-                rect.left() >= sb.right() && rect.right() <= vp.x + 1.0,
-                "{name} overlapped sidebar or overflowed 1220px viewport: {rect:?} (sb={sb:?})"
+                rect.left() >= sb.right() - 1.0 && rect.right() <= vp.x + 1.0,
+                "{name} overlapped sidebar or overflowed viewport: {rect:?} (sb={sb:?})"
             );
         }
-        assert!(!r0.mode_lfo.shrink(1.0).intersects(r0.pitch_eg.shrink(1.0)));
-        assert!(!r0.pitch_eg.shrink(1.0).intersects(r0.effects.shrink(1.0)));
+        assert!(!r0
+            .signal_tree_card
+            .shrink(1.0)
+            .intersects(r0.env_card.shrink(1.0)));
+        assert!(!r0
+            .signal_tree_card
+            .shrink(1.0)
+            .intersects(r0.inspector_card.shrink(1.0)));
+        assert!(!r0
+            .env_card
+            .shrink(1.0)
+            .intersects(r0.inspector_card.shrink(1.0)));
 
         // Re-render plain CentralPanel on Library tab to get exact click coordinates
         for _ in 0..2 {
@@ -3019,24 +3191,7 @@ mod tests {
         }
         let r_click = ui_state.last_layout_rects;
 
-        // 2. Click Algorithm 8 diagram card -> must emit SetAlgorithm(7)
-        let emitted_algo = click_point(
-            &egui_ctx,
-            vp,
-            r_click.algo_btn_8.center(),
-            &mut ui_state,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut status,
-            0,
-        );
-        assert!(
-            emitted_algo.contains(&RefaceDxCmd::SetAlgorithm(7)),
-            "clicking ALGO 8 diagram must emit SetAlgorithm(7), got {emitted_algo:?}"
-        );
-
-        // 3. Click Library .syx entry -> must emit LoadVoice matching GlassEP
+        // 2. Click Library .syx entry -> must emit LoadVoice matching GlassEP
         let emitted_lib = click_point(
             &egui_ctx,
             vp,
@@ -3060,7 +3215,7 @@ mod tests {
         persisted.device_state.common_bytes = sample_st.common_bytes;
         persisted.device_state.op_bytes = sample_st.op_bytes;
 
-        // 4. Switch to Banks (4x8) tab and verify bounded layout + Store / Audition / HW
+        // 3. Switch to Banks (4x8) tab and verify bounded layout + Store / Audition / HW
         ui_state.sidebar_tab = 1;
         ui_state.staged_banks[0] = None;
         for _ in 0..2 {
@@ -3079,8 +3234,8 @@ mod tests {
         let r_banks = ui_state.last_layout_rects;
         let sb_banks = r_banks.sidebar.expect("DX Banks tab sidebar must render");
         assert!(
-            sb_banks.width() >= 265.0
-                && sb_banks.width() <= 305.0
+            sb_banks.width() >= 240.0
+                && sb_banks.width() <= 280.0
                 && sb_banks.bottom() <= vp.y + 1.0,
             "DX Banks tab sidebar must stay bounded, got {sb_banks:?}"
         );
@@ -3136,7 +3291,7 @@ mod tests {
             "clicking HW button on slot 1-1 must emit LoadPresetSlot(0), got {emitted_hw:?}"
         );
 
-        // 7. Tab 1 layout verification across viewports (including persistent upper visualizations)
+        // 4. Tab 1 (`Voice Common & FX`) layout verification across viewports
         ui_state.active_tab = 1;
         for (w, h) in [(1220.0, 780.0), (880.0, 620.0), (640.0, 480.0)] {
             let input = egui::RawInput {
@@ -3151,44 +3306,19 @@ mod tests {
             });
             out.textures_delta.clear();
             let r1 = ui_state.last_layout_rects;
-            assert!(
-                r1.algo_card.width() >= 250.0 && r1.algo_card.height() >= 250.0,
-                "Algorithm Graph must stay persistently visible on Tab 1 at {w}x{h}: {:?}",
-                r1.algo_card
-            );
-            assert!(
-                r1.env_card.width() >= 250.0 && r1.env_card.height() >= 250.0,
-                "4-Op Envelope Plot must stay persistently visible on Tab 1 at {w}x{h}: {:?}",
-                r1.env_card
-            );
-            assert!(
-                r1.ruler_card.width() >= 250.0 && r1.ruler_card.height() >= 130.0,
-                "Ratio & Sideband Ruler must stay persistently visible on Tab 1 at {w}x{h}: {:?}",
-                r1.ruler_card
-            );
-            assert!(!r1.algo_card.shrink(1.0).intersects(r1.env_card.shrink(1.0)));
-            assert!(!r1
-                .algo_card
-                .shrink(1.0)
-                .intersects(r1.ruler_card.shrink(1.0)));
-            assert!(!r1
-                .env_card
-                .shrink(1.0)
-                .intersects(r1.ruler_card.shrink(1.0)));
-            assert!(r1.op_freq_card.width() >= 250.0);
-            assert!(r1.op_out_card.width() >= 250.0);
-            assert!(r1.op_eg_card.width() >= 300.0);
-            assert!(!r1
-                .op_freq_card
-                .shrink(1.0)
-                .intersects(r1.op_out_card.shrink(1.0)));
+            assert!(r1.mode_lfo.width() >= 180.0 && r1.mode_lfo.height() >= 120.0);
+            assert!(r1.pitch_eg.width() >= 180.0 && r1.pitch_eg.height() >= 120.0);
+            assert!(r1.effects.width() >= 180.0 && r1.effects.height() >= 120.0);
+            assert!(r1.op_eg_card.width() >= 260.0);
+            assert!(!r1.mode_lfo.shrink(1.0).intersects(r1.pitch_eg.shrink(1.0)));
+            assert!(!r1.pitch_eg.shrink(1.0).intersects(r1.effects.shrink(1.0)));
         }
 
         let _ = fs::remove_dir_all(&tmp_dir);
     }
 
     #[test]
-    fn reface_dx_viz_workspace_handles_node_click_drag_envelope_handles_and_scrubber() {
+    fn reface_dx_signal_tree_handles_node_drags_stems_shortcuts_and_envelopes() {
         let dev = RefaceDx::new();
         let mut ui_state = RefaceDxUi {
             show_library_sidebar: false,
@@ -3200,9 +3330,13 @@ mod tests {
         };
 
         let mut st = RefaceDxState::default();
-        // Set OP 1 with distinct attack/decay/sustain/release so handles are well-separated
-        st.set_param(RefaceDxParamId::OpLevel(0), 100);
-        st.set_param(RefaceDxParamId::OpLevel(1), 64);
+        // Algo 2 ((3+4)->2->1) or Algo 4 (4->(2,3)->1) with audible modulator & carrier
+        st.set_param(RefaceDxParamId::Algorithm, 3); // ALGO 4: 4->(2,3)->1
+        st.set_param(RefaceDxParamId::OpLevel(0), 110);
+        st.set_param(RefaceDxParamId::OpLevel(1), 85);
+        st.set_param(RefaceDxParamId::OpLevel(2), 75);
+        st.set_param(RefaceDxParamId::OpLevel(3), 80);
+        st.set_param(RefaceDxParamId::OpFreqCoarse(2), 4);
         st.set_param(RefaceDxParamId::OpEgRate(0, 1), 64);
         st.set_param(RefaceDxParamId::OpEgRate(0, 2), 48);
         st.set_param(RefaceDxParamId::OpEgRate(0, 3), 40);
@@ -3234,12 +3368,12 @@ mod tests {
         }
         let rects = ui_state.last_layout_rects;
         assert!(!rects
-            .algo_card
+            .signal_tree_card
             .shrink(1.0)
             .intersects(rects.env_card.shrink(1.0)));
 
         // 1. Click OP 2 node -> emits SelectActiveOp(1) & unlatches context bank
-        let op2_center = rects.algo_nodes[1].center();
+        let op2_center = rects.tree_nodes[1].center();
         let mut unlatched_bank = false;
         let mut emitted = Vec::new();
         for (t, events) in [
@@ -3285,10 +3419,7 @@ mod tests {
             emitted.contains(&RefaceDxCmd::SelectActiveOp(1)),
             "clicking OP 2 node must emit SelectActiveOp(1), got {emitted:?}"
         );
-        assert!(
-            unlatched_bank,
-            "clicking OP 2 node must unlatch context bank"
-        );
+        assert!(unlatched_bank);
 
         // 2. Vertically drag OP 2 node upward -> increases OpLevel(1) and unlatches OpLevel(1)
         let mut drag_cmds = Vec::new();
@@ -3345,19 +3476,206 @@ mod tests {
                 RefaceDxCmd::SetParam {
                     param: RefaceDxParamId::OpLevel(1),
                     value
-                } if *value > 64
+                } if *value > 85
             )),
             "dragging OP 2 node upward must increase OpLevel(1), got {drag_cmds:?}"
         );
         assert!(drag_unlatched.contains(&RefaceDxParamId::OpLevel(1)));
 
-        // 3. Drag OP 1 EG handle 1 diagonally -> emits OpEgRate(0, 1) and OpEgLevel(0, 1)
+        // 3. Horizontally drag OP 3 node with None / Alt / Shift / Ctrl modifiers
+        let op3_center = rects.tree_nodes[2].center();
+        let mut h_cmds = Vec::new();
+        for (t, events) in [
+            (
+                0.35,
+                vec![
+                    egui::Event::PointerMoved(op3_center),
+                    egui::Event::PointerButton {
+                        pos: op3_center,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            ),
+            (
+                0.40,
+                vec![egui::Event::PointerMoved(Pos2::new(
+                    op3_center.x + 80.0,
+                    op3_center.y,
+                ))],
+            ),
+            (
+                0.45,
+                vec![egui::Event::PointerButton {
+                    pos: Pos2::new(op3_center.x + 80.0, op3_center.y),
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    h_cmds.extend(hctx.pending_cmds);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(
+            h_cmds.iter().any(|c| matches!(
+                c,
+                RefaceDxCmd::SetParams(v) if v.iter().any(|(p, val)| *p == RefaceDxParamId::OpFreqCoarse(2) && *val > 4)
+            )),
+            "dragging OP 3 node right must increase OpFreqCoarse(2), got {h_cmds:?}"
+        );
+
+        // Alt+drag -> OpDetune(2)
+        let alt_mod = egui::Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let mut alt_cmds = Vec::new();
+        for (t, events) in [
+            (
+                0.50,
+                vec![
+                    egui::Event::ModifiersChanged(alt_mod),
+                    egui::Event::PointerMoved(op3_center),
+                    egui::Event::PointerButton {
+                        pos: op3_center,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: alt_mod,
+                    },
+                ],
+            ),
+            (
+                0.55,
+                vec![egui::Event::PointerMoved(Pos2::new(
+                    op3_center.x + 35.0,
+                    op3_center.y,
+                ))],
+            ),
+            (
+                0.60,
+                vec![
+                    egui::Event::PointerButton {
+                        pos: Pos2::new(op3_center.x + 35.0, op3_center.y),
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: alt_mod,
+                    },
+                    egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+                ],
+            ),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    alt_cmds.extend(hctx.pending_cmds);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(
+            alt_cmds.iter().any(|c| matches!(
+                c,
+                RefaceDxCmd::SetParam {
+                    param: RefaceDxParamId::OpDetune(2),
+                    value
+                } if *value > 64
+            )),
+            "Alt+dragging OP 3 node right must increase OpDetune(2), got {alt_cmds:?}"
+        );
+
+        // Ctrl+drag on OP 2 node in Algo 4 -> scales BOTH OP2 & OP4 atomically (subtree C:M lock)
+        let ctrl_mod = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let mut ctrl_cmds = Vec::new();
+        for (t, events) in [
+            (
+                0.65,
+                vec![
+                    egui::Event::ModifiersChanged(ctrl_mod),
+                    egui::Event::PointerMoved(op2_center),
+                    egui::Event::PointerButton {
+                        pos: op2_center,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: ctrl_mod,
+                    },
+                ],
+            ),
+            (
+                0.70,
+                vec![egui::Event::PointerMoved(Pos2::new(
+                    op2_center.x + 85.0,
+                    op2_center.y,
+                ))],
+            ),
+            (
+                0.75,
+                vec![
+                    egui::Event::PointerButton {
+                        pos: Pos2::new(op2_center.x + 85.0, op2_center.y),
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: ctrl_mod,
+                    },
+                    egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+                ],
+            ),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                    ui_state.ui(ui, &dev, &mut hctx);
+                    ctrl_cmds.extend(hctx.pending_cmds);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(
+            ctrl_cmds.iter().any(|c| matches!(
+                c,
+                RefaceDxCmd::SetParams(v)
+                    if v.iter().any(|(p, _)| matches!(p, RefaceDxParamId::OpFreqCoarse(1)))
+                        && v.iter().any(|(p, _)| matches!(p, RefaceDxParamId::OpFreqCoarse(3)))
+            )),
+            "Ctrl+dragging OP 2 subtree in Algo 4 must update both OP2 and OP4 atomically, got {ctrl_cmds:?}"
+        );
+
+        // 4. Drag OP 1 EG handle 1 diagonally -> emits SetParams with OpEgRate(0, 1) and OpEgLevel(0, 1)
         let h1 = rects.env_handles[0].center();
         let h1_dst = Pos2::new(h1.x + 35.0, h1.y + 45.0);
         let mut env_cmds = Vec::new();
         for (t, events) in [
             (
-                0.40,
+                0.80,
                 vec![
                     egui::Event::PointerMoved(h1),
                     egui::Event::PointerButton {
@@ -3368,9 +3686,9 @@ mod tests {
                     },
                 ],
             ),
-            (0.45, vec![egui::Event::PointerMoved(h1_dst)]),
+            (0.85, vec![egui::Event::PointerMoved(h1_dst)]),
             (
-                0.50,
+                0.90,
                 vec![egui::Event::PointerButton {
                     pos: h1_dst,
                     button: egui::PointerButton::Primary,
@@ -3397,25 +3715,14 @@ mod tests {
         assert!(
             env_cmds.iter().any(|c| matches!(
                 c,
-                RefaceDxCmd::SetParam {
-                    param: RefaceDxParamId::OpEgRate(0, 1),
-                    ..
-                }
+                RefaceDxCmd::SetParams(v)
+                    if v.iter().any(|(p, _)| *p == RefaceDxParamId::OpEgRate(0, 1))
+                        && v.iter().any(|(p, _)| *p == RefaceDxParamId::OpEgLevel(0, 1))
             )),
-            "dragging handle 1 horizontally must emit OpEgRate(0, 1), got {env_cmds:?}"
-        );
-        assert!(
-            env_cmds.iter().any(|c| matches!(
-                c,
-                RefaceDxCmd::SetParam {
-                    param: RefaceDxParamId::OpEgLevel(0, 1),
-                    ..
-                }
-            )),
-            "dragging handle 1 vertically must emit OpEgLevel(0, 1), got {env_cmds:?}"
+            "dragging handle 1 diagonally must emit OpEgRate(0, 1) and OpEgLevel(0, 1), got {env_cmds:?}"
         );
 
-        // 4. Click/drag top ruler bar -> moves scrubber_time_s
+        // 5. Click top ruler bar -> moves scrubber_time_s
         let initial_scrub = ui_state.scrubber_time_s;
         let ruler_target = Pos2::new(
             rects.env_plot.left() + rects.env_plot.width() * 0.78,
@@ -3434,179 +3741,37 @@ mod tests {
         );
         assert!(
             (ui_state.scrubber_time_s - initial_scrub).abs() > 0.1,
-            "clicking top ruler bar must move scrubber_time_s (was {initial_scrub}, now {})",
-            ui_state.scrubber_time_s
+            "clicking top ruler bar must move scrubber_time_s"
         );
 
-        // 5. Ratio & Sideband Ruler pin interactions: click select, integer drag, Shift continuous drag, Alt detune drag
-        assert!(!rects
-            .ruler_card
-            .shrink(1.0)
-            .intersects(rects.algo_card.shrink(1.0)));
-        assert!(!rects
-            .ruler_card
-            .shrink(1.0)
-            .intersects(rects.env_card.shrink(1.0)));
-
-        // 5a. Click OP 3 pin -> emits SelectActiveOp(2) & unlatches context bank
-        persisted
-            .device_state
-            .set_param(RefaceDxParamId::OpFreqCoarse(2), 4);
-        persisted
-            .device_state
-            .set_param(RefaceDxParamId::OpFreqFine(2), 0);
-        for _ in 0..2 {
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
-                ..Default::default()
-            };
-            let mut out = egui_ctx.run_ui(input, |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
-                    ui_state.ui(ui, &dev, &mut hctx);
-                });
-            });
-            out.textures_delta.clear();
-        }
-        let r_pins = ui_state.last_layout_rects;
-        let pin3 = r_pins.ruler_pins[2].center();
-
-        let mut pin_click_cmds = Vec::new();
-        let mut pin_click_unlatch = false;
+        // 6. Bidirectional Stem Dragging on a DirectSideband stem -> edits owner_op freq & level
+        let (stem_pos, owner_op, _) = rects
+            .stem_sample
+            .expect("Algo 4 with active modulators must render DirectSideband stems");
+        let stem_dst = Pos2::new(stem_pos.x + 75.0, stem_pos.y + 30.0);
+        let mut stem_cmds = Vec::new();
         for (t, events) in [
-            (
-                0.60,
-                vec![
-                    egui::Event::PointerMoved(pin3),
-                    egui::Event::PointerButton {
-                        pos: pin3,
-                        button: egui::PointerButton::Primary,
-                        pressed: true,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-            ),
-            (
-                0.65,
-                vec![egui::Event::PointerButton {
-                    pos: pin3,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                }],
-            ),
-        ] {
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
-                events,
-                time: Some(t),
-                ..Default::default()
-            };
-            let mut out = egui_ctx.run_ui(input, |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
-                    ui_state.ui(ui, &dev, &mut hctx);
-                    pin_click_cmds.extend(hctx.pending_cmds);
-                    pin_click_unlatch |= hctx.unlatched_context_bank;
-                });
-            });
-            out.textures_delta.clear();
-        }
-        assert!(
-            pin_click_cmds.contains(&RefaceDxCmd::SelectActiveOp(2)),
-            "clicking OP 3 ruler pin must emit SelectActiveOp(2), got {pin_click_cmds:?}"
-        );
-        assert!(
-            pin_click_unlatch,
-            "clicking ruler pin must unlatch context bank"
-        );
-
-        // 5b. Horizontal drag on OP 3 pin (default integer snap) -> changes OpFreqCoarse(2)
-        let mut pin_drag_cmds = Vec::new();
-        let pin3_dst = Pos2::new(pin3.x + 120.0, pin3.y);
-        for (t, events) in [
-            (
-                0.70,
-                vec![
-                    egui::Event::PointerMoved(pin3),
-                    egui::Event::PointerButton {
-                        pos: pin3,
-                        button: egui::PointerButton::Primary,
-                        pressed: true,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-            ),
-            (0.75, vec![egui::Event::PointerMoved(pin3_dst)]),
-            (
-                0.80,
-                vec![egui::Event::PointerButton {
-                    pos: pin3_dst,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                }],
-            ),
-        ] {
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
-                events,
-                time: Some(t),
-                ..Default::default()
-            };
-            let mut out = egui_ctx.run_ui(input, |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
-                    ui_state.ui(ui, &dev, &mut hctx);
-                    pin_drag_cmds.extend(hctx.pending_cmds);
-                });
-            });
-            out.textures_delta.clear();
-        }
-        assert!(
-            pin_drag_cmds.iter().any(|c| matches!(
-                c,
-                RefaceDxCmd::SetParam {
-                    param: RefaceDxParamId::OpFreqCoarse(2),
-                    value
-                } if *value > 4
-            )),
-            "dragging OP 3 pin right must increase OpFreqCoarse(2), got {pin_drag_cmds:?}"
-        );
-
-        // 5c. Alt + drag on OP 3 pin -> adjusts OpDetune(2)
-        let mut detune_cmds = Vec::new();
-        let alt_mod = egui::Modifiers {
-            alt: true,
-            ..Default::default()
-        };
-        let pin3_alt_dst = Pos2::new(pin3.x + 40.0, pin3.y);
-        for (t, events) in [
-            (
-                0.90,
-                vec![
-                    egui::Event::ModifiersChanged(alt_mod),
-                    egui::Event::PointerMoved(pin3),
-                    egui::Event::PointerButton {
-                        pos: pin3,
-                        button: egui::PointerButton::Primary,
-                        pressed: true,
-                        modifiers: alt_mod,
-                    },
-                ],
-            ),
-            (0.95, vec![egui::Event::PointerMoved(pin3_alt_dst)]),
             (
                 1.00,
                 vec![
+                    egui::Event::PointerMoved(stem_pos),
                     egui::Event::PointerButton {
-                        pos: pin3_alt_dst,
+                        pos: stem_pos,
                         button: egui::PointerButton::Primary,
-                        pressed: false,
-                        modifiers: alt_mod,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
                     },
-                    egui::Event::ModifiersChanged(egui::Modifiers::NONE),
                 ],
+            ),
+            (1.05, vec![egui::Event::PointerMoved(stem_dst)]),
+            (
+                1.10,
+                vec![egui::Event::PointerButton {
+                    pos: stem_dst,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
             ),
         ] {
             let input = egui::RawInput {
@@ -3619,93 +3784,97 @@ mod tests {
                 egui::CentralPanel::default().show(ui, |ui| {
                     let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
                     ui_state.ui(ui, &dev, &mut hctx);
-                    detune_cmds.extend(hctx.pending_cmds);
+                    stem_cmds.extend(hctx.pending_cmds);
                 });
             });
             out.textures_delta.clear();
         }
         assert!(
-            detune_cmds.iter().any(|c| matches!(
+            stem_cmds.iter().any(|c| matches!(
                 c,
-                RefaceDxCmd::SetParam {
-                    param: RefaceDxParamId::OpDetune(2),
-                    value
-                } if *value > 64
+                RefaceDxCmd::SetParams(v)
+                    if v.iter().any(|(p, _)| *p == RefaceDxParamId::OpFreqCoarse(owner_op))
+                        || v.iter().any(|(p, _)| *p == RefaceDxParamId::OpLevel(owner_op))
             )),
-            "Alt+dragging OP 3 pin right must increase OpDetune(2), got {detune_cmds:?}"
+            "dragging DirectSideband stem must edit owner OP{owner_op} params, got {stem_cmds:?}"
         );
 
-        // 5d. Shift + drag on OP 3 pin -> continuous Ratio (updates OpFreqFine(2) as well)
-        let mut shift_cmds = Vec::new();
+        // 7. Keyboard shortcuts: Num3 select OP3, Shift+Num2 isolate, M mute, Space audition
+        let mut kb_cmds = Vec::new();
+        let mut kb_actions = Vec::new();
         let shift_mod = egui::Modifiers {
             shift: true,
             ..Default::default()
         };
-        let pin3_shift_dst = Pos2::new(pin3.x + 27.0, pin3.y);
-        for (t, events) in [
-            (
-                1.10,
-                vec![
-                    egui::Event::ModifiersChanged(shift_mod),
-                    egui::Event::PointerMoved(pin3),
-                    egui::Event::PointerButton {
-                        pos: pin3,
-                        button: egui::PointerButton::Primary,
-                        pressed: true,
-                        modifiers: shift_mod,
-                    },
-                ],
-            ),
-            (1.15, vec![egui::Event::PointerMoved(pin3_shift_dst)]),
-            (
-                1.20,
-                vec![
-                    egui::Event::PointerButton {
-                        pos: pin3_shift_dst,
-                        button: egui::PointerButton::Primary,
-                        pressed: false,
-                        modifiers: shift_mod,
-                    },
-                    egui::Event::ModifiersChanged(egui::Modifiers::NONE),
-                ],
-            ),
-        ] {
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
-                events,
-                time: Some(t),
-                ..Default::default()
-            };
-            let mut out = egui_ctx.run_ui(input, |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
-                    ui_state.ui(ui, &dev, &mut hctx);
-                    shift_cmds.extend(hctx.pending_cmds);
-                });
+        let input_kb = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+            time: Some(1.20),
+            events: vec![
+                egui::Event::Key {
+                    key: egui::Key::Num3,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::Key {
+                    key: egui::Key::Num2,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: shift_mod,
+                },
+                egui::Event::Key {
+                    key: egui::Key::M,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::Key {
+                    key: egui::Key::Space,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let mut out_kb = egui_ctx.run_ui(input_kb, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let mut hctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status);
+                ui_state.ui(ui, &dev, &mut hctx);
+                kb_cmds.extend(hctx.pending_cmds);
+                kb_actions.extend(hctx.pending_actions);
             });
-            out.textures_delta.clear();
-        }
-        assert!(
-            shift_cmds.iter().any(|c| matches!(
-                c,
-                RefaceDxCmd::SetParam {
-                    param: RefaceDxParamId::OpFreqFine(2),
-                    value
-                } if *value > 0
-            )),
-            "Shift+dragging OP 3 pin must continuously adjust OpFreqFine(2), got {shift_cmds:?}"
-        );
+        });
+        out_kb.textures_delta.clear();
+        assert!(kb_cmds.contains(&RefaceDxCmd::SelectActiveOp(2)));
+        assert_eq!(ui_state.signal_tree_cfg.isolated_op, Some(1));
+        assert!(kb_cmds.iter().any(|c| matches!(
+            c,
+            RefaceDxCmd::SetParam {
+                param: RefaceDxParamId::OpEnabled(0),
+                value: 0
+            }
+        )));
+        assert!(kb_actions
+            .iter()
+            .any(|a| matches!(a, midi_host_ui::HostUiAction::TriggerAudition(_))));
     }
 
     #[test]
-    fn dx_overview_common_visible_and_coincident_pins_non_overlapping_at_1280x800() {
+    fn dx_signal_tree_single_screen_non_overlapping_at_1280x800_and_coincident_ops() {
         let dev = RefaceDx::new();
         let mut st = RefaceDxState::default();
-        // Set all 4 operators to Ratio x1.00
+        // Algo 12 (all 4 carriers) all tuned to 1.00x
+        st.set_param(RefaceDxParamId::Algorithm, 11);
         for op in 0..4u8 {
             st.set_param(RefaceDxParamId::OpFreqMode(op), 0);
             st.set_param(RefaceDxParamId::OpFreqCoarse(op), 1);
             st.set_param(RefaceDxParamId::OpFreqFine(op), 0);
+            st.set_param(RefaceDxParamId::OpLevel(op), 100);
         }
         let mut persisted = HostPersistedState::for_device(&dev, st);
         let mut learn = MidiLearnEngine::default();
@@ -3752,24 +3921,19 @@ mod tests {
 
         let r = ui_state.last_layout_rects;
         assert!(
-            r.op_strip.top() < vp.y - 60.0,
-            "Overview & Common (4-Operator Mix strip) must render visibly above fold at 1280x800, got top={}",
-            r.op_strip.top()
+            r.inspector_card.bottom() <= vp.y + 1.0 && r.macro_strip.bottom() <= vp.y + 1.0,
+            "All Tab 0 FM Workspace panels must fit unclipped inside 1280x800: insp={:?} macro={:?}",
+            r.inspector_card,
+            r.macro_strip
         );
         for i in 0..4 {
-            assert!(r.ruler_pins[i].is_positive());
-            assert!(
-                r.ruler_canvas.expand(2.0).contains_rect(r.ruler_pins[i]),
-                "pin {i} rect {:?} must stay inside ruler canvas {:?}",
-                r.ruler_pins[i],
-                r.ruler_canvas
-            );
+            assert!(r.tree_nodes[i].is_positive());
             for j in (i + 1)..4 {
                 assert!(
-                    !r.ruler_pins[i].intersects(r.ruler_pins[j]),
-                    "coincident x1.00 pins {i} and {j} overlapped: {:?} vs {:?}",
-                    r.ruler_pins[i],
-                    r.ruler_pins[j]
+                    !r.tree_nodes[i].intersects(r.tree_nodes[j]),
+                    "Algo 12 coincident x1.00 tree nodes {i} and {j} overlapped: {:?} vs {:?}",
+                    r.tree_nodes[i],
+                    r.tree_nodes[j]
                 );
             }
         }

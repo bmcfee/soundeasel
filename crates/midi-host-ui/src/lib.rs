@@ -20,9 +20,9 @@ use egui::{
 use midi_host_core::{
     emit_panic, export_device_setup_smf, export_device_sync_syx, import_smf_setup,
     split_syx_frames, AbBuffer, AuditionMode, AuditionTrigger, BindingBadge, HostPersistedState,
-    MidiLearnEngine, ModulatorSnapshot, OutboundQueue, SceneSlot, SceneTriggerConfig,
-    SceneTriggerKind, StateHistory, SyncScope, SynthDevice, TelemetrySnapshot, DEFAULT_SMF_BPM,
-    DEFAULT_SMF_PPQN, DIN_MIDI_MAX_BYTES_PER_SEC, NUM_SCENE_SLOTS,
+    LiveNoteTelemetry, MidiLearnEngine, ModulatorSnapshot, OutboundQueue, SceneSlot,
+    SceneTriggerConfig, SceneTriggerKind, StateHistory, SyncScope, SynthDevice, TelemetrySnapshot,
+    DEFAULT_SMF_BPM, DEFAULT_SMF_PPQN, DIN_MIDI_MAX_BYTES_PER_SEC, NUM_SCENE_SLOTS,
 };
 
 /// High-level host actions emitted by [`render_host_toolbar`].
@@ -135,6 +135,8 @@ pub struct HostUiContext<'a, D: SynthDevice> {
     pub host_bpm: f64,
     /// Latest real-time DIN MIDI bandwidth & voice-activity telemetry snapshot.
     pub telemetry: TelemetrySnapshot,
+    /// Latest timestamped live MIDI Note On/Off telemetry (updated on the GUI thread).
+    pub last_note_event: Option<LiveNoteTelemetry>,
     /// Latest live phase/output/backpressure snapshot from `SoftwareModulatorEngine`.
     pub modulator_snapshot: ModulatorSnapshot,
     /// Edit commands produced by UI controls during the current frame.
@@ -149,6 +151,9 @@ pub struct HostUiContext<'a, D: SynthDevice> {
     /// Set to `true` when stale queued SysEx should be cleared before transmitting
     /// new toolbar packets (Reset, Load Patch, Sync Full — NOT Panic or partial syncs).
     pub clear_queue_requested: bool,
+    /// Set to `true` when pending commands represent a discrete atomic compound edit
+    /// that must record its own dedicated Undo checkpoint (bypassing the 500 ms coalesce window).
+    pub force_undo_checkpoint: bool,
     /// Specific parameters whose soft-takeover state was unlatched by manual UI edits.
     pub unlatched_params: Vec<D::ParamId>,
     /// Whether the 8-knob Context Bank soft-takeover state was unlatched this frame.
@@ -180,12 +185,14 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
             active_tab_id,
             host_bpm: DEFAULT_SMF_BPM,
             telemetry: TelemetrySnapshot::default(),
+            last_note_event: None,
             modulator_snapshot: ModulatorSnapshot::default(),
             pending_cmds: Vec::new(),
             pending_actions: Vec::new(),
             session: None,
             state_replaced: false,
             clear_queue_requested: false,
+            force_undo_checkpoint: false,
             unlatched_params: Vec::new(),
             unlatched_context_bank: false,
             unlatched_all: false,
@@ -256,10 +263,47 @@ impl<'a, D: SynthDevice> HostUiContext<'a, D> {
         self
     }
 
+    /// Attaches timestamped live MIDI / audition note telemetry for this frame.
+    #[inline]
+    pub fn with_live_note_event(mut self, last_note_event: Option<LiveNoteTelemetry>) -> Self {
+        self.last_note_event = last_note_event;
+        self
+    }
+
+    /// Read-only access to the inactive A/B comparison slot state (without duplicating storage).
+    #[inline]
+    pub fn ab_other_state(&self) -> Option<&D::State> {
+        self.session.as_deref().and_then(|s| s.ab.slot_b.as_ref())
+    }
+
     /// Enqueues a device edit command to be applied by the host after UI rendering.
     #[inline]
     pub fn push_cmd(&mut self, cmd: D::EditCmd) {
         self.pending_cmds.push(cmd);
+    }
+
+    /// Enqueues an atomic compound device edit command and requests a forced Undo checkpoint.
+    #[inline]
+    pub fn push_cmd_forced_undo(&mut self, cmd: D::EditCmd) {
+        self.pending_cmds.push(cmd);
+        self.force_undo_checkpoint = true;
+    }
+
+    /// Marks the start of a continuous UI drag gesture on the session's Undo history.
+    #[inline]
+    pub fn begin_undo_gesture(&mut self) {
+        let snapshot = self.persisted.device_state.clone();
+        if let Some(session) = self.session.as_deref_mut() {
+            session.history.begin_gesture(snapshot);
+        }
+    }
+
+    /// Marks the end of a continuous UI drag gesture on the session's Undo history.
+    #[inline]
+    pub fn end_undo_gesture(&mut self) {
+        if let Some(session) = self.session.as_deref_mut() {
+            session.history.end_gesture();
+        }
     }
 
     /// Records a high-level host action triggered during UI rendering.
@@ -3428,5 +3472,38 @@ mod tests {
             });
             out.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn host_ui_context_ab_live_note_forced_undo_and_gestures() {
+        let device = DummyDevice;
+        let mut persisted = HostPersistedState::for_device(&device, DummyState);
+        let mut learn = MidiLearnEngine::default();
+        let mut session: HostSessionState<DummyState> = HostSessionState::new();
+        let mut status = String::new();
+
+        session.ab.slot_b = Some(DummyState);
+        let live = LiveNoteTelemetry {
+            note: 60,
+            velocity: 100,
+            channel: 0,
+            gate_open: true,
+            note_on_seq: 1,
+            note_on_instant: std::time::Instant::now(),
+            note_off_instant: None,
+        };
+
+        let mut ctx = HostUiContext::new(&mut persisted, &mut learn, 0, &mut status)
+            .with_session(&mut session)
+            .with_live_note_event(Some(live));
+        assert!(ctx.ab_other_state().is_some());
+        assert_eq!(ctx.last_note_event.unwrap().note, 60);
+
+        ctx.begin_undo_gesture();
+        ctx.push_cmd_forced_undo(());
+        assert!(ctx.force_undo_checkpoint);
+        assert_eq!(ctx.pending_cmds.len(), 1);
+        ctx.end_undo_gesture();
+        assert!(session.history.can_undo());
     }
 }
