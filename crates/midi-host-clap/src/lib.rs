@@ -2569,9 +2569,39 @@ where
 
         dirty
     }
+}
 
+impl<D, U> NiceEguiApp for MidiHostEditor<D, U>
+where
+    D: SynthDevice + 'static,
+    U: SynthUi<D> + Default + Send + 'static,
+{
+    fn build(
+        &mut self,
+        egui_ctx: egui::Context,
+        nice_gui_ctx: GuiContext,
+        _frame: &mut nice_plug_egui::Frame,
+    ) -> Result<(), nice_plug_egui::baseview::HandlerError> {
+        midi_host_ui::apply_host_theme(&egui_ctx);
+        self.open_gui_ctx = Some(nice_gui_ctx);
+        Ok(())
+    }
+
+    fn editor_closed(&mut self) {
+        self.open_gui_ctx = None;
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
+        self.render_ui(ui);
+    }
+}
+
+impl<D, U> MidiHostEditor<D, U>
+where
+    D: SynthDevice + 'static,
+    U: SynthUi<D> + Default + Send + 'static,
+{
     /// Renders a single editor UI frame into `ui` (shared by `NiceEguiApp::ui` and headless tests).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn render_ui(&mut self, ui: &mut egui::Ui) {
         if self.device.supports_hardware_pull() && !self.hw_ports_scanned {
             self.refresh_hw_in_ports();
@@ -2984,31 +3014,6 @@ where
         if state_dirty {
             self.persist_state_to_params();
         }
-    }
-}
-
-impl<D, U> NiceEguiApp for MidiHostEditor<D, U>
-where
-    D: SynthDevice + 'static,
-    U: SynthUi<D> + Default + Send + 'static,
-{
-    fn build(
-        &mut self,
-        egui_ctx: egui::Context,
-        nice_gui_ctx: GuiContext,
-        _frame: &mut nice_plug_egui::Frame,
-    ) -> Result<(), nice_plug_egui::baseview::HandlerError> {
-        midi_host_ui::apply_host_theme(&egui_ctx);
-        self.open_gui_ctx = Some(nice_gui_ctx);
-        Ok(())
-    }
-
-    fn editor_closed(&mut self) {
-        self.open_gui_ctx = None;
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
-        self.render_ui(ui);
     }
 }
 

@@ -690,7 +690,60 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
             }
         }
     }
+}
 
+impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
+    for StandaloneApp<D, U>
+{
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Ok(mut guard) = self.engine.lock() {
+            if guard.egui_ctx.is_none() {
+                guard.egui_ctx = Some(ctx.clone());
+            }
+            let tab = self.device_ui.active_tab_id();
+            if guard.active_tab_id != tab {
+                guard.active_tab_id = tab;
+                guard.learn.unlatch_context_bank();
+            }
+            let cooldown = guard.persisted.sysex_cooldown_ms;
+            guard.queue.set_cooldown_ms(cooldown);
+            guard.tick_and_drain();
+            if let Some(prev_hw_state) = guard.pending_hw_undo_prev.take() {
+                self.session
+                    .history
+                    .push_undo_checkpoint_forced(prev_hw_state);
+            }
+            if let Some(notice) = guard.last_learn_notice.take() {
+                self.status_text = notice;
+            }
+            if let Some(err) = guard.last_error.take() {
+                self.status_text = err;
+            }
+            let pull_ms = guard.pending_pull_deadline.map(|d| {
+                d.saturating_duration_since(Instant::now())
+                    .as_millis()
+                    .min(u128::from(u32::MAX)) as u32
+            });
+            let next_ms = [
+                guard.queue.next_ready_in_ms(),
+                guard.audition.next_due_in_ms(),
+                pull_ms,
+            ]
+            .into_iter()
+            .flatten()
+            .min();
+            if let Some(wait_ms) = next_ms {
+                ctx.request_repaint_after(Duration::from_millis(u64::from(wait_ms.max(4))));
+            }
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.render_app_ui(ui);
+    }
+}
+
+impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> StandaloneApp<D, U> {
     /// Renders a single standalone UI frame into `ui` (shared by `eframe::App::ui` and headless tests).
     fn render_app_ui(&mut self, ui: &mut egui::Ui) {
         let mut pending_cmds = Vec::new();
@@ -1083,57 +1136,6 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
     }
 }
 
-impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
-    for StandaloneApp<D, U>
-{
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if let Ok(mut guard) = self.engine.lock() {
-            if guard.egui_ctx.is_none() {
-                guard.egui_ctx = Some(ctx.clone());
-            }
-            let tab = self.device_ui.active_tab_id();
-            if guard.active_tab_id != tab {
-                guard.active_tab_id = tab;
-                guard.learn.unlatch_context_bank();
-            }
-            let cooldown = guard.persisted.sysex_cooldown_ms;
-            guard.queue.set_cooldown_ms(cooldown);
-            guard.tick_and_drain();
-            if let Some(prev_hw_state) = guard.pending_hw_undo_prev.take() {
-                self.session
-                    .history
-                    .push_undo_checkpoint_forced(prev_hw_state);
-            }
-            if let Some(notice) = guard.last_learn_notice.take() {
-                self.status_text = notice;
-            }
-            if let Some(err) = guard.last_error.take() {
-                self.status_text = err;
-            }
-            let pull_ms = guard.pending_pull_deadline.map(|d| {
-                d.saturating_duration_since(Instant::now())
-                    .as_millis()
-                    .min(u128::from(u32::MAX)) as u32
-            });
-            let next_ms = [
-                guard.queue.next_ready_in_ms(),
-                guard.audition.next_due_in_ms(),
-                pull_ms,
-            ]
-            .into_iter()
-            .flatten()
-            .min();
-            if let Some(wait_ms) = next_ms {
-                ctx.request_repaint_after(Duration::from_millis(u64::from(wait_ms.max(4))));
-            }
-        }
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.render_app_ui(ui);
-    }
-}
-
 fn desktop_app_id(clap_id: &str) -> String {
     let slug = clap_id
         .strip_prefix("com.soundeasel.")
@@ -1372,6 +1374,14 @@ mod tests {
 
     #[test]
     fn standalone_app_render_tracks_live_note_and_forced_undo() {
+        let mut q = OutboundQueue::new(0);
+        let mut s = [0u8; 2];
+        assert_eq!(TestDev.vendor(), "SoundEasel");
+        assert_eq!(TestDev.get_param_norm(&s, &0), Some(0.0));
+        TestDev.set_param_norm(&mut s, &0, 0.5, &mut q);
+        TestDev.reset_messages(&s, &mut q);
+        TestDev.sync_diff(&s, &mut q);
+
         let mut app = StandaloneApp::<TestDev, TestStandaloneUi>::new(TestDev);
         if let Ok(mut guard) = app.engine.lock() {
             guard.voices.observe_midi(&[0x90, 60, 100]);

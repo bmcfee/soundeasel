@@ -972,17 +972,8 @@ pub fn compute_sidebands(
     merged
 }
 
-/// Classifies overall spectral harmonicity from amplitude-weighted cent deviation
-/// to integer harmonics (`<= 5c` Harmonic, `5..=30c` DetunedChorus, `> 30c` Inharmonic).
-pub fn classify_harmonicity(sidebands: &[SidebandComponent]) -> HarmonicityClass {
-    let mut sum_w = 0.0f32;
-    let mut sum_wc = 0.0f32;
-    for s in sidebands {
-        if s.amplitude > 0.0 && s.cents_from_harmonic.is_finite() {
-            sum_w += s.amplitude;
-            sum_wc += s.amplitude * s.cents_from_harmonic.abs();
-        }
-    }
+#[inline]
+fn classify_weighted_cents(sum_w: f32, sum_wc: f32) -> HarmonicityClass {
     if sum_w <= 1e-6 {
         return HarmonicityClass::Harmonic;
     }
@@ -994,6 +985,20 @@ pub fn classify_harmonicity(sidebands: &[SidebandComponent]) -> HarmonicityClass
     } else {
         HarmonicityClass::Inharmonic
     }
+}
+
+/// Classifies overall spectral harmonicity from amplitude-weighted cent deviation
+/// to integer harmonics (`<= 5c` Harmonic, `5..=30c` DetunedChorus, `> 30c` Inharmonic).
+pub fn classify_harmonicity(sidebands: &[SidebandComponent]) -> HarmonicityClass {
+    let mut sum_w = 0.0f32;
+    let mut sum_wc = 0.0f32;
+    for s in sidebands {
+        if s.amplitude > 0.0 && s.cents_from_harmonic.is_finite() {
+            sum_w += s.amplitude;
+            sum_wc += s.amplitude * s.cents_from_harmonic.abs();
+        }
+    }
+    classify_weighted_cents(sum_w, sum_wc)
 }
 
 /// Classifies overall spectral harmonicity directly from [`SignalTreeStem`] entries
@@ -1011,17 +1016,7 @@ pub fn classify_signal_tree_harmonicity(stems: &[SignalTreeStem]) -> Harmonicity
             }
         }
     }
-    if sum_w <= 1e-6 {
-        return HarmonicityClass::Harmonic;
-    }
-    let avg_cents = sum_wc / sum_w;
-    if avg_cents <= 5.0 {
-        HarmonicityClass::Harmonic
-    } else if avg_cents <= 30.0 {
-        HarmonicityClass::DetunedChorus
-    } else {
-        HarmonicityClass::Inharmonic
-    }
+    classify_weighted_cents(sum_w, sum_wc)
 }
 
 /// Maps a frequency ratio `0.5x..=32.0x` logarithmically onto `[0.0, 1.0]`.

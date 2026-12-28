@@ -1984,55 +1984,229 @@ mod tests {
     use midi_host_core::{BindingBadge, HostPersistedState, MidiLearnEngine};
     use midi_host_ui::HostSessionState;
 
-    #[allow(clippy::too_many_arguments)]
-    fn run_tree_frame(
-        egui_ctx: &egui::Context,
-        dev: &RefaceDx,
-        persisted: &mut HostPersistedState<RefaceDx>,
-        learn: &mut MidiLearnEngine<RefaceDxParamId>,
-        session: &mut HostSessionState<RefaceDxState>,
-        cfg: &mut DxSignalTreeConfig,
-        scrubber: f32,
-        external_hovered: Option<u8>,
-        momentary_diff: bool,
-        events: Vec<egui::Event>,
+    struct TreeTestHarness {
+        egui_ctx: egui::Context,
+        dev: RefaceDx,
+        persisted: HostPersistedState<RefaceDx>,
+        learn: MidiLearnEngine<RefaceDxParamId>,
+        session: HostSessionState<RefaceDxState>,
+        cfg: DxSignalTreeConfig,
         time: f64,
-    ) -> (SignalTreeOutput, Vec<RefaceDxCmd>) {
-        let mut status = String::new();
-        let mut res = SignalTreeOutput::default();
-        let mut cmds = Vec::new();
-        let vp = Vec2::new(620.0, 560.0);
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
-            events,
-            time: Some(time),
-            ..Default::default()
-        };
-        let mut out = egui_ctx.run_ui(input, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let mut hctx = HostUiContext::new(persisted, learn, 0, &mut status)
-                    .with_session(session)
-                    .with_hw_sync_feedback(
-                        Some((RefaceDxParamId::OpLevel(0), std::time::Instant::now())),
-                        Some(std::time::Instant::now()),
+    }
+
+    impl TreeTestHarness {
+        fn new(state: RefaceDxState) -> Self {
+            let dev = RefaceDx::new();
+            let persisted = HostPersistedState::for_device(&dev, state);
+            Self {
+                egui_ctx: egui::Context::default(),
+                dev,
+                persisted,
+                learn: MidiLearnEngine::default(),
+                session: HostSessionState::new(),
+                cfg: DxSignalTreeConfig::default(),
+                time: 0.0,
+            }
+        }
+
+        fn frame(
+            &mut self,
+            scrubber: f32,
+            external_hovered: Option<u8>,
+            momentary_diff: bool,
+            events: Vec<egui::Event>,
+        ) -> (SignalTreeOutput, Vec<RefaceDxCmd>) {
+            let t = self.time;
+            self.time += 0.02;
+            let mut status = String::new();
+            let mut res = SignalTreeOutput::default();
+            let mut cmds = Vec::new();
+            let vp = Vec2::new(620.0, 560.0);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+                events,
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = self.egui_ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut hctx =
+                        HostUiContext::new(&mut self.persisted, &mut self.learn, 0, &mut status)
+                            .with_session(&mut self.session)
+                            .with_hw_sync_feedback(
+                                Some((RefaceDxParamId::OpLevel(0), std::time::Instant::now())),
+                                Some(std::time::Instant::now()),
+                            );
+                    res = render_pitch_aligned_signal_tree(
+                        ui,
+                        &self.dev,
+                        &mut hctx,
+                        &mut self.cfg,
+                        1.5,
+                        scrubber,
+                        external_hovered,
+                        momentary_diff,
+                        580.0,
+                        440.0,
                     );
-                res = render_pitch_aligned_signal_tree(
-                    ui,
-                    dev,
-                    &mut hctx,
-                    cfg,
-                    1.5,
-                    scrubber,
-                    external_hovered,
-                    momentary_diff,
-                    580.0,
-                    440.0,
-                );
-                cmds = hctx.pending_cmds;
+                    cmds = hctx.pending_cmds;
+                });
             });
-        });
-        out.textures_delta.clear();
-        (res, cmds)
+            out.textures_delta.clear();
+            (res, cmds)
+        }
+
+        fn click(
+            &mut self,
+            pos: Pos2,
+            mods: egui::Modifiers,
+        ) -> (SignalTreeOutput, Vec<RefaceDxCmd>) {
+            let has_mods = mods != egui::Modifiers::NONE;
+            let mut press = Vec::new();
+            if has_mods {
+                press.push(egui::Event::ModifiersChanged(mods));
+            }
+            press.push(egui::Event::PointerMoved(pos));
+            press.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: mods,
+            });
+            let release = vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: mods,
+            }];
+            let (_, mut cmds) = self.frame(0.25, None, false, press);
+            let (mut last, c) = self.frame(0.25, None, false, release);
+            cmds.extend(c);
+            if has_mods {
+                let (o, c) = self.frame(
+                    0.25,
+                    None,
+                    false,
+                    vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)],
+                );
+                last = o;
+                cmds.extend(c);
+            }
+            (last, cmds)
+        }
+
+        fn drag(
+            &mut self,
+            from: Pos2,
+            to: Pos2,
+            mods: egui::Modifiers,
+        ) -> (SignalTreeOutput, Vec<RefaceDxCmd>) {
+            let has_mods = mods != egui::Modifiers::NONE;
+            let mut press = Vec::new();
+            if has_mods {
+                press.push(egui::Event::ModifiersChanged(mods));
+            }
+            press.push(egui::Event::PointerMoved(from));
+            press.push(egui::Event::PointerButton {
+                pos: from,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: mods,
+            });
+            let (_, mut cmds) = self.frame(0.25, None, false, press);
+            let (_, c1) = self.frame(0.25, None, false, vec![egui::Event::PointerMoved(to)]);
+            cmds.extend(c1);
+            let (mut last, c2) = self.frame(
+                0.25,
+                None,
+                false,
+                vec![egui::Event::PointerButton {
+                    pos: to,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: mods,
+                }],
+            );
+            cmds.extend(c2);
+            if has_mods {
+                let (o, c3) = self.frame(
+                    0.25,
+                    None,
+                    false,
+                    vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)],
+                );
+                last = o;
+                cmds.extend(c3);
+            }
+            (last, cmds)
+        }
+
+        fn double_click(&mut self, pos: Pos2) -> Vec<RefaceDxCmd> {
+            let mut cmds = Vec::new();
+            for evs in [
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ] {
+                let (_, c) = self.frame(0.25, None, false, evs);
+                cmds.extend(c);
+            }
+            cmds
+        }
+
+        fn open_ctx_menu(&mut self, pos: Pos2) -> SignalTreeOutput {
+            let _ = self.frame(
+                0.25,
+                None,
+                false,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Secondary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            let _ = self.frame(
+                0.25,
+                None,
+                false,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            // Settle frame so egui's popup Area lays out its buttons.
+            self.frame(0.25, None, false, vec![]).0
+        }
     }
 
     #[test]
@@ -2088,7 +2262,6 @@ mod tests {
 
     #[test]
     fn signal_tree_covers_modes_ghosts_node_drags_wheel_dblclick_context_and_stems() {
-        let dev = RefaceDx::new();
         let mut st = RefaceDxState::default();
         st.set_param(RefaceDxParamId::Algorithm, 3); // ALGO 4
         st.set_param(RefaceDxParamId::OpLevel(0), 120);
@@ -2110,13 +2283,11 @@ mod tests {
         other.set_param(RefaceDxParamId::OpFreqCoarse(1), 5);
         other.set_param(RefaceDxParamId::OpLevel(1), 40);
 
-        let mut persisted = HostPersistedState::for_device(&dev, st);
-        let mut learn = MidiLearnEngine::default();
-        let mut session = HostSessionState::new();
-        session.ab.slot_b = Some(other);
+        let mut h = TreeTestHarness::new(st);
+        h.session.ab.slot_b = Some(other);
 
         // 1. Matrix render with dB, Hz axis, FirstOrder, foldovers hidden, preview_algo, diff ghosts, isolated op
-        let mut cfg = DxSignalTreeConfig {
+        h.cfg = DxSignalTreeConfig {
             db_scale: true,
             show_hz_axis: true,
             sideband_mode: SidebandMode::FirstOrder,
@@ -2127,63 +2298,32 @@ mod tests {
             isolated_op: Some(1),
             ..Default::default()
         };
-        let egui_ctx = egui::Context::default();
-        let (out1, _) = run_tree_frame(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            0.25,
-            Some(0),
-            true,
-            vec![],
-            0.0,
-        );
+        let (out1, _) = h.frame(0.25, Some(0), true, vec![]);
         assert!(out1.card_rect.is_positive());
 
         // 2. Compound mode with Lin + Ratio + All active + node interactions
-        persisted
+        h.persisted
             .device_state
             .set_param(RefaceDxParamId::OpEnabled(3), 1);
-        persisted
+        h.persisted
             .device_state
             .set_param(RefaceDxParamId::OpFreqMode(3), 0);
-        persisted
+        h.persisted
             .device_state
             .set_param(RefaceDxParamId::OpFreqCoarse(3), 2);
-        persisted
+        h.persisted
             .device_state
             .set_param(RefaceDxParamId::OpFreqMode(2), 0);
-        persisted
+        h.persisted
             .device_state
             .set_param(RefaceDxParamId::OpFreqCoarse(2), 3);
-        cfg = DxSignalTreeConfig::default();
+        h.cfg = DxSignalTreeConfig::default();
 
-        let (out2, _) = run_tree_frame(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            0.25,
-            None,
-            false,
-            vec![],
-            0.05,
-        );
+        let (out2, _) = h.frame(0.25, None, false, vec![]);
 
         // Hover node 1 + mouse wheel feedback step
         let op2_pt = out2.node_rects[1].center();
-        let (_, wheel_cmds) = run_tree_frame(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
+        let (_, wheel_cmds) = h.frame(
             0.25,
             None,
             false,
@@ -2197,7 +2337,6 @@ mod tests {
                     modifiers: egui::Modifiers::NONE,
                 },
             ],
-            0.10,
         );
         assert!(wheel_cmds
             .iter()
@@ -2205,44 +2344,11 @@ mod tests {
 
         // Vertical drag on node 0 -> OpLevel(0)
         let op1_pt = out2.node_rects[0].center();
-        let op1_up = Pos2::new(op1_pt.x, op1_pt.y - 30.0);
-        let mut vert_cmds = Vec::new();
-        for (k, evs) in [
-            vec![
-                egui::Event::PointerMoved(op1_pt),
-                egui::Event::PointerButton {
-                    pos: op1_pt,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-            vec![egui::Event::PointerMoved(op1_up)],
-            vec![egui::Event::PointerButton {
-                pos: op1_up,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let (_, c) = run_tree_frame(
-                &egui_ctx,
-                &dev,
-                &mut persisted,
-                &mut learn,
-                &mut session,
-                &mut cfg,
-                0.25,
-                None,
-                false,
-                evs,
-                0.15 + k as f64 * 0.03,
-            );
-            vert_cmds.extend(c);
-        }
+        let (_, vert_cmds) = h.drag(
+            op1_pt,
+            Pos2::new(op1_pt.x, op1_pt.y - 30.0),
+            egui::Modifiers::NONE,
+        );
         assert!(vert_cmds.iter().any(|c| matches!(
             c,
             RefaceDxCmd::SetParam {
@@ -2252,55 +2358,7 @@ mod tests {
         )));
 
         // Double-click node 2 -> toggles OpEnabled(2)
-        let op3_pt = out2.node_rects[2].center();
-        let mut dbl_cmds = Vec::new();
-        for (k, evs) in [
-            vec![
-                egui::Event::PointerMoved(op3_pt),
-                egui::Event::PointerButton {
-                    pos: op3_pt,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-            vec![egui::Event::PointerButton {
-                pos: op3_pt,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            vec![egui::Event::PointerButton {
-                pos: op3_pt,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            vec![egui::Event::PointerButton {
-                pos: op3_pt,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let (_, c) = run_tree_frame(
-                &egui_ctx,
-                &dev,
-                &mut persisted,
-                &mut learn,
-                &mut session,
-                &mut cfg,
-                0.25,
-                None,
-                false,
-                evs,
-                0.30 + k as f64 * 0.02,
-            );
-            dbl_cmds.extend(c);
-        }
+        let dbl_cmds = h.double_click(out2.node_rects[2].center());
         assert!(dbl_cmds.iter().any(|c| matches!(
             c,
             RefaceDxCmd::SetParam {
@@ -2309,218 +2367,37 @@ mod tests {
             }
         )));
 
-        // Hover Carrier stem & drag vertically -> OpLevel(0), plus hover Direct/Compound stems
+        // Hover Carrier stem & drag vertically -> OpLevel(0)
         let carrier_tip = out2
             .stem_points
             .iter()
             .find(|(_, s)| s.kind == StemKind::Carrier)
             .map(|(p, _)| *p)
             .expect("carrier stem present");
-        let _ = run_tree_frame(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
+        let _ = h.frame(
             0.25,
             None,
             false,
             vec![egui::Event::PointerMoved(carrier_tip)],
-            0.42,
         );
-        let carrier_dn = Pos2::new(carrier_tip.x, carrier_tip.y + 35.0);
-        let mut car_drag_cmds = Vec::new();
-        for (k, evs) in [
-            vec![egui::Event::PointerButton {
-                pos: carrier_tip,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            vec![egui::Event::PointerMoved(carrier_dn)],
-            vec![egui::Event::PointerButton {
-                pos: carrier_dn,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let (_, c) = run_tree_frame(
-                &egui_ctx,
-                &dev,
-                &mut persisted,
-                &mut learn,
-                &mut session,
-                &mut cfg,
-                0.25,
-                None,
-                false,
-                evs,
-                0.45 + k as f64 * 0.03,
-            );
-            car_drag_cmds.extend(c);
-        }
+        let (_, car_drag_cmds) = h.drag(
+            carrier_tip,
+            Pos2::new(carrier_tip.x, carrier_tip.y + 35.0),
+            egui::Modifiers::NONE,
+        );
         assert!(car_drag_cmds
             .iter()
             .any(|c| matches!(c, RefaceDxCmd::SetParams(_))));
 
-        #[allow(clippy::too_many_arguments)]
-        fn click_at(
-            egui_ctx: &egui::Context,
-            dev: &RefaceDx,
-            persisted: &mut HostPersistedState<RefaceDx>,
-            learn: &mut MidiLearnEngine<RefaceDxParamId>,
-            session: &mut HostSessionState<RefaceDxState>,
-            cfg: &mut DxSignalTreeConfig,
-            t_base: f64,
-            pos: Pos2,
-            mods: egui::Modifiers,
-        ) -> (SignalTreeOutput, Vec<RefaceDxCmd>) {
-            let mut last = SignalTreeOutput::default();
-            let mut cmds = Vec::new();
-            for (k, evs) in [
-                vec![
-                    egui::Event::ModifiersChanged(mods),
-                    egui::Event::PointerMoved(pos),
-                    egui::Event::PointerButton {
-                        pos,
-                        button: egui::PointerButton::Primary,
-                        pressed: true,
-                        modifiers: mods,
-                    },
-                ],
-                vec![egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: mods,
-                }],
-                vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)],
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let (o, c) = run_tree_frame(
-                    egui_ctx,
-                    dev,
-                    persisted,
-                    learn,
-                    session,
-                    cfg,
-                    0.25,
-                    None,
-                    false,
-                    evs,
-                    t_base + k as f64 * 0.015,
-                );
-                last = o;
-                cmds.extend(c);
-            }
-            (last, cmds)
-        }
-
-        #[allow(clippy::too_many_arguments)]
-        fn open_ctx_menu(
-            egui_ctx: &egui::Context,
-            dev: &RefaceDx,
-            persisted: &mut HostPersistedState<RefaceDx>,
-            learn: &mut MidiLearnEngine<RefaceDxParamId>,
-            session: &mut HostSessionState<RefaceDxState>,
-            cfg: &mut DxSignalTreeConfig,
-            op1_pt: Pos2,
-            t_base: f64,
-        ) -> SignalTreeOutput {
-            let mut last = SignalTreeOutput::default();
-            for (k, evs) in [
-                vec![
-                    egui::Event::PointerMoved(op1_pt),
-                    egui::Event::PointerButton {
-                        pos: op1_pt,
-                        button: egui::PointerButton::Secondary,
-                        pressed: true,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-                vec![egui::Event::PointerButton {
-                    pos: op1_pt,
-                    button: egui::PointerButton::Secondary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                }],
-                vec![],
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let (o, _) = run_tree_frame(
-                    egui_ctx,
-                    dev,
-                    persisted,
-                    learn,
-                    session,
-                    cfg,
-                    0.25,
-                    None,
-                    false,
-                    evs,
-                    t_base + k as f64 * 0.015,
-                );
-                last = o;
-            }
-            last
-        }
-
         // Quick-pick "0.5x Sub", "Fixed Hz", and Learn triggers
-        let menu1 = open_ctx_menu(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            op1_pt,
-            0.60,
-        );
-        let (_, qp_cmds) = click_at(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            0.64,
-            menu1.ctx_menu_items[0].center(),
-            egui::Modifiers::NONE,
-        );
+        let menu1 = h.open_ctx_menu(op1_pt);
+        let (_, qp_cmds) = h.click(menu1.ctx_menu_items[0].center(), egui::Modifiers::NONE);
         assert!(qp_cmds
             .iter()
             .any(|c| matches!(c, RefaceDxCmd::SetParams(_))));
 
-        let menu2 = open_ctx_menu(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            op1_pt,
-            0.70,
-        );
-        let (_, fix_cmds) = click_at(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            0.74,
-            menu2.ctx_menu_items[1].center(),
-            egui::Modifiers::NONE,
-        );
+        let menu2 = h.open_ctx_menu(op1_pt);
+        let (_, fix_cmds) = h.click(menu2.ctx_menu_items[1].center(), egui::Modifiers::NONE);
         assert!(fix_cmds.iter().any(|c| matches!(
             c,
             RefaceDxCmd::SetParam {
@@ -2529,122 +2406,31 @@ mod tests {
             }
         )));
 
-        let menu3 = open_ctx_menu(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            op1_pt,
-            0.80,
-        );
-        let _ = click_at(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            0.84,
-            menu3.ctx_menu_items[2].center(),
-            egui::Modifiers::NONE,
-        );
-        assert_eq!(learn.armed_param(), Some(&RefaceDxParamId::OpFreqCoarse(0)));
-        learn.cancel_learn();
-
-        let menu4 = open_ctx_menu(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            op1_pt,
-            0.90,
-        );
-        let _ = click_at(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            0.94,
-            menu4.ctx_menu_items[3].center(),
-            egui::Modifiers::NONE,
-        );
+        let menu3 = h.open_ctx_menu(op1_pt);
+        let _ = h.click(menu3.ctx_menu_items[2].center(), egui::Modifiers::NONE);
         assert_eq!(
-            learn.armed_param(),
+            h.learn.armed_param(),
+            Some(&RefaceDxParamId::OpFreqCoarse(0))
+        );
+        h.learn.cancel_learn();
+
+        let menu4 = h.open_ctx_menu(op1_pt);
+        let _ = h.click(menu4.ctx_menu_items[3].center(), egui::Modifiers::NONE);
+        assert_eq!(
+            h.learn.armed_param(),
             Some(&RefaceDxParamId::OpFeedbackLevel(0))
         );
-        learn.cancel_learn();
+        h.learn.cancel_learn();
 
         // Click Row A isolation pill + All button, and drag pill 0 -> pill 1 (Swap + Alt Copy)
-        let (_, _) = click_at(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            1.00,
-            out2.op_pills[0].center(),
-            egui::Modifiers::NONE,
-        );
-        assert_eq!(cfg.isolated_op, Some(0));
-        let (_, _) = click_at(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            1.05,
-            out2.all_btn.center(),
-            egui::Modifiers::NONE,
-        );
-        assert_eq!(cfg.isolated_op, None);
+        let _ = h.click(out2.op_pills[0].center(), egui::Modifiers::NONE);
+        assert_eq!(h.cfg.isolated_op, Some(0));
+        let _ = h.click(out2.all_btn.center(), egui::Modifiers::NONE);
+        assert_eq!(h.cfg.isolated_op, None);
 
         let p0 = out2.op_pills[0].center();
         let p1 = out2.op_pills[1].center();
-        let mut swap_cmds = Vec::new();
-        for (k, evs) in [
-            vec![
-                egui::Event::PointerMoved(p0),
-                egui::Event::PointerButton {
-                    pos: p0,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-            vec![egui::Event::PointerMoved(p1)],
-            vec![egui::Event::PointerButton {
-                pos: p1,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let (_, c) = run_tree_frame(
-                &egui_ctx,
-                &dev,
-                &mut persisted,
-                &mut learn,
-                &mut session,
-                &mut cfg,
-                0.25,
-                None,
-                false,
-                evs,
-                1.10 + k as f64 * 0.02,
-            );
-            swap_cmds.extend(c);
-        }
+        let (_, swap_cmds) = h.drag(p0, p1, egui::Modifiers::NONE);
         assert!(swap_cmds
             .iter()
             .any(|c| matches!(c, RefaceDxCmd::SwapOperators { a: 0, b: 1 })));
@@ -2653,158 +2439,34 @@ mod tests {
             alt: true,
             ..Default::default()
         };
-        let mut copy_cmds = Vec::new();
-        for (k, evs) in [
-            vec![
-                egui::Event::ModifiersChanged(alt_mod),
-                egui::Event::PointerMoved(p0),
-                egui::Event::PointerButton {
-                    pos: p0,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: alt_mod,
-                },
-            ],
-            vec![egui::Event::PointerMoved(p1)],
-            vec![egui::Event::PointerButton {
-                pos: p1,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: alt_mod,
-            }],
-            vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let (_, c) = run_tree_frame(
-                &egui_ctx,
-                &dev,
-                &mut persisted,
-                &mut learn,
-                &mut session,
-                &mut cfg,
-                0.25,
-                None,
-                false,
-                evs,
-                1.20 + k as f64 * 0.02,
-            );
-            copy_cmds.extend(c);
-        }
+        let (_, copy_cmds) = h.drag(p0, p1, alt_mod);
         assert!(copy_cmds
             .iter()
             .any(|c| matches!(c, RefaceDxCmd::CopyOperator { src: 0, dst: 1 })));
 
         // Click all 8 Row B toggles
-        for (idx, rect) in out2.row_b_btns.iter().enumerate() {
-            let _ = click_at(
-                &egui_ctx,
-                &dev,
-                &mut persisted,
-                &mut learn,
-                &mut session,
-                &mut cfg,
-                1.30 + idx as f64 * 0.04,
-                rect.center(),
-                egui::Modifiers::NONE,
-            );
+        for rect in out2.row_b_btns {
+            let _ = h.click(rect.center(), egui::Modifiers::NONE);
         }
 
         // Open ALGO selector popup, settle 1 frame, hover tile 11 (preview_algo), click tile 0, reopen & Shift+Click tile 11
-        let _ = click_at(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            1.70,
-            out2.algo_btn.center(),
-            egui::Modifiers::NONE,
-        );
-        let (opened_algo, _) = run_tree_frame(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            0.25,
-            None,
-            false,
-            vec![],
-            1.73,
-        );
+        let _ = h.click(out2.algo_btn.center(), egui::Modifiers::NONE);
+        let (opened_algo, _) = h.frame(0.25, None, false, vec![]);
         let tile11 = opened_algo.algo_tiles[11].center();
         let tile0 = opened_algo.algo_tiles[0].center();
-        let _ = run_tree_frame(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            0.25,
-            None,
-            false,
-            vec![egui::Event::PointerMoved(tile11)],
-            1.74,
-        );
-        assert_eq!(cfg.preview_algo, Some(11));
+        let _ = h.frame(0.25, None, false, vec![egui::Event::PointerMoved(tile11)]);
+        assert_eq!(h.cfg.preview_algo, Some(11));
 
-        let (_, algo0_cmds) = click_at(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            1.78,
-            tile0,
-            egui::Modifiers::NONE,
-        );
+        let (_, algo0_cmds) = h.click(tile0, egui::Modifiers::NONE);
         assert!(algo0_cmds.contains(&RefaceDxCmd::SetAlgorithm(0)));
 
-        let _ = click_at(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            1.90,
-            out2.algo_btn.center(),
-            egui::Modifiers::NONE,
-        );
-        let (opened_algo2, _) = run_tree_frame(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            0.25,
-            None,
-            false,
-            vec![],
-            1.96,
-        );
+        let _ = h.click(out2.algo_btn.center(), egui::Modifiers::NONE);
+        let (opened_algo2, _) = h.frame(0.25, None, false, vec![]);
         let shift_mod = egui::Modifiers {
             shift: true,
             ..Default::default()
         };
-        let (_, role_cmds) = click_at(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            2.00,
-            opened_algo2.algo_tiles[11].center(),
-            shift_mod,
-        );
+        let (_, role_cmds) = h.click(opened_algo2.algo_tiles[11].center(), shift_mod);
         assert!(role_cmds.iter().any(|c| matches!(
             c,
             RefaceDxCmd::RoleSafeSwitchAlgorithm {
@@ -2814,64 +2476,19 @@ mod tests {
         )));
 
         // Horizontal drag in Fixed Hz mode exercises fixed_hz_to_coarse_fine path in encode_op_freq_cmds
-        persisted
+        h.persisted
             .device_state
             .set_param(RefaceDxParamId::OpFreqMode(0), 1);
-        persisted
+        h.persisted
             .device_state
             .set_param(RefaceDxParamId::OpFreqCoarse(0), 2);
-        let (fixed_out, _) = run_tree_frame(
-            &egui_ctx,
-            &dev,
-            &mut persisted,
-            &mut learn,
-            &mut session,
-            &mut cfg,
-            0.25,
-            None,
-            false,
-            vec![],
-            2.10,
-        );
+        let (fixed_out, _) = h.frame(0.25, None, false, vec![]);
         let f0_pt = fixed_out.node_rects[0].center();
-        let f0_right = Pos2::new(f0_pt.x + 50.0, f0_pt.y);
-        let mut fixed_cmds = Vec::new();
-        for (k, evs) in [
-            vec![
-                egui::Event::PointerMoved(f0_pt),
-                egui::Event::PointerButton {
-                    pos: f0_pt,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-            vec![egui::Event::PointerMoved(f0_right)],
-            vec![egui::Event::PointerButton {
-                pos: f0_right,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let (_, c) = run_tree_frame(
-                &egui_ctx,
-                &dev,
-                &mut persisted,
-                &mut learn,
-                &mut session,
-                &mut cfg,
-                0.25,
-                None,
-                false,
-                evs,
-                2.15 + k as f64 * 0.02,
-            );
-            fixed_cmds.extend(c);
-        }
+        let (_, fixed_cmds) = h.drag(
+            f0_pt,
+            Pos2::new(f0_pt.x + 50.0, f0_pt.y),
+            egui::Modifiers::NONE,
+        );
         assert!(fixed_cmds
             .iter()
             .any(|c| matches!(c, RefaceDxCmd::SetParams(_))));
