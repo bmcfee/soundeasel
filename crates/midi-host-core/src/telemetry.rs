@@ -589,5 +589,39 @@ mod tests {
         let snap6 = wt.snapshot(0, &v);
         let t4 = t3 + std::time::Duration::from_millis(20);
         assert!(!tracker.update_at(&snap6, None, t4).unwrap().gate_open);
+
+        // Cover LiveNoteTracker::update() wrapper, note_off(ch), CC 120, all_notes_off(),
+        // single-frame Note On+Off collapse, and fallback gate close without off_seq change
+        v.observe_midi(&[0x91, 60, 100]);
+        let snap_on = wt.snapshot(0, &v);
+        assert!(tracker.update(&snap_on, None).unwrap().gate_open);
+        let mut snap_dropped = snap_on;
+        snap_dropped.last_note_gate_open = false;
+        assert!(
+            !tracker
+                .update_at(&snap_dropped, None, t4)
+                .unwrap()
+                .gate_open
+        );
+
+        // Collapsed single-frame tap (on_seq jumped while gate_open == false)
+        v.observe_midi(&[0x91, 62, 90]);
+        v.observe_midi(&[0x81, 62, 0]);
+        let snap_tap = wt.snapshot(0, &v);
+        let ev_tap = tracker.update_at(&snap_tap, None, t4).unwrap();
+        assert_eq!(ev_tap.note, 62);
+        assert!(!ev_tap.gate_open);
+        assert_eq!(ev_tap.note_off_instant, Some(t4));
+
+        // CC 120 All Sound Off + note_off(ch) + all_notes_off()
+        v.observe_midi(&[0x93, 65, 100]);
+        v.note_off(3);
+        v.observe_midi(&[0xB3, 120, 0]);
+        v.observe_midi(&[0x94, 70, 100]);
+        v.all_notes_off();
+        assert_eq!(v.total_held_voices, 0);
+        assert!(!v.last_note_gate_open);
+        let empty_packed = pack_note_telemetry_u64(&TelemetrySnapshot::default());
+        assert_eq!(unpack_note_telemetry_u64(empty_packed).0, None);
     }
 }

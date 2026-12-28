@@ -48,6 +48,18 @@ pub struct EnvPlotOutput {
     pub ruler_rect: Rect,
     pub handle_rects: [Rect; 4],
     pub hovered_op: Option<u8>,
+    #[cfg(test)]
+    pub row1_toggles: [Rect; 4],
+    #[cfg(test)]
+    pub op_chips: [Rect; 4],
+    #[cfg(test)]
+    pub archetype_btn: Rect,
+    #[cfg(test)]
+    pub archetype_first_item: Rect,
+    #[cfg(test)]
+    pub copy_eg_btn: Rect,
+    #[cfg(test)]
+    pub copy_eg_items: [Rect; 3],
 }
 
 impl Default for EnvPlotOutput {
@@ -58,6 +70,18 @@ impl Default for EnvPlotOutput {
             ruler_rect: Rect::NOTHING,
             handle_rects: [Rect::NOTHING; 4],
             hovered_op: None,
+            #[cfg(test)]
+            row1_toggles: [Rect::NOTHING; 4],
+            #[cfg(test)]
+            op_chips: [Rect::NOTHING; 4],
+            #[cfg(test)]
+            archetype_btn: Rect::NOTHING,
+            #[cfg(test)]
+            archetype_first_item: Rect::NOTHING,
+            #[cfg(test)]
+            copy_eg_btn: Rect::NOTHING,
+            #[cfg(test)]
+            copy_eg_items: [Rect::NOTHING; 3],
         }
     }
 }
@@ -122,34 +146,34 @@ pub fn render_overlaid_envelope_plot(
                             .color(Color32::from_rgb(130, 225, 205)),
                     );
 
-                    if ui
+                    let r_log = ui
                         .selectable_label(cfg.log_time, RichText::new("Log").size(9.5))
-                        .on_hover_text("Logarithmic time axis (expands fast attacks & decays)")
-                        .clicked()
-                    {
+                        .on_hover_text("Logarithmic time axis (expands fast attacks & decays)");
+                    if r_log.clicked() {
                         cfg.log_time = true;
                     }
-                    if ui
+                    let r_lin = ui
                         .selectable_label(!cfg.log_time, RichText::new("Lin").size(9.5))
-                        .on_hover_text("Linear time axis in seconds")
-                        .clicked()
-                    {
+                        .on_hover_text("Linear time axis in seconds");
+                    if r_lin.clicked() {
                         cfg.log_time = false;
                     }
 
-                    if ui
+                    let r_wtd = ui
                         .selectable_label(cfg.weighted_scale, RichText::new("Wtd").size(9.5))
-                        .on_hover_text("Weight each envelope by effective Output Level & Scaling")
-                        .clicked()
-                    {
+                        .on_hover_text("Weight each envelope by effective Output Level & Scaling");
+                    if r_wtd.clicked() {
                         cfg.weighted_scale = true;
                     }
-                    if ui
+                    let r_norm = ui
                         .selectable_label(!cfg.weighted_scale, RichText::new("Norm").size(9.5))
-                        .on_hover_text("Normalize all operator envelopes to full 0..127 height")
-                        .clicked()
-                    {
+                        .on_hover_text("Normalize all operator envelopes to full 0..127 height");
+                    if r_norm.clicked() {
                         cfg.weighted_scale = false;
+                    }
+                    #[cfg(test)]
+                    {
+                        out.row1_toggles = [r_log.rect, r_lin.rect, r_wtd.rect, r_norm.rect];
                     }
 
                     ui.label(
@@ -236,15 +260,25 @@ pub fn render_overlaid_envelope_plot(
                             ctx.push_cmd(RefaceDxCmd::SelectActiveOp(op));
                             ctx.unlatch_context_bank();
                         }
+                        #[cfg(test)]
+                        {
+                            out.op_chips[i] = resp.rect;
+                        }
                     }
 
                     // Archetype quick-preset dropdown
-                    egui::ComboBox::from_id_salt("dx_eg_archetype_combo")
+                    let arch_combo = egui::ComboBox::from_id_salt("dx_eg_archetype_combo")
                         .selected_text(RichText::new("Archetype").size(9.5))
                         .width(70.0)
                         .show_ui(ui, |ui| {
-                            for arch in EgArchetype::ALL {
-                                if ui.button(arch.label()).clicked() {
+                            for (arch_idx, &arch) in EgArchetype::ALL.iter().enumerate() {
+                                let b = ui.button(arch.label());
+                                #[cfg(test)]
+                                if arch_idx == 0 {
+                                    out.archetype_first_item = b.rect;
+                                }
+                                let _ = arch_idx;
+                                if b.clicked() {
                                     let (rates, levels) = eg_archetype_params(arch);
                                     let mut batch = Vec::with_capacity(8);
                                     for s in 1u8..=4u8 {
@@ -272,30 +306,45 @@ pub fn render_overlaid_envelope_plot(
                                 }
                             }
                         });
+                    #[cfg(test)]
+                    {
+                        out.archetype_btn = arch_combo.response.rect;
+                    }
+                    let _ = arch_combo;
 
                     // Copy EG -> target operators dropdown
-                    egui::ComboBox::from_id_salt("dx_copy_eg_combo")
+                    let copy_combo = egui::ComboBox::from_id_salt("dx_copy_eg_combo")
                         .selected_text(RichText::new("Copy EG ->").size(9.5))
                         .width(72.0)
                         .show_ui(ui, |ui| {
                             for dst in 0u8..4u8 {
-                                if dst != active_op
-                                    && ui.button(format!("OP {}", dst + 1)).clicked()
-                                {
-                                    ctx.push_cmd_forced_undo(RefaceDxCmd::CopyEg {
-                                        src: active_op,
-                                        targets: vec![dst],
-                                    });
-                                    ctx.set_status(format!(
-                                        "Copied OP {} EG -> OP {}",
-                                        active_op + 1,
-                                        dst + 1
-                                    ));
-                                    ui.close();
+                                if dst != active_op {
+                                    let b = ui.button(format!("OP {}", dst + 1));
+                                    #[cfg(test)]
+                                    if out.copy_eg_items[0] == Rect::NOTHING {
+                                        out.copy_eg_items[0] = b.rect;
+                                    }
+                                    if b.clicked() {
+                                        ctx.push_cmd_forced_undo(RefaceDxCmd::CopyEg {
+                                            src: active_op,
+                                            targets: vec![dst],
+                                        });
+                                        ctx.set_status(format!(
+                                            "Copied OP {} EG -> OP {}",
+                                            active_op + 1,
+                                            dst + 1
+                                        ));
+                                        ui.close();
+                                    }
                                 }
                             }
                             ui.separator();
-                            if ui.button("All Modulators").clicked() {
+                            let b_mods = ui.button("All Modulators");
+                            #[cfg(test)]
+                            {
+                                out.copy_eg_items[1] = b_mods.rect;
+                            }
+                            if b_mods.clicked() {
                                 let targets: Vec<u8> = (0u8..4u8)
                                     .filter(|&o| o != active_op && !active_algo.is_carrier(o + 1))
                                     .collect();
@@ -311,7 +360,12 @@ pub fn render_overlaid_envelope_plot(
                                 }
                                 ui.close();
                             }
-                            if ui.button("All Carriers").clicked() {
+                            let b_cars = ui.button("All Carriers");
+                            #[cfg(test)]
+                            {
+                                out.copy_eg_items[2] = b_cars.rect;
+                            }
+                            if b_cars.clicked() {
                                 let targets: Vec<u8> = (0u8..4u8)
                                     .filter(|&o| o != active_op && active_algo.is_carrier(o + 1))
                                     .collect();
@@ -328,6 +382,11 @@ pub fn render_overlaid_envelope_plot(
                                 ui.close();
                             }
                         });
+                    #[cfg(test)]
+                    {
+                        out.copy_eg_btn = copy_combo.response.rect;
+                    }
+                    let _ = copy_combo;
                 });
 
                 out.hovered_op = legend_hovered_op;
@@ -937,4 +996,375 @@ pub fn render_overlaid_envelope_plot(
 
     out.card_rect = frame_resp.response.rect;
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use midi_host_core::{HostPersistedState, MidiLearnEngine};
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_env_frame(
+        egui_ctx: &egui::Context,
+        dev: &RefaceDx,
+        persisted: &mut HostPersistedState<RefaceDx>,
+        learn: &mut MidiLearnEngine<RefaceDxParamId>,
+        cfg: &mut DxEnvPlotConfig,
+        scrubber: &mut f32,
+        live_scrub: Option<f32>,
+        diff_other: Option<&RefaceDxState>,
+        external_hovered: Option<u8>,
+        events: Vec<egui::Event>,
+        time: f64,
+    ) -> (EnvPlotOutput, Vec<RefaceDxCmd>) {
+        let mut status = String::new();
+        let mut out_res = EnvPlotOutput::default();
+        let mut cmds = Vec::new();
+        let vp = Vec2::new(520.0, 420.0);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vp)),
+            events,
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut out = egui_ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let mut hctx = HostUiContext::new(persisted, learn, 0, &mut status);
+                out_res = render_overlaid_envelope_plot(
+                    ui,
+                    dev,
+                    &mut hctx,
+                    cfg,
+                    scrubber,
+                    live_scrub,
+                    57,
+                    100,
+                    external_hovered,
+                    diff_other,
+                    480.0,
+                    200.0,
+                );
+                cmds = hctx.pending_cmds;
+            });
+        });
+        out.textures_delta.clear();
+        (out_res, cmds)
+    }
+
+    fn click_events(pos: Pos2) -> [Vec<egui::Event>; 2] {
+        [
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        ]
+    }
+
+    #[test]
+    fn env_plot_covers_l4_zero_cue_diff_live_scrub_handles_and_header_actions() {
+        let dev = RefaceDx::new();
+        let mut st = RefaceDxState::default();
+        st.set_param(RefaceDxParamId::Algorithm, 3); // OP1 carrier, OP2..4 mods
+        st.set_param(RefaceDxParamId::OpEgLevel(0, 4), 32); // Non-zero L4 baseline
+        st.set_param(RefaceDxParamId::OpEnabled(1), 0); // Disabled modulator
+        st.set_param(RefaceDxParamId::OpLevel(2), 0); // Zero-level modulator
+        st.set_param(RefaceDxParamId::OpLevel(3), 90);
+
+        let mut other = RefaceDxState::default();
+        other.set_param(RefaceDxParamId::OpEgRate(0, 1), 60);
+        other.set_param(RefaceDxParamId::OpEgLevel(0, 4), 10);
+
+        let mut persisted = HostPersistedState::for_device(&dev, st);
+        let mut learn = MidiLearnEngine::default();
+        let mut cfg = DxEnvPlotConfig {
+            note_hold_s: 0.25, // Near left edge Note Off branch
+            ..Default::default()
+        };
+        let mut scrub = 0.30f32;
+        let egui_ctx = egui::Context::default();
+
+        // 1. Paint with non-zero L4, disabled OP2, live scrub, diff ghost, external hover, left-edge Note Off
+        let (out1, _) = run_env_frame(
+            &egui_ctx,
+            &dev,
+            &mut persisted,
+            &mut learn,
+            &mut cfg,
+            &mut scrub,
+            Some(0.20),
+            Some(&other),
+            Some(2),
+            vec![],
+            0.0,
+        );
+        assert!(out1.card_rect.is_positive());
+
+        // 2. Active OP weighted_scale=true with OpLevel(0)=0 inline cue + disabled active op
+        persisted
+            .device_state
+            .set_param(RefaceDxParamId::OpLevel(0), 0);
+        persisted
+            .device_state
+            .set_param(RefaceDxParamId::OpEnabled(0), 0);
+        let _ = run_env_frame(
+            &egui_ctx,
+            &dev,
+            &mut persisted,
+            &mut learn,
+            &mut cfg,
+            &mut scrub,
+            None,
+            None,
+            None,
+            vec![],
+            0.05,
+        );
+
+        // 3. Re-enable OP1, switch to Lin + Norm, hover handle 0, then drag handle 0 unweighted
+        persisted
+            .device_state
+            .set_param(RefaceDxParamId::OpEnabled(0), 1);
+        persisted
+            .device_state
+            .set_param(RefaceDxParamId::OpLevel(0), 115);
+        cfg.log_time = false;
+        cfg.weighted_scale = false;
+        cfg.note_hold_s = 1.5;
+
+        let (out_lin, _) = run_env_frame(
+            &egui_ctx,
+            &dev,
+            &mut persisted,
+            &mut learn,
+            &mut cfg,
+            &mut scrub,
+            None,
+            None,
+            None,
+            vec![egui::Event::PointerMoved(out1.handle_rects[0].center())],
+            0.10,
+        );
+        let h0 = out_lin.handle_rects[0].center();
+        let h0_dst = Pos2::new(h0.x + 28.0, h0.y + 30.0);
+        let mut all_cmds = Vec::new();
+        for (i, evs) in [
+            vec![
+                egui::Event::PointerMoved(h0),
+                egui::Event::PointerButton {
+                    pos: h0,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            vec![egui::Event::PointerMoved(h0_dst)],
+            vec![egui::Event::PointerButton {
+                pos: h0_dst,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (_, c) = run_env_frame(
+                &egui_ctx,
+                &dev,
+                &mut persisted,
+                &mut learn,
+                &mut cfg,
+                &mut scrub,
+                None,
+                None,
+                None,
+                evs,
+                0.15 + i as f64 * 0.03,
+            );
+            all_cmds.extend(c);
+        }
+        assert!(all_cmds
+            .iter()
+            .any(|c| matches!(c, RefaceDxCmd::SetParams(_))));
+
+        // 4. Click plot background to move scrubber
+        let bg_click = Pos2::new(
+            out_lin.plot_rect.right() - 25.0,
+            out_lin.plot_rect.center().y,
+        );
+        let before_bg = scrub;
+        for (i, evs) in click_events(bg_click).into_iter().enumerate() {
+            let _ = run_env_frame(
+                &egui_ctx,
+                &dev,
+                &mut persisted,
+                &mut learn,
+                &mut cfg,
+                &mut scrub,
+                None,
+                None,
+                None,
+                evs,
+                0.30 + i as f64 * 0.02,
+            );
+        }
+        assert!((scrub - before_bg).abs() > 0.05);
+
+        // 5. Click OP2 legend chip directly via recorded rect
+        let op2_chip = out_lin.op_chips[1].center();
+        let mut chip_cmds = Vec::new();
+        for (i, evs) in click_events(op2_chip).into_iter().enumerate() {
+            let (_, c) = run_env_frame(
+                &egui_ctx,
+                &dev,
+                &mut persisted,
+                &mut learn,
+                &mut cfg,
+                &mut scrub,
+                None,
+                None,
+                None,
+                evs,
+                0.40 + i as f64 * 0.02,
+            );
+            chip_cmds.extend(c);
+        }
+        assert!(chip_cmds.contains(&RefaceDxCmd::SelectActiveOp(1)));
+
+        // 6. Click Row 1 toggle buttons (Log / Lin / Wtd / Norm) via recorded rects
+        for (idx, pos) in [
+            out_lin.row1_toggles[0].center(),
+            out_lin.row1_toggles[1].center(),
+            out_lin.row1_toggles[2].center(),
+            out_lin.row1_toggles[3].center(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for (k, evs) in click_events(pos).into_iter().enumerate() {
+                let _ = run_env_frame(
+                    &egui_ctx,
+                    &dev,
+                    &mut persisted,
+                    &mut learn,
+                    &mut cfg,
+                    &mut scrub,
+                    None,
+                    None,
+                    None,
+                    evs,
+                    0.46 + (idx * 2 + k) as f64 * 0.015,
+                );
+            }
+        }
+        assert!(!cfg.log_time);
+        assert!(!cfg.weighted_scale);
+
+        // 7. Open Archetype dropdown & click Pluck, then test Copy EG -> OP, All Modulators, All Carriers (Algo 8)
+        let arch_pos = out_lin.archetype_btn.center();
+        let mut open_arch = out_lin;
+        for (i, evs) in click_events(arch_pos)
+            .into_iter()
+            .chain(std::iter::once(vec![]))
+            .enumerate()
+        {
+            (open_arch, _) = run_env_frame(
+                &egui_ctx,
+                &dev,
+                &mut persisted,
+                &mut learn,
+                &mut cfg,
+                &mut scrub,
+                None,
+                None,
+                None,
+                evs,
+                0.60 + i as f64 * 0.02,
+            );
+        }
+        let arch_item = open_arch.archetype_first_item.center();
+        let mut arch_cmds = Vec::new();
+        for (i, evs) in click_events(arch_item).into_iter().enumerate() {
+            let (_, c) = run_env_frame(
+                &egui_ctx,
+                &dev,
+                &mut persisted,
+                &mut learn,
+                &mut cfg,
+                &mut scrub,
+                None,
+                None,
+                None,
+                evs,
+                0.68 + i as f64 * 0.02,
+            );
+            arch_cmds.extend(c);
+        }
+        assert!(arch_cmds
+            .iter()
+            .any(|c| matches!(c, RefaceDxCmd::SetParams(v) if v.len() == 8)));
+
+        // Copy EG -> (1) specific OP, (2) All Modulators, (3) All Carriers on multi-carrier Algo 8
+        persisted
+            .device_state
+            .set_param(RefaceDxParamId::Algorithm, 7);
+        for (item_idx, expected_targets) in [(0usize, 1usize), (1, 2), (2, 1)] {
+            let mut opened = out_lin;
+            for (i, evs) in click_events(out_lin.copy_eg_btn.center())
+                .into_iter()
+                .chain(std::iter::once(vec![]))
+                .enumerate()
+            {
+                (opened, _) = run_env_frame(
+                    &egui_ctx,
+                    &dev,
+                    &mut persisted,
+                    &mut learn,
+                    &mut cfg,
+                    &mut scrub,
+                    None,
+                    None,
+                    None,
+                    evs,
+                    0.75 + item_idx as f64 * 0.08 + i as f64 * 0.015,
+                );
+            }
+            let item_pos = opened.copy_eg_items[item_idx].center();
+            let mut copy_cmds = Vec::new();
+            for (i, evs) in click_events(item_pos).into_iter().enumerate() {
+                let (_, c) = run_env_frame(
+                    &egui_ctx,
+                    &dev,
+                    &mut persisted,
+                    &mut learn,
+                    &mut cfg,
+                    &mut scrub,
+                    None,
+                    None,
+                    None,
+                    evs,
+                    0.79 + item_idx as f64 * 0.08 + i as f64 * 0.015,
+                );
+                copy_cmds.extend(c);
+            }
+            assert!(
+                copy_cmds.iter().any(|c| matches!(
+                    c,
+                    RefaceDxCmd::CopyEg { targets, .. } if targets.len() == expected_targets
+                )),
+                "expected CopyEg item {item_idx} with {expected_targets} target(s), got {copy_cmds:?}"
+            );
+        }
+    }
 }

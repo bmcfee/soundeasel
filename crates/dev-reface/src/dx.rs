@@ -2022,17 +2022,35 @@ mod tests {
         assert_eq!(compound.param(RefaceDxParamId::OpEgLevel(3, 2)), 42);
         q.clear();
 
-        // Atomic SetParams emits one Parameter Change per changed field
+        // Atomic SetParams emits one Parameter Change per changed field and skips unchanged ones
         dev.apply_edit(
             &mut compound,
             RefaceDxCmd::SetParams(vec![
                 (RefaceDxParamId::OpFreqCoarse(1), 5),
                 (RefaceDxParamId::OpFreqFine(1), 25),
+                (RefaceDxParamId::OpFreqCoarse(1), 5),
             ]),
             &mut q,
         );
         assert_eq!(q.sysex_len(), 2);
         assert_eq!(compound.param(RefaceDxParamId::OpFreqCoarse(1)), 5);
         assert_eq!(compound.param(RefaceDxParamId::OpFreqFine(1)), 25);
+        q.clear();
+
+        // Same-operator SwapOperators and CopyEg with self/duplicate target emit nothing extra
+        dev.apply_edit(
+            &mut compound,
+            RefaceDxCmd::SwapOperators { a: 1, b: 1 },
+            &mut q,
+        );
+        dev.apply_edit(
+            &mut compound,
+            RefaceDxCmd::CopyEg {
+                src: 0,
+                targets: vec![0, 2],
+            },
+            &mut q,
+        );
+        assert_eq!(q.sysex_len(), 0);
     }
 }

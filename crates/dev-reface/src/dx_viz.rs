@@ -2759,5 +2759,94 @@ mod tests {
             classify_signal_tree_harmonicity(&[make_stem(1.41)]),
             HarmonicityClass::Inharmonic
         );
+        assert_eq!(
+            classify_signal_tree_harmonicity(&[SignalTreeStem {
+                freq_ratio: f32::NAN,
+                amplitude_linear: 0.0,
+                ..make_stem(1.0)
+            }]),
+            HarmonicityClass::Harmonic
+        );
+
+        // Edge cases for out-of-range Fixed Hz nodes, tight layout de-overlap, 2-hop serial Algo 1 stems, and guards
+        let mut fixed_st = RefaceDxState::default();
+        fixed_st.set_param(RefaceDxParamId::Algorithm, 0); // ALGO 1 (serial stack 4->3->2->1)
+        for op in 0..4u8 {
+            fixed_st.set_param(RefaceDxParamId::OpLevel(op), 100);
+        }
+        fixed_st.set_param(RefaceDxParamId::OpFreqMode(0), 1);
+        fixed_st.set_param(RefaceDxParamId::OpFreqCoarse(0), 0); // 1 Hz (< 0.5x of 220 Hz)
+        fixed_st.set_param(RefaceDxParamId::OpFreqFine(0), 0);
+        fixed_st.set_param(RefaceDxParamId::OpFreqMode(3), 1);
+        fixed_st.set_param(RefaceDxParamId::OpFreqCoarse(3), 3); // > 32x of 220 Hz
+        fixed_st.set_param(RefaceDxParamId::OpFreqFine(3), 95);
+        let l_fixed = compute_signal_tree_layout(
+            &fixed_st,
+            None,
+            57,
+            100,
+            [0.8; 4],
+            [0.0, 0.0, 140.0, 90.0],
+            [60.0, 26.0],
+        );
+        assert_eq!(l_fixed.nodes[0].out_of_range, -1);
+        assert_eq!(l_fixed.nodes[3].out_of_range, 1);
+
+        // Tight coincident layout on Algo 11 / Algo 10 forcing multi-pass de-overlap
+        let mut tight_st = RefaceDxState::default();
+        tight_st.set_param(RefaceDxParamId::Algorithm, 10);
+        for op in 0..4u8 {
+            tight_st.set_param(RefaceDxParamId::OpLevel(op), 100);
+        }
+        let l_tight = compute_signal_tree_layout(
+            &tight_st,
+            None,
+            57,
+            100,
+            [0.8; 4],
+            [0.0, 0.0, 180.0, 110.0],
+            [60.0, 26.0],
+        );
+        assert_eq!(l_tight.nodes.len(), 4);
+
+        // Algo 1 (serial) + Algo 8 (2 carriers) Compound vs FirstOrder stems + inactive op skipping
+        let algo1 = &algos.algorithms[0];
+        let s_algo1 = compute_signal_tree_stems(
+            &RefaceDxState::default(),
+            algo1,
+            57,
+            127,
+            [1.0, 0.8, 0.7, 0.6],
+            SidebandMode::Compound,
+        );
+        assert!(!s_algo1.is_empty());
+        let mut serial_active = RefaceDxState::default();
+        serial_active.set_param(RefaceDxParamId::Algorithm, 0);
+        for op in 0..4u8 {
+            serial_active.set_param(RefaceDxParamId::OpLevel(op), 110);
+        }
+        let s_serial_comp = compute_signal_tree_stems(
+            &serial_active,
+            algo1,
+            57,
+            127,
+            [1.0, 0.9, 0.8, 0.7],
+            SidebandMode::Compound,
+        );
+        assert!(s_serial_comp
+            .iter()
+            .any(|s| s.kind == StemKind::CompoundSideband));
+
+        assert_eq!(fixed_hz_to_coarse_fine(50_000.0), (3, 99));
+        assert!(solve_modulator_ratio_for_sideband(f32::NAN, 1.0, 1, 1, false).is_none());
+        assert!(solve_modulator_ratio_for_sideband(2.0, 1.0, 0, 1, false).is_none());
+        assert!(solve_modulator_ratio_for_sideband(2.0, 1.0, 1, 0, false).is_none());
+        assert_eq!(apply_bipolar_feedback_delta(0, 127, 20), (0, 127));
+        assert_eq!(apply_bipolar_feedback_delta(1, 127, -20), (1, 127));
+        assert_eq!(scale_modulator_levels([100, 80, 60, 40], 3, -1.0)[1], 80);
+        assert_eq!(scale_eg_rates([80, 60, 50, 70], f32::NAN), [80, 60, 50, 70]);
+        let mut zero_lvl = RefaceDxState::default();
+        zero_lvl.set_param(RefaceDxParamId::OpLevel(0), 0);
+        assert_eq!(effective_op_level(&zero_lvl, 0, 60, 127), 0.0);
     }
 }

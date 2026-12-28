@@ -1114,6 +1114,7 @@ mod tests {
         for name in [
             "DX-00000045-MotionPad.syx",
             "DX-00108087-Piano.syx",
+            "DX-00108088-Piano.syx",
             "DX-00083496-___-_808_SKOPE.syx",
             "DX-00001045-Warm_Strings.syx",
             "DX-00000000-___.syx",
@@ -1126,7 +1127,7 @@ mod tests {
 
         let entries = scan_patch_directory(&dir);
         let _ = fs::remove_dir_all(&dir);
-        assert_eq!(entries.len(), 8);
+        assert_eq!(entries.len(), 9);
         let favs = HashSet::new();
         let names_for = |q: &str| -> Vec<&str> {
             filter_entries(&entries, q, false, &favs)
@@ -1147,14 +1148,19 @@ mod tests {
         assert_eq!(names_for("#45"), vec!["MotionPad (#45)"]);
         assert_eq!(names_for("#00000045"), vec!["MotionPad (#45)"]);
         assert_eq!(names_for("#0"), vec![" (#0)"]);
-        assert_eq!(names_for("#1080"), vec!["Piano (#108087)"]);
+        assert_eq!(
+            names_for("#1080"),
+            vec!["Piano (#108087)", "Piano (#108088)"]
+        );
         assert_eq!(names_for("motion #45"), vec!["MotionPad (#45)"]);
         assert_eq!(names_for("#2"), vec!["Lead #2"]);
         assert_eq!(names_for("f#"), vec!["F# Minor"]);
-        assert_eq!(names_for("#").len(), 7);
+        assert!(names_for("#minor").is_empty());
+        assert_eq!(names_for("f# minor"), vec!["F# Minor"]);
+        assert_eq!(names_for("#").len(), 8);
         assert_eq!(
             filter_entries_with_options(&entries, "", false, true, &favs).len(),
-            7,
+            8,
             "hide_unnamed must filter out DX-00000000-___ (#0)"
         );
     }

@@ -172,5 +172,29 @@ mod tests {
         assert!((bessel_jn(1, 1.0) - 0.440_050_6).abs() < 1e-5);
         assert!((bessel_jn(2, 5.0) - 0.046_565_1).abs() < 1e-5);
         assert!((bessel_jn(1, -1.0) + 0.440_050_6).abs() < 1e-5);
+        assert_eq!(bessel_jn(0, f32::NAN), 0.0);
+        assert!(bessel_jn(2, -1.0) > 0.0);
+        assert!(bessel_jn(3, 12.0).is_finite());
+    }
+
+    #[test]
+    fn ref_pitch_presets_midi_note_hz_and_labels_cover_all_variants() {
+        let expected_notes = [36u8, 45, 48, 57, 60, 69];
+        for (&preset, &exp_note) in RefPitchPreset::ALL.iter().zip(expected_notes.iter()) {
+            assert_eq!(preset.midi_note(None), exp_note);
+            assert_eq!(preset.midi_note(Some(60)), exp_note);
+            assert!(preset.resolve_hz(None) > 50.0);
+            assert!(!preset.label(None).is_empty());
+        }
+
+        assert_eq!(RefPitchPreset::LastNote.midi_note(None), 57);
+        assert_eq!(RefPitchPreset::LastNote.midi_note(Some(200)), 57);
+        assert_eq!(RefPitchPreset::LastNote.midi_note(Some(64)), 64);
+        assert!((RefPitchPreset::LastNote.resolve_hz(None) - 220.0).abs() < 1e-4);
+        assert!((RefPitchPreset::LastNote.resolve_hz(Some(69)) - 440.0).abs() < 1e-2);
+        assert!(RefPitchPreset::LastNote.label(None).contains("Last Note"));
+        assert!(RefPitchPreset::LastNote
+            .label(Some(69))
+            .contains("Last: A4"));
     }
 }
