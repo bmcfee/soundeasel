@@ -6,6 +6,81 @@
 
 pub use midi_host_ui::viz::*;
 
+/// Default middle-A reference pitch (`A3 = 220 Hz`).
+const REF_PITCH_DEFAULT_HZ: f32 = 220.0;
+
+/// Selectable reference fundamental pitch `f0` for harmonic rulers & FM spectra.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefPitchPreset {
+    C2,
+    A2,
+    C3,
+    A3,
+    C4,
+    A4,
+    LastNote,
+}
+
+impl RefPitchPreset {
+    pub const ALL: [Self; 7] = [
+        Self::C2,
+        Self::A2,
+        Self::C3,
+        Self::A3,
+        Self::C4,
+        Self::A4,
+        Self::LastNote,
+    ];
+
+    /// Resolves this preset to a MIDI note number (`0..=127`).
+    pub fn midi_note(self, last_note: Option<u8>) -> u8 {
+        match self {
+            Self::C2 => 36,
+            Self::A2 => 45,
+            Self::C3 => 48,
+            Self::A3 => 57,
+            Self::C4 => 60,
+            Self::A4 => 69,
+            Self::LastNote => last_note.filter(|&n| n < 128).unwrap_or(57),
+        }
+    }
+
+    /// Resolves this preset to a frequency in Hz (using `last_note` when `LastNote` is active).
+    pub fn resolve_hz(self, last_note: Option<u8>) -> f32 {
+        match self {
+            Self::C2 => midi_note_to_hz(36),
+            Self::A2 => 110.0,
+            Self::C3 => midi_note_to_hz(48),
+            Self::A3 => REF_PITCH_DEFAULT_HZ,
+            Self::C4 => midi_note_to_hz(60),
+            Self::A4 => 440.0,
+            Self::LastNote => last_note
+                .map(midi_note_to_hz)
+                .unwrap_or(REF_PITCH_DEFAULT_HZ),
+        }
+    }
+
+    /// Human-readable menu label for the preset selector.
+    pub fn label(self, last_note: Option<u8>) -> String {
+        match self {
+            Self::C2 => "C2 (65 Hz)".to_string(),
+            Self::A2 => "A2 (110 Hz)".to_string(),
+            Self::C3 => "C3 (131 Hz)".to_string(),
+            Self::A3 => "A3 (220 Hz)".to_string(),
+            Self::C4 => "C4 (262 Hz)".to_string(),
+            Self::A4 => "A4 (440 Hz)".to_string(),
+            Self::LastNote => match last_note {
+                Some(n) => format!(
+                    "Last: {} ({:.0} Hz)",
+                    format_midi_note(n),
+                    midi_note_to_hz(n)
+                ),
+                None => "Last Note (A3 220 Hz)".to_string(),
+            },
+        }
+    }
+}
+
 /// Pure-Rust Bessel function of the first kind `J_n(x)` supporting `n in 0..=16`
 /// and `x in 0.0..=16.0` (and negative `x` via parity `J_n(-x) = (-1)^n J_n(x)`).
 ///

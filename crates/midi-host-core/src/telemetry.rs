@@ -113,6 +113,11 @@ impl WireTelemetry {
             total_held_voices: voices.total_held_voices,
             channel_led: voices.decay_intensity,
             last_note: voices.last_note,
+            last_note_velocity: voices.last_note_velocity,
+            last_note_channel: voices.last_note_channel,
+            last_note_gate_open: voices.last_note_gate_open,
+            note_on_seq: voices.note_on_seq,
+            note_off_seq: voices.note_off_seq,
         }
     }
 }
@@ -125,6 +130,16 @@ pub struct VoiceActivityTracker {
     pub decay_intensity: [f32; 16],
     /// Most recently triggered MIDI note number (`0..=127`), if any.
     pub last_note: Option<u8>,
+    /// Velocity (`0..=127`) of the most recently triggered MIDI note.
+    pub last_note_velocity: u8,
+    /// 0-indexed MIDI channel (`0..=15`) of the most recently triggered MIDI note.
+    pub last_note_channel: u8,
+    /// Whether the most recently triggered MIDI note's gate is currently open.
+    pub last_note_gate_open: bool,
+    /// Monotonic wrapping counter incremented on every Note On (`vel > 0`).
+    pub note_on_seq: u32,
+    /// Monotonic wrapping counter incremented when the tracked note's gate closes.
+    pub note_off_seq: u32,
     /// Per-channel 128-key active note bitmap so duplicate Note Ons on the same
     /// pitch never inflate held-voice counts.
     active_notes: [[bool; 128]; 16],
@@ -144,6 +159,11 @@ impl VoiceActivityTracker {
             total_held_voices: 0,
             decay_intensity: [0.0; 16],
             last_note: None,
+            last_note_velocity: 100,
+            last_note_channel: 0,
+            last_note_gate_open: false,
+            note_on_seq: 0,
+            note_off_seq: 0,
             active_notes: [[false; 128]; 16],
         }
     }
@@ -161,10 +181,23 @@ impl VoiceActivityTracker {
     /// overlapping legato triggers on the same pitch.
     #[inline]
     pub fn note_on_key(&mut self, channel: u8, note: u8) {
-        let ch = usize::from(channel & 0x0F);
-        let k = usize::from(note & 0x7F);
+        self.note_on_key_vel(channel, note, 100);
+    }
+
+    /// Records a Note On with explicit `(channel, note, velocity)` telemetry without
+    /// double-counting overlapping legato triggers on the same pitch.
+    #[inline]
+    pub fn note_on_key_vel(&mut self, channel: u8, note: u8, velocity: u8) {
+        let ch_u8 = channel & 0x0F;
+        let note_u8 = note & 0x7F;
+        let ch = usize::from(ch_u8);
+        let k = usize::from(note_u8);
         self.decay_intensity[ch] = 1.0;
-        self.last_note = Some(note & 0x7F);
+        self.last_note = Some(note_u8);
+        self.last_note_velocity = velocity.clamp(1, 127);
+        self.last_note_channel = ch_u8;
+        self.last_note_gate_open = true;
+        self.note_on_seq = self.note_on_seq.wrapping_add(1);
         if !self.active_notes[ch][k] {
             self.active_notes[ch][k] = true;
             self.held_per_channel[ch] = self.held_per_channel[ch].saturating_add(1);
@@ -186,8 +219,10 @@ impl VoiceActivityTracker {
     /// Records a Note Off for a specific `(channel, note)` pair, clamping safely at `0`.
     #[inline]
     pub fn note_off_key(&mut self, channel: u8, note: u8) {
-        let ch = usize::from(channel & 0x0F);
-        let k = usize::from(note & 0x7F);
+        let ch_u8 = channel & 0x0F;
+        let note_u8 = note & 0x7F;
+        let ch = usize::from(ch_u8);
+        let k = usize::from(note_u8);
         if self.active_notes[ch][k] {
             self.active_notes[ch][k] = false;
             if self.held_per_channel[ch] > 0 {
@@ -195,16 +230,28 @@ impl VoiceActivityTracker {
                 self.total_held_voices = self.total_held_voices.saturating_sub(1);
             }
         }
+        if self.last_note_gate_open
+            && self.last_note_channel == ch_u8
+            && self.last_note == Some(note_u8)
+        {
+            self.last_note_gate_open = false;
+            self.note_off_seq = self.note_off_seq.wrapping_add(1);
+        }
     }
 
     /// Clears held voice count on a single MIDI channel (e.g. CC 120 / CC 123).
     #[inline]
     pub fn all_notes_off_channel(&mut self, channel: u8) {
-        let ch = usize::from(channel & 0x0F);
+        let ch_u8 = channel & 0x0F;
+        let ch = usize::from(ch_u8);
         self.active_notes[ch] = [false; 128];
         let prev = self.held_per_channel[ch];
         self.held_per_channel[ch] = 0;
         self.total_held_voices = self.total_held_voices.saturating_sub(prev);
+        if self.last_note_gate_open && self.last_note_channel == ch_u8 {
+            self.last_note_gate_open = false;
+            self.note_off_seq = self.note_off_seq.wrapping_add(1);
+        }
     }
 
     /// Clears all held voice counts across all 16 channels (e.g. Panic).
@@ -212,6 +259,10 @@ impl VoiceActivityTracker {
         self.active_notes = [[false; 128]; 16];
         self.held_per_channel = [0; 16];
         self.total_held_voices = 0;
+        if self.last_note_gate_open {
+            self.last_note_gate_open = false;
+            self.note_off_seq = self.note_off_seq.wrapping_add(1);
+        }
     }
 
     /// Inspects a raw outgoing MIDI message and updates held voice counts / LEDs.
@@ -226,8 +277,9 @@ impl VoiceActivityTracker {
         match kind {
             0x90 => {
                 let note = msg[1] & 0x7F;
-                if (msg[2] & 0x7F) > 0 {
-                    self.note_on_key(ch, note);
+                let vel = msg[2] & 0x7F;
+                if vel > 0 {
+                    self.note_on_key_vel(ch, note, vel);
                 } else {
                     self.note_off_key(ch, note);
                 }
@@ -278,6 +330,129 @@ pub struct TelemetrySnapshot {
     pub channel_led: [f32; 16],
     /// Most recently triggered MIDI note number (`0..=127`), if any.
     pub last_note: Option<u8>,
+    /// Velocity (`0..=127`) of the most recently triggered note.
+    pub last_note_velocity: u8,
+    /// 0-indexed MIDI channel (`0..=15`) of the most recently triggered note.
+    pub last_note_channel: u8,
+    /// Whether the most recently triggered note's gate is currently open.
+    pub last_note_gate_open: bool,
+    /// Monotonic wrapping Note On sequence counter.
+    pub note_on_seq: u32,
+    /// Monotonic wrapping Note Off sequence counter.
+    pub note_off_seq: u32,
+}
+
+const NOTE_SEQ_MASK: u32 = (1 << 22) - 1;
+
+/// Packs all note telemetry fields into a single `u64` for tear-free atomic transfer
+/// from the real-time audio thread (`0xFF` note = none).
+#[inline]
+pub fn pack_note_telemetry_u64(snap: &TelemetrySnapshot) -> u64 {
+    let note = u64::from(snap.last_note.filter(|&n| n < 128).unwrap_or(0xFF));
+    let vel = u64::from(snap.last_note_velocity & 0x7F);
+    let gate = u64::from(u8::from(snap.last_note_gate_open));
+    let ch = u64::from(snap.last_note_channel & 0x0F);
+    let on_seq = u64::from(snap.note_on_seq & NOTE_SEQ_MASK);
+    let off_seq = u64::from(snap.note_off_seq & NOTE_SEQ_MASK);
+    note | (vel << 8) | (gate << 15) | (ch << 16) | (on_seq << 20) | (off_seq << 42)
+}
+
+/// Unpacks `(last_note, last_note_velocity, last_note_channel, last_note_gate_open, note_on_seq, note_off_seq)`
+/// from a `u64` packed by [`pack_note_telemetry_u64`].
+#[inline]
+pub fn unpack_note_telemetry_u64(packed: u64) -> (Option<u8>, u8, u8, bool, u32, u32) {
+    let note_raw = (packed & 0xFF) as u8;
+    let last_note = if note_raw < 128 { Some(note_raw) } else { None };
+    let vel = ((packed >> 8) & 0x7F) as u8;
+    let gate = ((packed >> 15) & 1) != 0;
+    let ch = ((packed >> 16) & 0x0F) as u8;
+    let on_seq = ((packed >> 20) & u64::from(NOTE_SEQ_MASK)) as u32;
+    let off_seq = ((packed >> 42) & u64::from(NOTE_SEQ_MASK)) as u32;
+    (last_note, vel, ch, gate, on_seq, off_seq)
+}
+
+/// Timestamped live Note On/Off telemetry exposed on `HostUiContext` (updated on the GUI thread).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LiveNoteTelemetry {
+    pub note: u8,
+    pub velocity: u8,
+    pub channel: u8,
+    pub gate_open: bool,
+    pub note_on_instant: std::time::Instant,
+    pub note_off_instant: Option<std::time::Instant>,
+    pub note_on_seq: u32,
+}
+
+/// GUI-thread helper that turns lock-free [`TelemetrySnapshot`] sequence transitions
+/// into wall-clock timestamped [`LiveNoteTelemetry`] values.
+#[derive(Clone, Debug, Default)]
+pub struct LiveNoteTracker {
+    last_on_seq: u32,
+    last_off_seq: u32,
+    current: Option<LiveNoteTelemetry>,
+}
+
+impl LiveNoteTracker {
+    /// Creates an empty tracker with no note history.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Updates tracked live note state from `snap` at `std::time::Instant::now()`,
+    /// filtering to `active_channel` when `Some(ch)`.
+    pub fn update(
+        &mut self,
+        snap: &TelemetrySnapshot,
+        active_channel: Option<u8>,
+    ) -> Option<LiveNoteTelemetry> {
+        self.update_at(snap, active_channel, std::time::Instant::now())
+    }
+
+    /// Deterministic timestamp variant of [`Self::update`].
+    pub fn update_at(
+        &mut self,
+        snap: &TelemetrySnapshot,
+        active_channel: Option<u8>,
+        now: std::time::Instant,
+    ) -> Option<LiveNoteTelemetry> {
+        let on_seq = snap.note_on_seq & NOTE_SEQ_MASK;
+        let off_seq = snap.note_off_seq & NOTE_SEQ_MASK;
+        let ch_matches =
+            active_channel.is_none_or(|ch| (ch & 0x0F) == (snap.last_note_channel & 0x0F));
+
+        if on_seq != self.last_on_seq {
+            self.last_on_seq = on_seq;
+            self.last_off_seq = off_seq;
+            if ch_matches {
+                if let Some(note) = snap.last_note.filter(|&n| n < 128) {
+                    self.current = Some(LiveNoteTelemetry {
+                        note,
+                        velocity: snap.last_note_velocity.clamp(1, 127),
+                        channel: snap.last_note_channel & 0x0F,
+                        gate_open: snap.last_note_gate_open,
+                        note_on_instant: now,
+                        note_off_instant: (!snap.last_note_gate_open).then_some(now),
+                        note_on_seq: on_seq,
+                    });
+                }
+            }
+        } else if off_seq != self.last_off_seq {
+            self.last_off_seq = off_seq;
+            if let Some(cur) = &mut self.current {
+                if cur.gate_open && !snap.last_note_gate_open {
+                    cur.gate_open = false;
+                    cur.note_off_instant = Some(now);
+                }
+            }
+        } else if let Some(cur) = &mut self.current {
+            if cur.gate_open && !snap.last_note_gate_open {
+                cur.gate_open = false;
+                cur.note_off_instant = Some(now);
+            }
+        }
+
+        self.current
+    }
 }
 
 #[cfg(test)]
@@ -354,5 +529,39 @@ mod tests {
         v.observe_midi(&[0x80, 60, 0]);
         assert_eq!(v.held_per_channel[0], 0);
         assert_eq!(v.total_held_voices, 0);
+    }
+
+    #[test]
+    fn note_telemetry_pack_unpack_and_live_tracker_transitions() {
+        let wt = WireTelemetry::new();
+        let mut v = VoiceActivityTracker::new();
+        let mut tracker = LiveNoteTracker::new();
+        let t0 = std::time::Instant::now();
+
+        v.observe_midi(&[0x92, 64, 93]); // Ch 2 (0-indexed), E4, vel 93
+        let snap1 = wt.snapshot(0, &v);
+        let packed = pack_note_telemetry_u64(&snap1);
+        assert_eq!(
+            unpack_note_telemetry_u64(packed),
+            (Some(64), 93, 2, true, 1, 0)
+        );
+
+        // Channel mismatch is ignored when filtering to Ch 0
+        let mut tracker_other = LiveNoteTracker::new();
+        assert_eq!(tracker_other.update_at(&snap1, Some(0), t0), None);
+        // Channel match (Ch 2) captures note, velocity, and open gate
+        let ev1 = tracker.update_at(&snap1, Some(2), t0).unwrap();
+        assert_eq!(ev1.note, 64);
+        assert_eq!(ev1.velocity, 93);
+        assert!(ev1.gate_open);
+        assert_eq!(ev1.note_off_instant, None);
+
+        // Matching Note Off closes gate and stamps note_off_instant
+        let t1 = t0 + std::time::Duration::from_millis(120);
+        v.observe_midi(&[0x82, 64, 0]);
+        let snap2 = wt.snapshot(0, &v);
+        let ev2 = tracker.update_at(&snap2, Some(2), t1).unwrap();
+        assert!(!ev2.gate_open);
+        assert_eq!(ev2.note_off_instant, Some(t1));
     }
 }

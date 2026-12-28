@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use midi_host_core::{
     is_midi_realtime, AuditionScheduler, HostPersistedState, IngestOutcome, InputRouter,
-    MidiAction, MidiLearnEngine, ModulatorSnapshot, OutboundPacket, OutboundQueue,
+    LiveNoteTracker, MidiAction, MidiLearnEngine, ModulatorSnapshot, OutboundPacket, OutboundQueue,
     SoftwareModulatorEngine, StemGate, SynthDevice, TelemetrySnapshot, VoiceActivityTracker,
     WireTelemetry, DEFAULT_SMF_BPM, MAX_PACKET_LEN,
 };
@@ -327,6 +327,7 @@ struct StandaloneApp<D: SynthDevice, U: SynthUi<D>> {
     device_ui: U,
     toolbar: HostToolbarState,
     session: HostSessionState<D::State>,
+    live_note_tracker: LiveNoteTracker,
     status_text: String,
 
     engine: Arc<Mutex<HostEngine<D>>>,
@@ -416,6 +417,7 @@ impl<D: SynthDevice, U: SynthUi<D> + Default> StandaloneApp<D, U> {
             device_ui: U::default(),
             toolbar: HostToolbarState::for_device_slug(&slug),
             session: HostSessionState::new(),
+            live_note_tracker: LiveNoteTracker::new(),
             status_text: "Ready (select a hardware MIDI Out port to begin)".to_string(),
             engine,
             pacer_stop,
@@ -1016,6 +1018,8 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
 
         // Main device UI
         let tab_before = self.device_ui.active_tab_id();
+        let mut live_note_gate_open = false;
+        let mut force_undo_checkpoint = false;
         egui::CentralPanel::default().show(ui, |ui| {
             if let Ok(mut guard) = self.engine.lock() {
                 let HostEngine {
@@ -1026,13 +1030,19 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                     last_hw_activity,
                     ..
                 } = &mut *guard;
+                let active_ch = device.active_part_channel(&persisted.device_state);
+                let live_note = self.live_note_tracker.update(&telemetry, active_ch);
+                live_note_gate_open = live_note.is_some_and(|n| n.gate_open);
                 let mut host_ctx =
                     HostUiContext::new(persisted, learn, tab_before, &mut self.status_text)
+                        .with_session(&mut self.session)
                         .with_telemetry(host_bpm, telemetry)
+                        .with_live_note_event(live_note)
                         .with_hw_sync_feedback(last_hw_touched.clone(), *last_hw_activity);
                 self.device_ui.ui(ui, device, &mut host_ctx);
                 pending_cmds.extend(host_ctx.pending_cmds);
                 pending_actions.extend(host_ctx.pending_actions);
+                force_undo_checkpoint |= host_ctx.force_undo_checkpoint;
             }
         });
 
@@ -1056,9 +1066,15 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
             modulator.set_configs(persisted.modulators);
             queue.set_cooldown_ms(persisted.sysex_cooldown_ms);
             if !pending_cmds.is_empty() {
-                self.session
-                    .history
-                    .push_undo_checkpoint(persisted.device_state.clone());
+                if force_undo_checkpoint {
+                    self.session
+                        .history
+                        .push_undo_checkpoint_forced(persisted.device_state.clone());
+                } else {
+                    self.session
+                        .history
+                        .push_undo_checkpoint(persisted.device_state.clone());
+                }
                 persisted.active_scene = None;
             }
             for cmd in pending_cmds {
@@ -1095,8 +1111,11 @@ impl<D: SynthDevice + 'static, U: SynthUi<D> + Default + 'static> eframe::App
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
-            let anim_ms = if guard.telemetry.bytes_per_sec() > 0 || guard.voices.any_led_active() {
-                Some(50)
+            let anim_ms = if guard.telemetry.bytes_per_sec() > 0
+                || guard.voices.any_led_active()
+                || live_note_gate_open
+            {
+                Some(33)
             } else {
                 None
             };

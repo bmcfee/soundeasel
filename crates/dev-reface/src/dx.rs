@@ -526,14 +526,27 @@ impl RefaceDxParamId {
 pub enum RefaceDxCmd {
     /// Update any Voice Common or Operator parameter via coalesced Parameter Change.
     SetParam { param: RefaceDxParamId, value: u8 },
+    /// Atomically update multiple Voice Common or Operator parameters via coalesced Parameter Changes.
+    SetParams(Vec<(RefaceDxParamId, u8)>),
     /// Select FM Algorithm (`0..=11` for ALGO 1..=12).
     SetAlgorithm(u8),
+    /// Role-safe Algorithm switch applying an operator permutation and capping newly promoted carriers.
+    RoleSafeSwitchAlgorithm {
+        target_algo: u8,
+        perm: [u8; 4],
+        promoted_carriers: Vec<u8>,
+        carrier_cap: u8,
+    },
     /// Set 10-byte padded/truncated ASCII voice name (`30 00 00`).
     SetVoiceName(String),
     /// Change active operator tab selection (`0..=3`, UI focus only).
     SelectActiveOp(u8),
     /// Copy all 28 operator parameters from `src` (`0..=3`) to `dst` (`0..=3`).
     CopyOperator { src: u8, dst: u8 },
+    /// Swap all 28 operator parameters between `a` (`0..=3`) and `b` (`0..=3`).
+    SwapOperators { a: u8, b: u8 },
+    /// Copy the 4-stage Rate/Level EG (`R1..R4`, `L1..L4`) from `src` (`0..=3`) to each target in `targets`.
+    CopyEg { src: u8, targets: Vec<u8> },
     /// Recall one of the 32 onboard voices via Program Change (`0..=31`).
     LoadPresetSlot(u8),
     /// Load a complete voice (38-byte Common + 4x28-byte Operators) into the edit buffer
@@ -1040,6 +1053,15 @@ impl SynthDevice for RefaceDx {
                 let v = state.set_param(param, value);
                 out.push(param_change_packet(0, dev, MODEL_DX, param.address(), &[v]));
             }
+            RefaceDxCmd::SetParams(pairs) => {
+                for (param, value) in pairs {
+                    let prev = state.param(param);
+                    let v = state.set_param(param, value);
+                    if v != prev {
+                        out.push(param_change_packet(0, dev, MODEL_DX, param.address(), &[v]));
+                    }
+                }
+            }
             RefaceDxCmd::SetAlgorithm(algo) => {
                 let v = algo.min(11);
                 state.common_bytes[0x10] = v;
@@ -1050,6 +1072,25 @@ impl SynthDevice for RefaceDx {
                     [0x30, 0x00, 0x10],
                     &[v],
                 ));
+            }
+            RefaceDxCmd::RoleSafeSwitchAlgorithm {
+                target_algo,
+                perm,
+                promoted_carriers,
+                carrier_cap,
+            } => {
+                let old_ops = state.op_bytes;
+                for (dst, &src) in perm.iter().enumerate() {
+                    let s = usize::from(src.min(3));
+                    state.op_bytes[dst] = old_ops[s];
+                }
+                let cap = carrier_cap.min(127);
+                for dst in promoted_carriers {
+                    let d = usize::from(dst.min(3));
+                    state.op_bytes[d][0x12] = state.op_bytes[d][0x12].min(cap);
+                }
+                state.common_bytes[0x10] = target_algo.min(11);
+                self.emit_bulk_dump(state, out);
             }
             RefaceDxCmd::SetVoiceName(name) => {
                 // Voice Name1..Name10 are individual Size=1 parameters (`30 00 00`..`30 00 09`).
@@ -1078,6 +1119,38 @@ impl SynthDevice for RefaceDx {
                     state.op_bytes[d] = state.op_bytes[s];
                     // Emit a 3-frame partial Operator Bulk Dump (Header + Op + Footer)
                     self.emit_operator_bulk_dump(state, d as u8, out);
+                }
+            }
+            RefaceDxCmd::SwapOperators { a, b } => {
+                let ia = usize::from(a.min(3));
+                let ib = usize::from(b.min(3));
+                if ia != ib {
+                    state.op_bytes.swap(ia, ib);
+                    self.emit_operator_bulk_dump(state, ia as u8, out);
+                    self.emit_operator_bulk_dump(state, ib as u8, out);
+                }
+            }
+            RefaceDxCmd::CopyEg { src, targets } => {
+                let s = usize::from(src.min(3));
+                let src_eg = state.op_bytes[s];
+                for dst in targets {
+                    let d = usize::from(dst.min(3));
+                    if d == s {
+                        continue;
+                    }
+                    for off in 0x01u8..=0x08u8 {
+                        let v = src_eg[usize::from(off)];
+                        if state.op_bytes[d][usize::from(off)] != v {
+                            state.op_bytes[d][usize::from(off)] = v;
+                            out.push(param_change_packet(
+                                0,
+                                dev,
+                                MODEL_DX,
+                                [0x31, d as u8, off],
+                                &[v],
+                            ));
+                        }
+                    }
                 }
             }
             RefaceDxCmd::LoadPresetSlot(slot) => {
@@ -1892,5 +1965,74 @@ mod tests {
         let desc = dev.descriptor();
         assert!(!desc.is_multitimbral);
         assert!(!desc.has_independent_efx_sync);
+
+        // Atomic SwapOperators, RoleSafeSwitchAlgorithm, CopyEg, and SetParams + single Undo step
+        let mut hist = midi_host_core::StateHistory::new();
+        let mut compound = RefaceDxState::default();
+        compound.set_param(RefaceDxParamId::OpLevel(0), 115);
+        compound.set_param(RefaceDxParamId::OpLevel(1), 110);
+        compound.set_param(RefaceDxParamId::OpEgRate(0, 1), 99);
+        compound.set_param(RefaceDxParamId::OpEgLevel(0, 2), 42);
+
+        let before_swap = compound.clone();
+        hist.push_undo_checkpoint_forced(before_swap.clone());
+        dev.apply_edit(
+            &mut compound,
+            RefaceDxCmd::SwapOperators { a: 0, b: 1 },
+            &mut q,
+        );
+        assert_eq!(compound.param(RefaceDxParamId::OpLevel(0)), 110);
+        assert_eq!(compound.param(RefaceDxParamId::OpLevel(1)), 115);
+        assert_eq!(q.sysex_len(), 6); // 2x 3-frame Op Bulk Dumps
+        q.clear();
+
+        // Single undo restores pre-swap state
+        let (_old, restored) = hist.undo(&compound).unwrap();
+        assert_eq!(restored.param(RefaceDxParamId::OpLevel(0)), 115);
+        assert_eq!(restored.param(RefaceDxParamId::OpLevel(1)), 110);
+        compound = restored;
+
+        // RoleSafeSwitchAlgorithm caps newly promoted carriers at 75 and emits bulk dump
+        dev.apply_edit(
+            &mut compound,
+            RefaceDxCmd::RoleSafeSwitchAlgorithm {
+                target_algo: 11,
+                perm: [0, 1, 2, 3],
+                promoted_carriers: vec![1, 2],
+                carrier_cap: 75,
+            },
+            &mut q,
+        );
+        assert_eq!(compound.algorithm(), 11);
+        assert_eq!(compound.param(RefaceDxParamId::OpLevel(1)), 75);
+        assert_eq!(compound.param(RefaceDxParamId::OpLevel(0)), 115);
+        assert_eq!(q.sysex_len(), 7);
+        q.clear();
+
+        // CopyEg copies R1..R4/L1..L4 cleanly
+        dev.apply_edit(
+            &mut compound,
+            RefaceDxCmd::CopyEg {
+                src: 0,
+                targets: vec![2, 3],
+            },
+            &mut q,
+        );
+        assert_eq!(compound.param(RefaceDxParamId::OpEgRate(2, 1)), 99);
+        assert_eq!(compound.param(RefaceDxParamId::OpEgLevel(3, 2)), 42);
+        q.clear();
+
+        // Atomic SetParams emits one Parameter Change per changed field
+        dev.apply_edit(
+            &mut compound,
+            RefaceDxCmd::SetParams(vec![
+                (RefaceDxParamId::OpFreqCoarse(1), 5),
+                (RefaceDxParamId::OpFreqFine(1), 25),
+            ]),
+            &mut q,
+        );
+        assert_eq!(q.sysex_len(), 2);
+        assert_eq!(compound.param(RefaceDxParamId::OpFreqCoarse(1)), 5);
+        assert_eq!(compound.param(RefaceDxParamId::OpFreqFine(1)), 25);
     }
 }
